@@ -239,6 +239,7 @@ export {
   SHARED_IN_TRASH,
   notesLostLine,
   notesOthersLose,
+  mergeWords,
   movedSharing,
   passwordsLine,
   passwordsOffWords,

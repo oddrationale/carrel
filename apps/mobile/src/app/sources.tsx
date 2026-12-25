@@ -1,7 +1,7 @@
 import type { NeedsLook } from '@carrel/client';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { usePlayerState } from '@/audio';
@@ -18,9 +18,9 @@ import { BookRow } from '@/components/BookRow';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { GroupLabel } from '@/components/ListRow';
+import { MergeSheet } from '@/components/MergeSheet';
 import { MINI_PLAYER_SPACE, MiniPlayer } from '@/components/MiniPlayer';
 import { TopBar } from '@/components/Screen';
-import { Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
 import { UploadBooks } from '@/components/UploadBooks';
 import { plural } from '@/lib/format';
@@ -61,7 +61,7 @@ export default function SourcesScreen() {
   const { idle } = usePlayerState();
   const hasMini = !!np.book && !idle;
   useSnackbarInset(hasMini ? MINI_PLAYER_SPACE : 0);
-  const [picked, setPicked] = useState<NeedsLook | null>(null);
+  const [merging, setMerging] = useState<NeedsLook | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -75,19 +75,12 @@ export default function SourcesScreen() {
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .pop();
 
-  const resolve = async (item: NeedsLook, action: 'merge' | 'dismiss' | 'keep_separate') => {
-    setPicked(null);
+  const dismiss = async (item: NeedsLook) => {
     setBusy(item.id);
     try {
-      await client.resolveNeedsALook(item.id, action);
+      await client.resolveNeedsALook(item.id, 'dismiss');
       await invalidate();
-      snack.show(
-        action === 'merge'
-          ? `Merged into ${item.title}.`
-          : action === 'keep_separate'
-            ? 'Kept as separate books.'
-            : 'Dismissed.',
-      );
+      snack.show('Dismissed.');
     } catch (e) {
       snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
     } finally {
@@ -131,51 +124,50 @@ export default function SourcesScreen() {
           <>
             <GroupLabel>{`Needs attention · ${items.length}`}</GroupLabel>
             {items.map((it) => (
-              <Pressable
-                key={it.id}
-                accessibilityRole="button"
-                onPress={() => setPicked(it)}
-                android_ripple={{ color: colors['surface-2'] }}
-                className="min-h-18 flex-row items-center gap-4 py-2 pl-4 pr-2"
-              >
+              <View key={it.id} className="flex-row gap-4 px-4 py-2">
                 <View className="h-12 w-10 items-center justify-center rounded-cover bg-surface-2">
                   <Icon name="file" size={20} color={colors['text-muted']} />
                 </View>
                 <View className="min-w-0 flex-1">
-                  <Text variant="body-strong" numberOfLines={1}>
-                    {it.title}
-                  </Text>
+                  <Text variant="body-strong">{it.title}</Text>
                   <View className="flex-row items-center gap-1">
                     <Icon name="alert" size={14} color={colors.warning} />
-                    <Text
-                      variant="caption"
-                      tone="warning"
-                      numberOfLines={1}
-                      className="flex-shrink"
-                    >
+                    <Text variant="caption" tone="warning" className="flex-shrink">
                       {it.reason}
                     </Text>
                   </View>
-                  <Text variant="caption" muted numberOfLines={1}>
+                  <Text variant="caption" muted>
                     {it.caption ?? `From ${it.sourceLabel}`}
                   </Text>
+                  <View className="-ml-3 flex-row">
+                    {it.kind === 'uncertain_match' && it.bookId && it.candidateBookId ? (
+                      <Button
+                        variant="text"
+                        size="sm"
+                        label="Merge…"
+                        disabled={busy === it.id}
+                        onPress={() => setMerging(it)}
+                      />
+                    ) : it.kind === 'duplicate' && it.bookId ? (
+                      <Button
+                        variant="text"
+                        size="sm"
+                        label="Open book"
+                        onPress={() =>
+                          router.push({ pathname: '/book/[id]', params: { id: it.bookId! } })
+                        }
+                      />
+                    ) : null}
+                    <Button
+                      variant="text"
+                      size="sm"
+                      label="Dismiss"
+                      loading={busy === it.id}
+                      onPress={() => void dismiss(it)}
+                    />
+                  </View>
                 </View>
-                {busy === it.id ? (
-                  <ActivityIndicator className="px-4" />
-                ) : (
-                  <Button
-                    variant="text"
-                    size="sm"
-                    label={it.action === 'merge' && it.candidateBookId ? 'Merge' : 'Dismiss'}
-                    onPress={() =>
-                      void resolve(
-                        it,
-                        it.action === 'merge' && it.candidateBookId ? 'merge' : 'dismiss',
-                      )
-                    }
-                  />
-                )}
-              </Pressable>
+              </View>
             ))}
           </>
         ) : null}
@@ -246,36 +238,14 @@ export default function SourcesScreen() {
         <MiniPlayer />
       </View>
 
-      <Sheet
-        visible={!!picked}
-        onClose={() => setPicked(null)}
-        title={picked?.title ?? ''}
-        note={picked?.reason}
-      >
-        {picked ? (
-          <View>
-            {picked.action === 'merge' && picked.candidateBookId ? (
-              <SheetAction
-                label="Merge"
-                detail="Add this file to the book in your library."
-                onPress={() => void resolve(picked, 'merge')}
-              />
-            ) : null}
-            {picked.kind === 'uncertain_match' || picked.kind === 'duplicate' ? (
-              <SheetAction
-                label="Keep separate"
-                detail="Keep two books."
-                onPress={() => void resolve(picked, 'keep_separate')}
-              />
-            ) : null}
-            <SheetAction
-              label="Dismiss"
-
-              onPress={() => void resolve(picked, 'dismiss')}
-            />
-          </View>
-        ) : null}
-      </Sheet>
+      {merging?.bookId && merging.candidateBookId ? (
+        <MergeSheet
+          itemId={merging.id}
+          fromId={merging.bookId}
+          intoId={merging.candidateBookId}
+          onClose={() => setMerging(null)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -285,31 +255,4 @@ function relativeAgo(iso: string) {
   if (days <= 0) return 'today';
   if (days === 1) return 'yesterday';
   return new Date(iso).toLocaleDateString('en-US', { weekday: 'long' });
-}
-
-function SheetAction({
-  label,
-  detail,
-  onPress,
-}: {
-  label: string;
-  detail?: string;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      android_ripple={{ color: colors['surface-2'] }}
-      className="min-h-14 justify-center px-6 py-2"
-    >
-      <Text variant="body-strong">{label}</Text>
-      {detail ? (
-        <Text variant="caption" muted>
-          {detail}
-        </Text>
-      ) : null}
-    </Pressable>
-  );
 }

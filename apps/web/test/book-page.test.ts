@@ -337,13 +337,36 @@ test('merging shows both books and waits for a yes', async () => {
     shown.title = 'A Renamed Voyage';
     await page.getByRole('button', { name: 'Merge…' }).click();
     const dialog = page.getByRole('dialog', { name: 'Merge these books?' });
-    await dialog.getByRole('region', { name: 'Keep: A Renamed Voyage' }).waitFor();
-    await dialog.getByRole('region', { name: 'Merge into it: A Renamed Voyage' }).waitFor();
-    // Two books of one title are told apart, and no undo is promised.
-    expect(await dialog.getByTestId('merge-sharing').innerText()).toContain('the other book');
+    // The one that stays comes first, and no undo is promised.
+    const sides = dialog.getByRole('region', { name: 'A Renamed Voyage' });
+    const [stays, goes] = [sides.nth(0), sides.nth(1)];
+    await stays.getByText('Keeps its title and cover.').waitFor();
+    await goes
+      .getByText('Its files, places, cards, notes and shelves move to the first book.')
+      .waitFor();
+    // Two books of one title are told apart. What goes into a shared book stays private.
+    await dialog.getByText(/Only you will see the files from the other book/).waitFor();
     await dialog.getByText(/This can’t be undone/).waitFor();
+    // The library changes while the question is open: it's asked about what is there now, or not at all.
+    const merge = dialog.getByRole('button', { name: 'Merge', exact: true });
+    const changed = () =>
+      // (As text: the test's own import is not the page's.)
+      page.evaluate(
+        `import('/src/lib/api.ts').then((m) => m.queryClient.invalidateQueries({ queryKey: ['library'] }))`,
+      );
+    shown.shared = false;
+    await changed();
+    await dialog.getByText(/Only you will see/).waitFor({ state: 'detached' });
+    const lost = `**/api/v1/books/${id(11)}`;
+    await page.route(lost, (route) => route.abort());
+    await changed();
+    await dialog.getByText(/Can’t load the books/).waitFor();
+    expect(await merge.isDisabled()).toBe(true);
+    await page.unroute(lost);
+    await changed();
+    await stays.getByText('Keeps its title and cover.').waitFor();
     expect(sent).toEqual([]);
-    await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+    await merge.click();
     await dialog.waitFor({ state: 'detached' });
     expect(sent.map((s) => s.body)).toEqual([{ action: 'merge' }]);
   } finally {
@@ -512,31 +535,6 @@ test('a file added to one’s shared book is private unless it is said to be sha
       { files: [{ upload: id(90) }] },
       { files: [{ upload: id(90) }], share: true },
     ]);
-  } finally {
-    await close();
-  }
-}, 30_000);
-
-test('merging into a shared book asks whether to share what moves into it', async () => {
-  const { page, sent, close } = await open('/settings/sources', {
-    needs: [
-      look({
-        kind: 'uncertain_match',
-        reason: 'Might be the same book',
-        bookId: id(11),
-        candidateBookId: id(10),
-      }),
-    ],
-  });
-  try {
-    await page.getByRole('button', { name: 'Merge…' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Merge these books?' });
-    await dialog.getByText(/Only you will see the files from/).waitFor();
-    await dialog.getByRole('checkbox', { name: 'Share with everyone' }).check();
-    await dialog.getByText(/so everyone will see/).waitFor();
-    await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
-    await dialog.waitFor({ state: 'detached' });
-    expect(sent.map((s) => s.body)).toEqual([{ action: 'merge', share: true }]);
   } finally {
     await close();
   }

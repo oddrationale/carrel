@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import {
   editionName,
-  movedSharing,
+  mergeWords,
   type BookDetail,
   type Job,
   type NeedsLook,
@@ -23,13 +23,11 @@ import {
   type Source,
   type Edition,
 } from '@carrel/shared';
-import { useShareChoice } from '../lib/share-choice';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { howSure } from '../lib/how-sure';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
-import { MovedSharing } from '../components/MovedSharing';
 import { SendBooks } from '../components/SendBooks';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, ProgressBar, Spinner } from '../components/ui';
@@ -356,17 +354,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
     retry: false,
     staleTime: 60_000,
   });
-  const candidate = useQuery({
-    queryKey: qk.book(item.candidateBookId ?? ''),
-    queryFn: () => api.book(item.candidateBookId!),
-    enabled: !!item.candidateBookId,
-    retry: false,
-    staleTime: 60_000,
-  });
   const [asking, setAsking] = useState<'merge' | 'remove' | null>(null);
-  /** When merging: let everyone see what joins a shared book */
-  const tick = useShareChoice();
-  const share = tick.isFor([item.bookId], item.candidateBookId);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qk.needs });
     void qc.invalidateQueries({ queryKey: ['library'] });
@@ -379,26 +367,25 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
   };
   const isGone = (e: unknown) =>
     e instanceof ApiError && (e.code === 'settled' || e.status === 404);
-  const act = useMutation({
-    mutationFn: (action: 'merge' | 'dismiss') =>
-      howSure.change(
-        action === 'merge' ? [item.bookId ?? '', item.candidateBookId ?? ''] : [],
-        () => api.resolveNeedsALook(item.id, action, action === 'merge' && share),
-      ),
-    onSuccess: (_r, action) => {
+  const dismiss = useMutation({
+    mutationFn: () => api.resolveNeedsALook(item.id, 'dismiss'),
+    onSuccess: () => (refresh(), say('Dismissed.')),
+    onError: (e) => {
+      if (isGone(e)) return dealtWith();
+      say(e instanceof ApiError ? errorMessage(e) : 'Something went wrong. Try again.');
+      refresh();
+    },
+  });
+  const merge = useMutation({
+    mutationFn: (into: BookDetail) =>
+      howSure.change([item.bookId!, into.id], () => api.resolveNeedsALook(item.id, 'merge')),
+    onSuccess: (_r, into) => {
       setAsking(null);
       refresh();
-      say(
-        action === 'dismiss' ? 'Dismissed.' : `Merged into ${candidate.data?.title ?? item.title}.`,
-      );
+      say(`Merged into ${into.title}.`);
     },
-    onError: (e, action) => {
-      if (isGone(e)) return dealtWith();
-      // (While it asks, the dialog says why it didn't work.)
-      if (action === 'dismiss')
-        say(e instanceof ApiError ? errorMessage(e) : 'Something went wrong. Try again.');
-      refresh();
-    },
+    // (The dialog says why it didn't work.)
+    onError: (e) => (isGone(e) ? dealtWith() : refresh()),
   });
   // The copy itself is removed, with the mark of what was agreed to: it doesn't go if anything is different by
   // then, such as the other copy. Its row here goes with it.
@@ -444,12 +431,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
       {/* On a phone the buttons have a line of their own, under the explanation. */}
       <div className="flex flex-wrap gap-1 max-sm:w-full max-sm:pl-14">
         {item.action === 'merge' && !removes && (
-          <button
-            type="button"
-            className="btn btn-sm btn-text"
-            onClick={() => (tick.clear(), setAsking('merge'))}
-            disabled={act.isPending}
-          >
+          <button type="button" className="btn btn-sm btn-text" onClick={() => setAsking('merge')}>
             Merge…
           </button>
         )}
@@ -478,8 +460,8 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
         <button
           type="button"
           className="btn btn-sm btn-text !text-text-muted"
-          onClick={() => act.mutate('dismiss')}
-          disabled={act.isPending}
+          onClick={() => dismiss.mutate()}
+          disabled={dismiss.isPending || merge.isPending}
         >
           Dismiss
         </button>
@@ -488,14 +470,11 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
         <MergeDialog
           fromId={item.bookId}
           intoId={item.candidateBookId}
-          busy={act.isPending}
-          problem={act.error && act.variables === 'merge' ? errorMessage(act.error) : undefined}
-          share={share}
-          onShare={(on) => tick.set(on, [item.bookId], item.candidateBookId)}
-          onMerge={() => act.mutate('merge')}
+          busy={merge.isPending}
+          problem={merge.error ? errorMessage(merge.error) : undefined}
+          onMerge={(into) => merge.mutate(into)}
           onClose={() => {
-            act.reset();
-            tick.clear();
+            merge.reset();
             setAsking(null);
           }}
         />
@@ -517,22 +496,12 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
   );
 }
 
-/** A book as it is now, not as the row behind a dialog last saw it. */
-const useBookNow = (id: string) =>
-  useQuery({
-    queryKey: [...qk.book(id), 'merge'],
-    queryFn: () => api.book(id),
-    retry: false,
-    gcTime: 0,
-  });
-
+/** Asks before two books become one: which one stays, and what changes for who sees them. */
 function MergeDialog({
   fromId,
   intoId,
   busy,
   problem,
-  share,
-  onShare,
   onMerge,
   onClose,
 }: {
@@ -540,21 +509,27 @@ function MergeDialog({
   intoId: string;
   busy: boolean;
   problem: string | undefined;
-  share: boolean;
-  onShare: (share: boolean) => void;
-  onMerge: () => void;
+  onMerge: (into: BookDetail) => void;
   onClose: () => void;
 }) {
-  // What it says about who will see the book comes from these, so both are read again.
-  const from = useBookNow(fromId);
-  const into = useBookNow(intoId);
-  const both = from.data && into.data ? { from: from.data, into: into.data } : undefined;
+  // (As they are now, not as the row behind the dialog last saw them, and again when the library changes.)
+  const both = useQuery({
+    queryKey: ['library', 'merge', fromId, intoId],
+    queryFn: async () => {
+      const [from, into] = await Promise.all([api.book(fromId), api.book(intoId)]);
+      return { from, into, words: mergeWords(from, into) };
+    },
+    // (Once they are merged, one of them is gone.)
+    enabled: !busy,
+    retry: false,
+    gcTime: 0,
+  });
+  const { from, into, words } = both.data ?? {};
   return (
     <Dialog
       open
       title="Merge these books?"
       onClose={onClose}
-      width={600}
       footer={
         <>
           <span className="flex-1" />
@@ -564,44 +539,56 @@ function MergeDialog({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={onMerge}
-            disabled={!both || from.isFetching || into.isFetching || busy}
+            onClick={() => into && onMerge(into)}
+            disabled={!into || both.isFetching || both.isError || busy}
           >
             Merge
           </button>
         </>
       }
     >
-      {both ? (
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-2 gap-4">
-            <MergeSide book={both.into} role="Keep" />
-            <MergeSide book={both.from} role="Merge into it" />
-          </div>
-          <p className="text-body">
-            The first book keeps its title, author and cover. It gets the files, places, cards,
-            notes and shelves of the second.
-          </p>
-          {movedSharing([both.from], both.into) && (
-            <p className="text-body" data-testid="merge-sharing">
-              <MovedSharing from={[both.from]} into={both.into} share={share} onShare={onShare} />
-            </p>
-          )}
-          <p className="text-body">This can’t be undone.</p>
+      {both.isError ? (
+        <p className="text-body" role="alert">
+          Can’t load the books. {errorMessage(both.error)}
+        </p>
+      ) : from && into && words ? (
+        <div className="flex flex-col gap-4 text-body">
+          <MergeSide book={into} what={words.into} />
+          <MergeSide book={from} what={words.from} />
+          {words.text.map((t) => (
+            <p key={t}>{t}</p>
+          ))}
           {problem && (
-            <p className="text-body text-warning" role="alert">
+            <p className="text-warning" role="alert">
               {problem}
             </p>
           )}
         </div>
-      ) : from.isError || into.isError ? (
-        <p className="text-body" role="alert">
-          Can’t load the books. {errorMessage(from.error ?? into.error)}
-        </p>
       ) : (
         <PageLoading />
       )}
     </Dialog>
+  );
+}
+
+function MergeSide({ book, what }: { book: BookDetail; what: string }) {
+  return (
+    <section className="flex gap-4" aria-label={book.title}>
+      <Cover book={book} variant="thumb" size="sm" className="w-14 flex-none" />
+      <div className="min-w-0 break-words">
+        <p className="font-medium">{book.title}</p>
+        <p className="text-caption text-text-muted">{authorLine(book.authors)}</p>
+        <ul className="text-caption text-text-muted" aria-label="Files">
+          {book.editions.map((e) => (
+            <li key={e.id}>
+              {e.kind === 'audiobook' ? 'Audiobook · ' : ''}
+              {editionName(e)} · {bytes(e.sizeBytes)}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-1">{what}</p>
+      </div>
+    </section>
   );
 }
 
@@ -683,27 +670,6 @@ function RemoveCopyDialog({
         </div>
       )}
     </RemoveEditionDialog>
-  );
-}
-
-function MergeSide({ book, role }: { book: BookDetail; role: string }) {
-  return (
-    <section className="flex min-w-0 flex-col gap-2" aria-label={`${role}: ${book.title}`}>
-      <p className="group-label">{role}</p>
-      <Cover book={book} hug className="w-14 self-start sm:w-20" />
-      <div>
-        <p className="text-body font-medium break-words">{book.title}</p>
-        <p className="text-caption break-words text-text-muted">{authorLine(book.authors)}</p>
-      </div>
-      <ul className="flex flex-col gap-1 text-caption text-text-muted" aria-label="Files">
-        {book.editions.map((e) => (
-          <li key={e.id} className="break-words">
-            {e.kind === 'audiobook' ? 'Audiobook · ' : ''}
-            {editionName(e)} · {bytes(e.sizeBytes)}
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

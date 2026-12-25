@@ -74,6 +74,7 @@ import {
   WRITE,
   WRITE_AGREED,
 } from './needs.js';
+import { okAfter, thin } from './thin.js';
 import {
   bodyOf,
   errors,
@@ -138,7 +139,6 @@ import {
   undoReview,
 } from '../services/study.js';
 
-const ok = { ok: true as const };
 const EditionParam = z.object({ editionId: z.string().uuid().toLowerCase() });
 const CardParam = z.object({ cardId: z.string().uuid().toLowerCase() });
 const ShelfBookParam = z.object({
@@ -150,18 +150,14 @@ export function apiRoutes() {
   const r = newRouter();
 
   // ---------------------------------------------------------------- Library
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/library/home',
-      operationId: 'getLibraryHome',
-      summary: 'Get books in progress, recent books and library totals',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['library'],
-      responses: { 200: json(LibraryHome), ...errors },
-    }),
-    async (c) => c.json(await libraryHome(ctxOf(c)), 200),
-  );
+  thin(r, READ, 'get /library/home', {
+    operationId: 'getLibraryHome',
+    summary: 'Get books in progress, recent books and library totals',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['library'],
+    responses: { 200: json(LibraryHome), ...errors },
+    run: (ctx) => libraryHome(ctx),
+  });
 
   r.openapi(
     route(READ, {
@@ -192,127 +188,91 @@ export function apiRoutes() {
     },
   );
 
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/library/places',
-      operationId: 'listLibraryPlaces',
-      summary: 'Get where this person was last in each book',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['library'],
-      description:
-        'Their own places, in the books they see now, the last opened first. It goes with the catalog, to fill lists: ' +
-        'to open a book, ask for the place in its edition.',
-      responses: { 200: json(LibraryPlacesResponse), ...errors },
-    }),
-    async (c) => c.json({ items: await libraryPlaces(ctxOf(c)) }, 200),
-  );
+  thin(r, READ, 'get /library/places', {
+    operationId: 'listLibraryPlaces',
+    summary: 'Get where this person was last in each book',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['library'],
+    description:
+      'Their own places, in the books they see now, the last opened first. It goes with the catalog, to fill lists: ' +
+      'to open a book, ask for the place in its edition.',
+    responses: { 200: json(LibraryPlacesResponse), ...errors },
+    run: async (ctx) => ({ items: await libraryPlaces(ctx) }),
+  });
 
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/books',
-      operationId: 'listBooks',
-      summary: 'List and filter books in the library',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['library'],
-      request: { query: BooksQuery },
-      responses: { 200: json(BooksResponse), ...errors },
-    }),
-    async (c) => c.json(await listBooks(ctxOf(c), c.req.valid('query')), 200),
-  );
+  thin(r, READ, 'get /books', {
+    operationId: 'listBooks',
+    summary: 'List and filter books in the library',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['library'],
+    request: { query: BooksQuery },
+    responses: { 200: json(BooksResponse), ...errors },
+    run: (ctx, { query }) => listBooks(ctx, query),
+  });
 
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/library/letters',
-      operationId: 'listLibraryLetters',
-      summary: 'Get letter offsets for the book list',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['library'],
-      request: { query: BookLettersQuery },
-      responses: { 200: json(BookLettersResponse), ...errors },
-    }),
-    async (c) => c.json(await bookLetters(ctxOf(c), c.req.valid('query')), 200),
-  );
+  thin(r, READ, 'get /library/letters', {
+    operationId: 'listLibraryLetters',
+    summary: 'Get letter offsets for the book list',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['library'],
+    request: { query: BookLettersQuery },
+    responses: { 200: json(BookLettersResponse), ...errors },
+    run: (ctx, { query }) => bookLetters(ctx, query),
+  });
 
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/books/{id}',
-      operationId: 'getBook',
-      summary: 'Get a book with its editions, reading places and study material',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['library'],
-      request: { params: IdParam },
-      responses: { 200: json(BookDetail), ...errors },
-    }),
-    async (c) => c.json(await bookDetail(ctxOf(c), c.req.valid('param').id), 200),
-  );
+  thin(r, READ, 'get /books/{id}', {
+    operationId: 'getBook',
+    summary: 'Get a book with its editions, reading places and study material',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['library'],
+    request: { params: IdParam },
+    responses: { 200: json(BookDetail), ...errors },
+    run: (ctx, { param }) => bookDetail(ctx, param.id),
+  });
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'patch',
-      path: '/books/{id}',
-      operationId: 'updateBook',
-      summary: 'Edit a book’s details',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['library'],
-      request: { params: IdParam, ...bodyOf(PatchBookRequest) },
-      responses: { 200: json(BookDetail), ...errors },
-    }),
-    async (c) =>
-      c.json(await patchBook(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 200),
-  );
+  thin(r, IN_APP, 'patch /books/{id}', {
+    operationId: 'updateBook',
+    summary: 'Edit a book’s details',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['library'],
+    request: { params: IdParam, ...bodyOf(PatchBookRequest) },
+    responses: { 200: json(BookDetail), ...errors },
+    run: (ctx, { param, json }) => patchBook(ctx, param.id, json),
+  });
 
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'delete',
-      path: '/books/{id}',
-      operationId: 'trashBook',
-      summary: 'Move a book to the trash',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['library'],
-      description:
-        'Moves the book to the trash (since data safety; it used to delete at once). Restore it with POST /trash/{id}/restore. 409 `job_in_progress` while a job runs for the book. 409 `not_agreed` or `changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
-      request: { params: IdParam },
-      responses: {
-        200: json(OkResponse),
-        409: json(NotAgreedBody, 'Conflict'),
-        ...errors,
-      },
-    }),
-    async (c) => {
-      await trashBook(ctxOf(c), c.req.valid('param').id, { mark: markOf(c) });
-      return c.json(ok, 200);
+  thin(r, WRITE_AGREED, 'delete /books/{id}', {
+    operationId: 'trashBook',
+    summary: 'Move a book to the trash',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['library'],
+    description:
+      'Moves the book to the trash (since data safety; it used to delete at once). Restore it with POST /trash/{id}/restore. 409 `job_in_progress` while a job runs for the book. 409 `not_agreed` or `changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
+    request: { params: IdParam },
+    responses: {
+      200: json(OkResponse),
+      409: json(NotAgreedBody, 'Conflict'),
+      ...errors,
     },
-  );
+    run: (ctx, { param }, c) => okAfter(trashBook(ctx, param.id, { mark: markOf(c) })),
+  });
 
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/authors',
-      operationId: 'listAuthors',
-      summary: 'List authors and their book counts',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['library'],
-      responses: { 200: json(AuthorsResponse), ...errors },
-    }),
-    async (c) => c.json({ items: await listAuthors(ctxOf(c)) }, 200),
-  );
+  thin(r, READ, 'get /authors', {
+    operationId: 'listAuthors',
+    summary: 'List authors and their book counts',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['library'],
+    responses: { 200: json(AuthorsResponse), ...errors },
+    run: async (ctx) => ({ items: await listAuthors(ctx) }),
+  });
 
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/series',
-      operationId: 'listSeries',
-      summary: 'List series and their book counts',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['library'],
-      responses: { 200: json(SeriesResponse), ...errors },
-    }),
-    async (c) => c.json({ items: await listSeries(ctxOf(c)) }, 200),
-  );
+  thin(r, READ, 'get /series', {
+    operationId: 'listSeries',
+    summary: 'List series and their book counts',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['library'],
+    responses: { 200: json(SeriesResponse), ...errors },
+    run: async (ctx) => ({ items: await listSeries(ctx) }),
+  });
 
   // ---------------------------------------------------------------- Shelves
   // An app from before shared shelves isn't told of any, but opens one from a link (carrel://books?shelf=…). It would
@@ -324,170 +284,106 @@ export function apiRoutes() {
     ApiErrorBody,
     'A shared shelf can be changed by its creator or the person who runs the server, at API level 12 or later (`forbidden`).',
   );
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/shelves',
-      operationId: 'listShelves',
-      summary: 'List personal and shared shelves',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['shelves'],
-      description:
-        'The person’s own shelves, which only they see (`items`), and those of the shared library, which ' +
-        'everyone on this server sees (`shared`). Only shared books show and count on a shared shelf.',
-      responses: { 200: json(ShelvesResponse), ...errors },
-    }),
-    async (c) => c.json(await shelvesForApp(ctxOf(c)), 200),
-  );
-  r.openapi(
-    route(WRITE, {
-      method: 'post',
-      path: '/shelves',
-      operationId: 'createShelf',
-      summary: 'Create a personal or shared shelf',
-      'x-carrel': { effect: 'add', idempotent: false },
-      tags: ['shelves'],
-      description: 'Make a shelf of one’s own or, with `shared`, one of the shared library.',
-      request: bodyOf(CreateShelfRequest),
-      responses: { 200: json(Shelf), ...errors },
-    }),
-    async (c) => {
-      const { name, shared } = c.req.valid('json');
-      return c.json(await createShelf(ctxOf(c), name, shared), 200);
+  thin(r, READ, 'get /shelves', {
+    operationId: 'listShelves',
+    summary: 'List personal and shared shelves',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['shelves'],
+    description:
+      'The person’s own shelves, which only they see (`items`), and those of the shared library, which ' +
+      'everyone on this server sees (`shared`). Only shared books show and count on a shared shelf.',
+    responses: { 200: json(ShelvesResponse), ...errors },
+    run: (ctx) => shelvesForApp(ctx),
+  });
+  thin(r, WRITE, 'post /shelves', {
+    operationId: 'createShelf',
+    summary: 'Create a personal or shared shelf',
+    'x-carrel': { effect: 'add', idempotent: false },
+    tags: ['shelves'],
+    description: 'Make a shelf of one’s own or, with `shared`, one of the shared library.',
+    request: bodyOf(CreateShelfRequest),
+    responses: { 200: json(Shelf), ...errors },
+    run: (ctx, { json }) => createShelf(ctx, json.name, json.shared),
+  });
+  thin(r, IN_APP, 'patch /shelves/{id}', {
+    operationId: 'renameShelf',
+    summary: 'Rename a shelf',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['shelves'],
+    description:
+      'Rename a shelf: one’s own, or a shared one that this person made. Whoever runs the server can rename every ' +
+      'shared shelf. For others it’s a 403, and for a shared shelf also from an app below level 12.',
+    request: { params: IdParam, ...bodyOf(PatchShelfRequest) },
+    responses: { 200: json(Shelf), 403: cannotChangeShelf, ...errors },
+    run: (ctx, { param, json }, c) => renameShelf(ctx, param.id, json.name, shelvesOfApp(c)),
+  });
+  thin(r, IN_APP, 'delete /shelves/{id}', {
+    operationId: 'deleteShelf',
+    summary: 'Delete a shelf and leave its books in the library',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['shelves'],
+    description:
+      'Delete a shelf. Its books stay. Who may is as for renaming; a shared one is gone for everyone.',
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), 403: cannotChangeShelf, ...errors },
+    run: (ctx, { param }, c) => okAfter(deleteShelf(ctx, param.id, undefined, shelvesOfApp(c))),
+  });
+  thin(r, WRITE, 'post /shelves/{id}/books', {
+    operationId: 'addBookToShelf',
+    summary: 'Put books on a shelf',
+    'x-carrel': { effect: 'add', idempotent: true },
+    tags: ['shelves'],
+    description:
+      'Put a book (`bookId`), or several at once (`bookIds`), on a shelf. Several go on together or not at all. ' +
+      'One that is on it already stays. On a shared shelf anyone can, but only shared books: otherwise it’s a 409, `not_shared`.',
+    request: { params: IdParam, ...bodyOf(AddToShelfRequest) },
+    responses: {
+      200: json(OkResponse),
+      409: json(ApiErrorBody, 'Share the book before putting it on a shared shelf (`not_shared`).'),
+      ...errors,
     },
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'patch',
-      path: '/shelves/{id}',
-      operationId: 'renameShelf',
-      summary: 'Rename a shelf',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['shelves'],
-      description:
-        'Rename a shelf: one’s own, or a shared one that this person made. Whoever runs the server can rename every ' +
-        'shared shelf. For others it’s a 403, and for a shared shelf also from an app below level 12.',
-      request: { params: IdParam, ...bodyOf(PatchShelfRequest) },
-      responses: { 200: json(Shelf), 403: cannotChangeShelf, ...errors },
-    }),
-    async (c) =>
-      c.json(
-        await renameShelf(
-          ctxOf(c),
-          c.req.valid('param').id,
-          c.req.valid('json').name,
-          shelvesOfApp(c),
-        ),
-        200,
-      ),
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'delete',
-      path: '/shelves/{id}',
-      operationId: 'deleteShelf',
-      summary: 'Delete a shelf and leave its books in the library',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['shelves'],
-      description:
-        'Delete a shelf. Its books stay. Who may is as for renaming; a shared one is gone for everyone.',
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), 403: cannotChangeShelf, ...errors },
-    }),
-    async (c) => {
-      await deleteShelf(ctxOf(c), c.req.valid('param').id, undefined, shelvesOfApp(c));
-      return c.json(ok, 200);
-    },
-  );
-  r.openapi(
-    route(WRITE, {
-      method: 'post',
-      path: '/shelves/{id}/books',
-      operationId: 'addBookToShelf',
-      summary: 'Put books on a shelf',
-      'x-carrel': { effect: 'add', idempotent: true },
-      tags: ['shelves'],
-      description:
-        'Put a book (`bookId`), or several at once (`bookIds`), on a shelf. Several go on together or not at all. ' +
-        'One that is on it already stays. On a shared shelf anyone can, but only shared books: otherwise it’s a 409, `not_shared`.',
-      request: { params: IdParam, ...bodyOf(AddToShelfRequest) },
-      responses: {
-        200: json(OkResponse),
-        409: json(
-          ApiErrorBody,
-          'Share the book before putting it on a shared shelf (`not_shared`).',
-        ),
-        ...errors,
-      },
-    }),
-    async (c) => {
-      const { bookId, bookIds } = c.req.valid('json');
-      await addToShelf(ctxOf(c), c.req.valid('param').id, ...(bookIds ?? [bookId!]));
-      return c.json(ok, 200);
-    },
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'delete',
-      path: '/shelves/{id}/books',
-      operationId: 'removeBookFromShelfWithBody',
-      summary: 'Take the book named in the request body off a shelf',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['shelves'],
-      request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
-      responses: { 200: json(OkResponse), ...errors },
-    }),
-    async (c) => {
-      await removeFromShelf(ctxOf(c), c.req.valid('param').id, c.req.valid('json').bookId);
-      return c.json(ok, 200);
-    },
-  );
-  r.openapi(
-    route(WRITE, {
-      method: 'delete',
-      path: '/shelves/{id}/books/{bookId}',
-      operationId: 'removeBookFromShelf',
-      summary: 'Take a book off a shelf',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['shelves'],
-      request: { params: ShelfBookParam },
-      responses: { 200: json(OkResponse), ...errors },
-    }),
-    async (c) => {
-      const p = c.req.valid('param');
-      await removeFromShelf(ctxOf(c), p.id, p.bookId);
-      return c.json(ok, 200);
-    },
-  );
+    run: (ctx, { param, json }) =>
+      okAfter(addToShelf(ctx, param.id, ...(json.bookIds ?? [json.bookId!]))),
+  });
+  thin(r, IN_APP, 'delete /shelves/{id}/books', {
+    operationId: 'removeBookFromShelfWithBody',
+    summary: 'Take the book named in the request body off a shelf',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['shelves'],
+    request: { params: IdParam, ...bodyOf(ShelfBookRequest) },
+    responses: { 200: json(OkResponse), ...errors },
+    run: (ctx, { param, json }) => okAfter(removeFromShelf(ctx, param.id, json.bookId)),
+  });
+  thin(r, WRITE, 'delete /shelves/{id}/books/{bookId}', {
+    operationId: 'removeBookFromShelf',
+    summary: 'Take a book off a shelf',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['shelves'],
+    request: { params: ShelfBookParam },
+    responses: { 200: json(OkResponse), ...errors },
+    run: (ctx, { param }) => okAfter(removeFromShelf(ctx, param.id, param.bookId)),
+  });
 
   // ---------------------------------------------------------------- Editions
-  r.openapi(
-    route(READ_MEDIA, {
-      method: 'get',
-      path: '/editions/{id}',
-      operationId: 'getEdition',
-      summary: 'Get an edition and its files',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['editions'],
-      request: { params: IdParam },
-      responses: { 200: json(Edition), ...errors },
-    }),
-    async (c) => c.json(await getEdition(ctxOf(c), c.req.valid('param').id), 200),
-  );
+  thin(r, READ_MEDIA, 'get /editions/{id}', {
+    operationId: 'getEdition',
+    summary: 'Get an edition and its files',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['editions'],
+    request: { params: IdParam },
+    responses: { 200: json(Edition), ...errors },
+    run: (ctx, { param }) => getEdition(ctx, param.id),
+  });
 
-  r.openapi(
-    route(READ_MEDIA, {
-      method: 'get',
-      path: '/editions/{id}/toc',
-      operationId: 'getEditionContents',
-      summary: 'Get an edition’s table of contents',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['editions'],
-      request: { params: IdParam },
-      responses: { 200: json(TocResponse), ...errors },
-    }),
-    async (c) => c.json({ items: await editionToc(ctxOf(c), c.req.valid('param').id) }, 200),
-  );
+  thin(r, READ_MEDIA, 'get /editions/{id}/toc', {
+    operationId: 'getEditionContents',
+    summary: 'Get an edition’s table of contents',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['editions'],
+    request: { params: IdParam },
+    responses: { 200: json(TocResponse), ...errors },
+    run: async (ctx, { param }) => ({ items: await editionToc(ctx, param.id) }),
+  });
 
   r.openapi(
     route(
@@ -512,54 +408,39 @@ export function apiRoutes() {
     },
   );
 
-  r.openapi(
-    route(READ_MEDIA, {
-      method: 'get',
-      path: '/editions/{id}/audio',
-      operationId: 'getEditionAudio',
-      summary: 'Get the tracks and chapters of an audiobook',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['editions'],
-      request: { params: IdParam },
-      responses: { 200: json(AudioResponse), ...errors },
-    }),
-    async (c) => c.json(await audioManifest(ctxOf(c), c.req.valid('param').id), 200),
-  );
+  thin(r, READ_MEDIA, 'get /editions/{id}/audio', {
+    operationId: 'getEditionAudio',
+    summary: 'Get the tracks and chapters of an audiobook',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['editions'],
+    request: { params: IdParam },
+    responses: { 200: json(AudioResponse), ...errors },
+    run: (ctx, { param }) => audioManifest(ctx, param.id),
+  });
 
   // ---------------------------------------------------------------- Progress
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/progress/{editionId}',
-      operationId: 'getReadingProgress',
-      summary: 'Get the saved place in an edition',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['progress'],
-      request: { params: EditionParam },
-      responses: { 200: json(Progress.nullable()), ...errors },
-    }),
-    async (c) => c.json(await getProgress(ctxOf(c), c.req.valid('param').editionId), 200),
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'put',
-      path: '/progress/{editionId}',
-      operationId: 'saveReadingProgress',
-      summary: 'Save the reading or listening place in an edition',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['progress'],
-      request: { params: EditionParam, ...bodyOf(PutProgressRequest) },
-      responses: {
-        200: json(Progress),
-        409: json(ApiErrorBody, 'The place is someone else’s (`other_person`)'),
-        ...errors,
-      },
-    }),
-    async (c) => {
-      const p = await putProgress(ctxOf(c), c.req.valid('param').editionId, c.req.valid('json'));
-      return c.json(p, 200);
+  thin(r, READ, 'get /progress/{editionId}', {
+    operationId: 'getReadingProgress',
+    summary: 'Get the saved place in an edition',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['progress'],
+    request: { params: EditionParam },
+    responses: { 200: json(Progress.nullable()), ...errors },
+    run: (ctx, { param }) => getProgress(ctx, param.editionId),
+  });
+  thin(r, IN_APP, 'put /progress/{editionId}', {
+    operationId: 'saveReadingProgress',
+    summary: 'Save the reading or listening place in an edition',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['progress'],
+    request: { params: EditionParam, ...bodyOf(PutProgressRequest) },
+    responses: {
+      200: json(Progress),
+      409: json(ApiErrorBody, 'The place is someone else’s (`other_person`)'),
+      ...errors,
     },
-  );
+    run: (ctx, { param, json }) => putProgress(ctx, param.editionId, json),
+  });
 
   // ---------------------------------------------------------------- Search
   r.openapi(
@@ -594,105 +475,77 @@ export function apiRoutes() {
     },
   );
 
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/library/search-books',
-      operationId: 'searchBooks',
-      summary: 'List books matching a library search',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['library'],
-      request: { query: SearchBooksQuery },
-      responses: { 200: json(BooksResponse), ...errors },
-    }),
-    async (c) => c.json(await searchBooks(ctxOf(c), c.req.valid('query')), 200),
-  );
+  thin(r, READ, 'get /library/search-books', {
+    operationId: 'searchBooks',
+    summary: 'List books matching a library search',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['library'],
+    request: { query: SearchBooksQuery },
+    responses: { 200: json(BooksResponse), ...errors },
+    run: (ctx, { query }) => searchBooks(ctx, query),
+  });
 
   // ---------------------------------------------------------------- Saved views
-  r.openapi(
-    route(IN_APP, {
-      method: 'get',
-      path: '/views',
-      operationId: 'listViews',
-      summary: 'List one’s saved views',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['library'],
-      responses: { 200: json(ViewsResponse), ...errors },
-    }),
-    async (c) => c.json(await listViews(ctxOf(c)), 200),
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'post',
-      path: '/views',
-      operationId: 'saveView',
-      summary: 'Save a view of the library under a name',
-      'x-carrel': { effect: 'add', idempotent: false },
-      tags: ['library'],
-      description:
-        'A person’s own, up to 50. A name they have used already is a 409, `name_taken`, unless `replace` is sent, ' +
-        'and one more than 50 is a 409, `too_many_views`.',
-      request: bodyOf(SaveViewRequest),
-      responses: {
-        200: json(SavedView),
-        409: json(ApiErrorBody, '`name_taken` or `too_many_views`.'),
-        ...errors,
-      },
-    }),
-    async (c) => c.json(await saveView(ctxOf(c), c.req.valid('json')), 200),
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'patch',
-      path: '/views/{id}',
-      operationId: 'renameView',
-      summary: 'Rename a saved view',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['library'],
-      request: { params: IdParam, ...bodyOf(RenameViewRequest) },
-      responses: {
-        200: json(SavedView),
-        409: json(ApiErrorBody, 'Another view has the name (`name_taken`).'),
-        ...errors,
-      },
-    }),
-    async (c) =>
-      c.json(await renameView(ctxOf(c), c.req.valid('param').id, c.req.valid('json').name), 200),
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'delete',
-      path: '/views/{id}',
-      operationId: 'deleteView',
-      summary: 'Delete a saved view',
-      'x-carrel': { effect: 'delete', idempotent: false },
-      tags: ['library'],
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...errors },
-    }),
-    async (c) => {
-      await deleteView(ctxOf(c), c.req.valid('param').id);
-      return c.json(ok, 200);
+  thin(r, IN_APP, 'get /views', {
+    operationId: 'listViews',
+    summary: 'List one’s saved views',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['library'],
+    responses: { 200: json(ViewsResponse), ...errors },
+    run: (ctx) => listViews(ctx),
+  });
+  thin(r, IN_APP, 'post /views', {
+    operationId: 'saveView',
+    summary: 'Save a view of the library under a name',
+    'x-carrel': { effect: 'add', idempotent: false },
+    tags: ['library'],
+    description:
+      'A person’s own, up to 50. A name they have used already is a 409, `name_taken`, unless `replace` is sent, ' +
+      'and one more than 50 is a 409, `too_many_views`.',
+    request: bodyOf(SaveViewRequest),
+    responses: {
+      200: json(SavedView),
+      409: json(ApiErrorBody, '`name_taken` or `too_many_views`.'),
+      ...errors,
     },
-  );
+    run: (ctx, { json }) => saveView(ctx, json),
+  });
+  thin(r, IN_APP, 'patch /views/{id}', {
+    operationId: 'renameView',
+    summary: 'Rename a saved view',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['library'],
+    request: { params: IdParam, ...bodyOf(RenameViewRequest) },
+    responses: {
+      200: json(SavedView),
+      409: json(ApiErrorBody, 'Another view has the name (`name_taken`).'),
+      ...errors,
+    },
+    run: (ctx, { param, json }) => renameView(ctx, param.id, json.name),
+  });
+  thin(r, IN_APP, 'delete /views/{id}', {
+    operationId: 'deleteView',
+    summary: 'Delete a saved view',
+    'x-carrel': { effect: 'delete', idempotent: false },
+    tags: ['library'],
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), ...errors },
+    run: (ctx, { param }) => okAfter(deleteView(ctx, param.id)),
+  });
 
   // ---------------------------------------------------------------- Sources
-  r.openapi(
-    route(OWNER, {
-      method: 'get',
-      path: '/sources',
-      operationId: 'listSourceFolders',
-      summary: 'List the server’s watched folders',
-      'x-carrel': {
-        effect: 'read',
-        idempotent: true,
-        peopleOnly: 'Lists folders watched by the server.',
-      },
-      tags: ['sources'],
-      responses: { 200: json(SourcesResponse), ...errors },
-    }),
-    async (c) => c.json(await listSources(ctxOf(c)), 200),
-  );
+  thin(r, OWNER, 'get /sources', {
+    operationId: 'listSourceFolders',
+    summary: 'List the server’s watched folders',
+    'x-carrel': {
+      effect: 'read',
+      idempotent: true,
+      peopleOnly: 'Lists folders watched by the server.',
+    },
+    tags: ['sources'],
+    responses: { 200: json(SourcesResponse), ...errors },
+    run: (ctx) => listSources(ctx),
+  });
   r.openapi(
     route(OWNER, {
       method: 'post',
@@ -714,274 +567,190 @@ export function apiRoutes() {
       return c.json(src, 200);
     },
   );
-  r.openapi(
-    route(OWNER, {
-      method: 'get',
-      path: '/sources/browse',
-      operationId: 'browseSourceFolders',
-      summary: 'Browse folders on the server',
-      'x-carrel': {
-        effect: 'read',
-        idempotent: true,
-        peopleOnly: 'Lets the person who runs the server browse its folders.',
-      },
-      tags: ['sources'],
-      request: { query: BrowseQuery },
-      responses: { 200: json(BrowseResponse), ...errors },
-    }),
-    async (c) => c.json(await browse(ctxOf(c), c.req.valid('query').path), 200),
-  );
-  r.openapi(
-    route(OWNER_WRITE, {
-      method: 'post',
-      path: '/sources/scan',
-      operationId: 'scanLibrary',
-      summary: 'Queue a scan of one source folder or all of them',
-      'x-carrel': { effect: 'add', idempotent: false },
-      tags: ['sources'],
-      request: optionalBodyOf(ScanRequest),
-      responses: {
-        200: json(ScanResponse),
-        409: json(
-          ApiErrorBody,
-          'The person whose folder this is has been removed (`person_removed`).',
-        ),
-        ...errors,
-      },
-    }),
-    async (c) =>
-      c.json({ job: await requestScan(ctxOf(c), (c.req.valid('json') ?? {}).sourceId) }, 200),
-  );
-  r.openapi(
-    route(OWNER, {
-      method: 'delete',
-      path: '/sources/{id}',
-      operationId: 'deleteSourceFolder',
-      summary: 'Stop watching a source folder',
-      'x-carrel': {
-        effect: 'delete',
-        idempotent: true,
-        peopleOnly: 'Changes which folders the server watches.',
-      },
-      tags: ['sources'],
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...errors },
-    }),
-    async (c) => {
-      await deleteSource(ctxOf(c), c.req.valid('param').id);
-      return c.json(ok, 200);
+  thin(r, OWNER, 'get /sources/browse', {
+    operationId: 'browseSourceFolders',
+    summary: 'Browse folders on the server',
+    'x-carrel': {
+      effect: 'read',
+      idempotent: true,
+      peopleOnly: 'Lets the person who runs the server browse its folders.',
     },
-  );
+    tags: ['sources'],
+    request: { query: BrowseQuery },
+    responses: { 200: json(BrowseResponse), ...errors },
+    run: (ctx, { query }) => browse(ctx, query.path),
+  });
+  thin(r, OWNER_WRITE, 'post /sources/scan', {
+    operationId: 'scanLibrary',
+    summary: 'Queue a scan of one source folder or all of them',
+    'x-carrel': { effect: 'add', idempotent: false },
+    tags: ['sources'],
+    request: optionalBodyOf(ScanRequest),
+    responses: {
+      200: json(ScanResponse),
+      409: json(
+        ApiErrorBody,
+        'The person whose folder this is has been removed (`person_removed`).',
+      ),
+      ...errors,
+    },
+    run: async (ctx, { json }) => ({ job: await requestScan(ctx, (json ?? {}).sourceId) }),
+  });
+  thin(r, OWNER, 'delete /sources/{id}', {
+    operationId: 'deleteSourceFolder',
+    summary: 'Stop watching a source folder',
+    'x-carrel': {
+      effect: 'delete',
+      idempotent: true,
+      peopleOnly: 'Changes which folders the server watches.',
+    },
+    tags: ['sources'],
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), ...errors },
+    run: (ctx, { param }) => okAfter(deleteSource(ctx, param.id)),
+  });
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'get',
-      path: '/needs-a-look',
-      operationId: 'listImportIssues',
-      summary: 'List imports that need a look',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['sources'],
-      responses: { 200: json(NeedsLookResponse), ...errors },
-    }),
-    async (c) => {
-      const ctx = ctxOf(c);
-      const items = await listNeedsLook(ctx);
-      return c.json({ items }, 200);
+  thin(r, IN_APP, 'get /needs-a-look', {
+    operationId: 'listImportIssues',
+    summary: 'List imports that need a look',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['sources'],
+    responses: { 200: json(NeedsLookResponse), ...errors },
+    run: async (ctx) => ({ items: await listNeedsLook(ctx) }),
+  });
+  thin(r, IN_APP, 'post /needs-a-look/{id}', {
+    operationId: 'resolveImportIssue',
+    summary: 'Settle an import issue, with the option to merge books or remove a duplicate',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['sources'],
+    request: { params: IdParam, ...bodyOf(NeedsLookActionRequest) },
+    responses: {
+      200: json(OkResponse),
+      409: json(
+        ApiErrorBody,
+        'It was settled in another way meanwhile (`settled`), or can’t be done now: `last_edition`, `job_in_progress`',
+      ),
+      ...errors,
     },
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'post',
-      path: '/needs-a-look/{id}',
-      operationId: 'resolveImportIssue',
-      summary: 'Settle an import issue, with the option to merge books or remove a duplicate',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['sources'],
-      request: { params: IdParam, ...bodyOf(NeedsLookActionRequest) },
-      responses: {
-        200: json(OkResponse),
-        409: json(
-          ApiErrorBody,
-          'It was settled in another way meanwhile (`settled`), or can’t be done now: `last_edition`, `job_in_progress`',
-        ),
-        ...errors,
-      },
-    }),
-    async (c) => {
-      const { action, share } = c.req.valid('json');
-      await resolveNeedsLook(ctxOf(c), c.req.valid('param').id, action, { share });
-      return c.json(ok, 200);
-    },
-  );
+    run: (ctx, { param, json }) =>
+      okAfter(resolveNeedsLook(ctx, param.id, json.action, { share: json.share })),
+  });
 
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/jobs',
-      operationId: 'listJobs',
-      summary: 'List recent or active library jobs',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['sources'],
-      request: { query: JobsQuery },
-      responses: { 200: json(JobsResponse), ...errors },
+  thin(r, READ, 'get /jobs', {
+    operationId: 'listJobs',
+    summary: 'List recent or active library jobs',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['sources'],
+    request: { query: JobsQuery },
+    responses: { 200: json(JobsResponse), ...errors },
+    run: async (ctx, { query }) => ({
+      items: await listJobs(ctx, query.active === '1' || query.active === 'true'),
     }),
-    async (c) => {
-      const a = c.req.valid('query').active;
-      return c.json({ items: await listJobs(ctxOf(c), a === '1' || a === 'true') }, 200);
+  });
+  thin(r, IN_APP, 'post /jobs/{id}/cancel', {
+    operationId: 'cancelJob',
+    summary: 'Cancel an import job before it starts',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['sources'],
+    description: 'Stop a job that is adding files, before it starts.',
+    request: { params: IdParam, ...optionalBodyOf(z.object({})) },
+    responses: {
+      200: json(Job),
+      409: json(ApiErrorBody, 'The import has already started (`too_late`).'),
+      ...errors,
     },
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'post',
-      path: '/jobs/{id}/cancel',
-      operationId: 'cancelJob',
-      summary: 'Cancel an import job before it starts',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['sources'],
-      description: 'Stop a job that is adding files, before it starts.',
-      request: { params: IdParam, ...optionalBodyOf(z.object({})) },
-      responses: {
-        200: json(Job),
-        409: json(ApiErrorBody, 'The import has already started (`too_late`).'),
-        ...errors,
-      },
-    }),
-    async (c) => c.json(await cancelLibraryJob(ctxOf(c), c.req.valid('param').id), 200),
-  );
+    run: (ctx, { param }) => cancelLibraryJob(ctx, param.id),
+  });
 
   // ---------------------------------------------------------------- Settings
-  r.openapi(
-    route(IN_APP, {
-      method: 'get',
-      path: '/settings',
-      operationId: 'getPreferences',
-      summary: 'Get personal study and appearance settings',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['settings'],
-      responses: { 200: json(Settings), ...errors },
-    }),
-    async (c) => c.json(await getSettings(ctxOf(c)), 200),
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'patch',
-      path: '/settings',
-      operationId: 'updatePreferences',
-      summary: 'Change personal study and appearance settings',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['settings'],
-      request: bodyOf(PatchSettingsRequest),
-      responses: { 200: json(Settings), ...errors },
-    }),
-    async (c) => c.json(await patchSettings(ctxOf(c), c.req.valid('json')), 200),
-  );
+  thin(r, IN_APP, 'get /settings', {
+    operationId: 'getPreferences',
+    summary: 'Get personal study and appearance settings',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['settings'],
+    responses: { 200: json(Settings), ...errors },
+    run: (ctx) => getSettings(ctx),
+  });
+  thin(r, IN_APP, 'patch /settings', {
+    operationId: 'updatePreferences',
+    summary: 'Change personal study and appearance settings',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['settings'],
+    request: bodyOf(PatchSettingsRequest),
+    responses: { 200: json(Settings), ...errors },
+    run: (ctx, { json }) => patchSettings(ctx, json),
+  });
 
   // ---------------------------------------------------------------- Study
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/study/summary',
-      operationId: 'getStudySummary',
-      summary: 'Get the books with cards due and time to study them',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['study'],
-      responses: { 200: json(StudySummary), ...errors },
-    }),
-    async (c) => c.json(await studySummary(ctxOf(c)), 200),
-  );
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/study/stats',
-      operationId: 'getStudyStats',
-      summary: 'Get flashcard review statistics',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['study'],
-      responses: { 200: json(StudyStats), ...errors },
-    }),
-    async (c) => c.json(await studyStats(ctxOf(c)), 200),
-  );
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/decks',
-      operationId: 'listDecks',
-      summary: 'List flashcard decks',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['study'],
-      responses: { 200: json(DecksResponse), ...errors },
-    }),
-    async (c) => c.json({ items: await listDecks(ctxOf(c)) }, 200),
-  );
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/decks/{id}',
-      operationId: 'getDeck',
-      summary: 'Get a deck and its flashcards',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['study'],
-      request: { params: IdParam },
-      responses: { 200: json(DeckResponse), ...errors },
-    }),
-    async (c) => c.json(await getDeck(ctxOf(c), c.req.valid('param').id), 200),
-  );
-  r.openapi(
-    route(WRITE, {
-      method: 'post',
-      path: '/cards',
-      operationId: 'createCard',
-      summary: 'Add a flashcard to a deck',
-      'x-carrel': { effect: 'add', idempotent: false },
-      tags: ['study'],
-      request: bodyOf(CreateCardRequest),
-      responses: { 200: json(Card), ...errors },
-    }),
-    async (c) => c.json(await createCard(ctxOf(c), c.req.valid('json')), 200),
-  );
-  r.openapi(
-    route(WRITE, {
-      method: 'patch',
-      path: '/cards/{id}',
-      operationId: 'updateCard',
-      summary: 'Edit, suspend or resume a flashcard',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['study'],
-      request: { params: IdParam, ...bodyOf(PatchCardRequest) },
-      responses: { 200: json(Card), ...errors },
-    }),
-    async (c) =>
-      c.json(await patchCard(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 200),
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'delete',
-      path: '/cards/{id}',
-      operationId: 'deleteCard',
-      summary: 'Delete a flashcard for good',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['study'],
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...errors },
-    }),
-    async (c) => {
-      await deleteCard(ctxOf(c), c.req.valid('param').id);
-      return c.json(ok, 200);
-    },
-  );
-  r.openapi(
-    route(IN_APP, {
-      method: 'get',
-      path: '/review/next',
-      operationId: 'getNextReviewCard',
-      summary: 'Get the next flashcard to review',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['study'],
-      request: { query: ReviewNextQuery },
-      responses: { 200: json(ReviewNextResponse), ...errors },
-    }),
-    async (c) => c.json(await reviewNext(ctxOf(c), c.req.valid('query').deckId || undefined), 200),
-  );
+  thin(r, READ, 'get /study/summary', {
+    operationId: 'getStudySummary',
+    summary: 'Get the books with cards due and time to study them',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['study'],
+    responses: { 200: json(StudySummary), ...errors },
+    run: (ctx) => studySummary(ctx),
+  });
+  thin(r, READ, 'get /study/stats', {
+    operationId: 'getStudyStats',
+    summary: 'Get flashcard review statistics',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['study'],
+    responses: { 200: json(StudyStats), ...errors },
+    run: (ctx) => studyStats(ctx),
+  });
+  thin(r, READ, 'get /decks', {
+    operationId: 'listDecks',
+    summary: 'List flashcard decks',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['study'],
+    responses: { 200: json(DecksResponse), ...errors },
+    run: async (ctx) => ({ items: await listDecks(ctx) }),
+  });
+  thin(r, READ, 'get /decks/{id}', {
+    operationId: 'getDeck',
+    summary: 'Get a deck and its flashcards',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['study'],
+    request: { params: IdParam },
+    responses: { 200: json(DeckResponse), ...errors },
+    run: (ctx, { param }) => getDeck(ctx, param.id),
+  });
+  thin(r, WRITE, 'post /cards', {
+    operationId: 'createCard',
+    summary: 'Add a flashcard to a deck',
+    'x-carrel': { effect: 'add', idempotent: false },
+    tags: ['study'],
+    request: bodyOf(CreateCardRequest),
+    responses: { 200: json(Card), ...errors },
+    run: (ctx, { json }) => createCard(ctx, json),
+  });
+  thin(r, WRITE, 'patch /cards/{id}', {
+    operationId: 'updateCard',
+    summary: 'Edit, suspend or resume a flashcard',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['study'],
+    request: { params: IdParam, ...bodyOf(PatchCardRequest) },
+    responses: { 200: json(Card), ...errors },
+    run: (ctx, { param, json }) => patchCard(ctx, param.id, json),
+  });
+  thin(r, IN_APP, 'delete /cards/{id}', {
+    operationId: 'deleteCard',
+    summary: 'Delete a flashcard for good',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['study'],
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), ...errors },
+    run: (ctx, { param }) => okAfter(deleteCard(ctx, param.id)),
+  });
+  thin(r, IN_APP, 'get /review/next', {
+    operationId: 'getNextReviewCard',
+    summary: 'Get the next flashcard to review',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['study'],
+    request: { query: ReviewNextQuery },
+    responses: { 200: json(ReviewNextResponse), ...errors },
+    run: (ctx, { query }) => reviewNext(ctx, query.deckId || undefined),
+  });
   // Registered before /review/{cardId} so "undo" isn't parsed as a card id.
   r.openapi(
     route(IN_APP, {

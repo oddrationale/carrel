@@ -36,6 +36,7 @@ import { onlyOwnPages } from './auth.js';
 import { bodyOf, ctxOf, errors, IdParam, json, newRouter } from './common.js';
 import type { Helpers } from './email-routes.js';
 import { ANYONE, OWNER, route } from './needs.js';
+import { okAfter, thin } from './thin.js';
 import { later, limits, mailSender, MINUTES, tooMany } from './send-mail.js';
 
 export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpers) {
@@ -67,52 +68,38 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     },
   );
 
-  r.openapi(
-    route(OWNER, {
-      method: 'delete',
-      path: '/people/{id}',
-      operationId: 'removePerson',
-      summary: 'Remove someone’s access to this server',
-      'x-carrel': {
-        effect: 'delete',
-        idempotent: true,
-        peopleOnly: 'Takes away access to the server.',
-      },
-      tags: ['people'],
-      description:
-        'Remove someone. They are signed out at once, with their agents and links. Everything of theirs is kept for ' +
-        '30 days, and after that deleted for good.',
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...refused, 404: errors[404], 409: errors[400] },
-    }),
-    async (c) => {
-      await removePerson(ctxOf(c), c.req.valid('param').id);
-      return c.json({ ok: true as const }, 200);
+  thin(r, OWNER, 'delete /people/{id}', {
+    operationId: 'removePerson',
+    summary: 'Remove someone’s access to this server',
+    'x-carrel': {
+      effect: 'delete',
+      idempotent: true,
+      peopleOnly: 'Takes away access to the server.',
     },
-  );
+    tags: ['people'],
+    description:
+      'Remove someone. They are signed out at once, with their agents and links. Everything of theirs is kept for ' +
+      '30 days, and after that deleted for good.',
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), ...refused, 404: errors[404], 409: errors[400] },
+    run: (ctx, { param }) => okAfter(removePerson(ctx, param.id)),
+  });
 
-  r.openapi(
-    route(OWNER, {
-      method: 'post',
-      path: '/people/{id}/restore',
-      operationId: 'restorePerson',
-      summary: 'Give a removed person access to the server again',
-      'x-carrel': {
-        effect: 'change',
-        idempotent: true,
-        peopleOnly: 'Restores access to the server.',
-      },
-      tags: ['people'],
-      description:
-        'Bring someone back within 30 days. They find everything as it was, and sign in again.',
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...refused, 404: errors[404], 409: errors[400] },
-    }),
-    async (c) => {
-      await bringBack(ctxOf(c), c.req.valid('param').id);
-      return c.json({ ok: true as const }, 200);
+  thin(r, OWNER, 'post /people/{id}/restore', {
+    operationId: 'restorePerson',
+    summary: 'Give a removed person access to the server again',
+    'x-carrel': {
+      effect: 'change',
+      idempotent: true,
+      peopleOnly: 'Restores access to the server.',
     },
-  );
+    tags: ['people'],
+    description:
+      'Bring someone back within 30 days. They find everything as it was, and sign in again.',
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), ...refused, 404: errors[404], 409: errors[400] },
+    run: (ctx, { param }) => okAfter(bringBack(ctx, param.id)),
+  });
 
   r.openapi(
     route(OWNER, {
@@ -188,27 +175,20 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
     },
   );
 
-  r.openapi(
-    route(OWNER, {
-      method: 'delete',
-      path: '/invitations/{id}',
-      operationId: 'withdrawInvitation',
-      summary: 'Withdraw an invitation to the server',
-      'x-carrel': {
-        effect: 'delete',
-        idempotent: true,
-        peopleOnly: 'Ends an invitation’s access.',
-      },
-      tags: ['people'],
-      description: 'Take an invitation back: its code and link stop working.',
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...refused, 404: errors[404] },
-    }),
-    async (c) => {
-      await takeBackInvitation(ctxOf(c), c.req.valid('param').id);
-      return c.json({ ok: true as const }, 200);
+  thin(r, OWNER, 'delete /invitations/{id}', {
+    operationId: 'withdrawInvitation',
+    summary: 'Withdraw an invitation to the server',
+    'x-carrel': {
+      effect: 'delete',
+      idempotent: true,
+      peopleOnly: 'Ends an invitation’s access.',
     },
-  );
+    tags: ['people'],
+    description: 'Take an invitation back: its code and link stop working.',
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), ...refused, 404: errors[404] },
+    run: (ctx, { param }) => okAfter(takeBackInvitation(ctx, param.id)),
+  });
 
   // -------------------------------------------------------------------------- whoever was invited
 

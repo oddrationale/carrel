@@ -10,6 +10,7 @@ import {
 } from '@carrel/shared';
 import type { AppCtx } from '../services/context.js';
 import { IN_APP, rawGet, READ, route } from './needs.js';
+import { okAfter, thin } from './thin.js';
 import { bodyOf, errors, IdParam, json, newRouter, ctxOf } from './common.js';
 import {
   createAccessToken,
@@ -47,18 +48,14 @@ export function connectionRoutes(app: AppCtx) {
       ),
   );
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'get',
-      path: '/access-tokens',
-      operationId: 'listAccessTokens',
-      summary: 'List access tokens and connected apps',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['connections'],
-      responses: { 200: json(AccessTokensResponse), 401: errors[401] },
-    }),
-    async (c) => c.json({ items: await listAccessTokens(ctxOf(c)) }, 200),
-  );
+  thin(r, IN_APP, 'get /access-tokens', {
+    operationId: 'listAccessTokens',
+    summary: 'List access tokens and connected apps',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['connections'],
+    responses: { 200: json(AccessTokensResponse), 401: errors[401] },
+    run: async (ctx) => ({ items: await listAccessTokens(ctx) }),
+  });
 
   r.openapi(
     route(IN_APP, {
@@ -86,42 +83,31 @@ export function connectionRoutes(app: AppCtx) {
     },
   );
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'get',
-      path: '/access-tokens/activity',
-      operationId: 'listAgentActivity',
-      summary: 'List recent changes made by agents',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['connections'],
-      description: 'What agents changed with a token, newest first (kept for 90 days).',
-      responses: { 200: json(TokenActivityResponse), 401: errors[401] },
-    }),
-    async (c) => c.json({ items: await listActivity(ctxOf(c)) }, 200),
-  );
+  thin(r, IN_APP, 'get /access-tokens/activity', {
+    operationId: 'listAgentActivity',
+    summary: 'List recent changes made by agents',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['connections'],
+    description: 'What agents changed with a token, newest first (kept for 90 days).',
+    responses: { 200: json(TokenActivityResponse), 401: errors[401] },
+    run: async (ctx) => ({ items: await listActivity(ctx) }),
+  });
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'delete',
-      path: '/access-tokens/{id}',
-      operationId: 'revokeAccessToken',
-      summary: 'Revoke an access token or disconnect an app',
-      'x-carrel': {
-        effect: 'delete',
-        idempotent: true,
-        peopleOnly: 'Ends access for an agent or app.',
-      },
-      tags: ['connections'],
-      description:
-        'Revoke a token or an app’s connection. It and every file link made with it stop working at once.',
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...errors },
-    }),
-    async (c) => {
-      await revokeAccessToken(ctxOf(c), c.req.valid('param').id);
-      return c.json({ ok: true as const }, 200);
+  thin(r, IN_APP, 'delete /access-tokens/{id}', {
+    operationId: 'revokeAccessToken',
+    summary: 'Revoke an access token or disconnect an app',
+    'x-carrel': {
+      effect: 'delete',
+      idempotent: true,
+      peopleOnly: 'Ends access for an agent or app.',
     },
-  );
+    tags: ['connections'],
+    description:
+      'Revoke a token or an app’s connection. It and every file link made with it stop working at once.',
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), ...errors },
+    run: (ctx, { param }) => okAfter(revokeAccessToken(ctx, param.id)),
+  });
 
   rawGet(
     r,

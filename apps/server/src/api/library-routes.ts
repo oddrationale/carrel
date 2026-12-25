@@ -37,6 +37,7 @@ import {
   UploadQuery,
 } from '@carrel/shared';
 import { IN_APP, rawGet, READ, READ_MEDIA, route, WRITE, WRITE_AGREED } from './needs.js';
+import { okAfter, thin } from './thin.js';
 import {
   bodyOf,
   byAgent,
@@ -95,7 +96,6 @@ import {
   putTranscript,
 } from '../services/derived.js';
 
-const ok = { ok: true as const };
 const conflictErr = json(ApiErrorBody, 'Conflict');
 /** (Not `id`: an upload link is for any number of files, and `:id` is what a link is for.) */
 const UploadParam = z.object({ upload: z.string().toLowerCase() });
@@ -140,37 +140,29 @@ export function libraryRoutes() {
       return c.json(await withFile(c, (body) => receiveUpload(ctxOf(c), name, body)), 201);
     },
   );
-  r.openapi(
-    route(UPLOADS, {
-      method: 'post',
-      path: '/uploads/start',
-      operationId: 'startUpload',
-      summary: 'Start or resume an upload in pieces',
-      'x-carrel': { effect: 'add', idempotent: false },
-      tags: ['uploads'],
-      description:
-        'Start sending a large file in pieces, or go on with one that was cut off (the same `key`, name and size). ' +
-        'Without `key`, another request starts a new upload. ' +
-        'Then PUT the pieces to /uploads/{upload}, and POST /uploads/{upload}/finish.',
-      request: bodyOf(StartUploadRequest),
-      responses: { 200: json(UploadProgress), ...noRoom, ...errors },
-    }),
-    async (c) => c.json(await startUpload(ctxOf(c), c.req.valid('json')), 200),
-  );
-  r.openapi(
-    route(UPLOADS, {
-      method: 'get',
-      path: '/uploads/{upload}',
-      operationId: 'getUploadProgress',
-      summary: 'Check how much of an upload has arrived',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['uploads'],
-      description: 'How much of a file has arrived.',
-      request: { params: UploadParam },
-      responses: { 200: json(UploadProgress), ...errors },
-    }),
-    async (c) => c.json(await uploadProgress(ctxOf(c), c.req.valid('param').upload), 200),
-  );
+  thin(r, UPLOADS, 'post /uploads/start', {
+    operationId: 'startUpload',
+    summary: 'Start or resume an upload in pieces',
+    'x-carrel': { effect: 'add', idempotent: false },
+    tags: ['uploads'],
+    description:
+      'Start sending a large file in pieces, or go on with one that was cut off (the same `key`, name and size). ' +
+      'Without `key`, another request starts a new upload. ' +
+      'Then PUT the pieces to /uploads/{upload}, and POST /uploads/{upload}/finish.',
+    request: bodyOf(StartUploadRequest),
+    responses: { 200: json(UploadProgress), ...noRoom, ...errors },
+    run: (ctx, { json }) => startUpload(ctx, json),
+  });
+  thin(r, UPLOADS, 'get /uploads/{upload}', {
+    operationId: 'getUploadProgress',
+    summary: 'Check how much of an upload has arrived',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['uploads'],
+    description: 'How much of a file has arrived.',
+    request: { params: UploadParam },
+    responses: { 200: json(UploadProgress), ...errors },
+    run: (ctx, { param }) => uploadProgress(ctx, param.upload),
+  });
   r.openapi(
     route(UPLOADS, {
       method: 'put',
@@ -197,26 +189,22 @@ export function libraryRoutes() {
       return c.json(await withFile(c, (body) => receivePiece(ctxOf(c), upload, at, body)), 200);
     },
   );
-  r.openapi(
-    route(UPLOADS, {
-      method: 'post',
-      path: '/uploads/{upload}/finish',
-      operationId: 'finishUpload',
-      summary: 'Finish an upload after all pieces arrive',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['uploads'],
-      description:
-        'All pieces are sent. Answers like POST /uploads, and the same again when asked twice.',
-      request: { params: UploadParam },
-      responses: {
-        200: json(Upload),
-        409: json(ApiErrorBody, 'Some of it is missing (`not_complete`)'),
-        413: noRoom[413],
-        ...errors,
-      },
-    }),
-    async (c) => c.json(await finishUpload(ctxOf(c), c.req.valid('param').upload), 200),
-  );
+  thin(r, UPLOADS, 'post /uploads/{upload}/finish', {
+    operationId: 'finishUpload',
+    summary: 'Finish an upload after all pieces arrive',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['uploads'],
+    description:
+      'All pieces are sent. Answers like POST /uploads, and the same again when asked twice.',
+    request: { params: UploadParam },
+    responses: {
+      200: json(Upload),
+      409: json(ApiErrorBody, 'Some of it is missing (`not_complete`)'),
+      413: noRoom[413],
+      ...errors,
+    },
+    run: (ctx, { param }) => finishUpload(ctx, param.upload),
+  });
 
   // ---------------------------------------------------------------- Books
   r.openapi(
@@ -289,374 +277,266 @@ export function libraryRoutes() {
     },
   );
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'post',
-      path: '/books/{id}/merge',
-      operationId: 'mergeBooks',
-      summary: 'Move other books into this book and remove their separate entries',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['editions'],
-      description:
-        'Move other books into this one, with their files, places, flashcards and notes. By default they go ' +
-        'with it, like a workbook, and show under Study (`as`: companion); `as`: full means they are the same ' +
-        'book in another format. The moved books stop being books of their own; POST /editions/{id}/separate ' +
-        'takes one out again. When this book is shared, what others couldn’t see before stays hidden from them ' +
-        'unless `share` is true. 409 `job_in_progress` while a job runs for one of them.',
-      request: { params: IdParam, ...bodyOf(MoveIntoBookRequest) },
-      responses: { 200: json(BookDetail), 409: conflictErr, ...errors },
-    }),
-    async (c) => {
-      const { bookIds, ...how } = c.req.valid('json');
-      return c.json(await moveIntoBook(ctxOf(c), c.req.valid('param').id, bookIds, how), 200);
-    },
-  );
+  thin(r, IN_APP, 'post /books/{id}/merge', {
+    operationId: 'mergeBooks',
+    summary: 'Move other books into this book and remove their separate entries',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['editions'],
+    description:
+      'Move other books into this one, with their files, places, flashcards and notes. By default they go ' +
+      'with it, like a workbook, and show under Study (`as`: companion); `as`: full means they are the same ' +
+      'book in another format. The moved books stop being books of their own; POST /editions/{id}/separate ' +
+      'takes one out again. When this book is shared, what others couldn’t see before stays hidden from them ' +
+      'unless `share` is true. 409 `job_in_progress` while a job runs for one of them.',
+    request: { params: IdParam, ...bodyOf(MoveIntoBookRequest) },
+    responses: { 200: json(BookDetail), 409: conflictErr, ...errors },
+    run: (ctx, { param, json: { bookIds, ...how } }) => moveIntoBook(ctx, param.id, bookIds, how),
+  });
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'post',
-      path: '/editions/{id}/separate',
-      operationId: 'separateEdition',
-      summary: 'Move an edition into a private book of its own',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['editions'],
-      description:
-        'Make an edition a book of its own, with the details it had if it was one before. Answers with that ' +
-        'book. 409 `last_edition` for the book’s only edition.',
-      request: { params: IdParam },
-      responses: { 200: json(BookDetail), 409: conflictErr, ...errors },
-    }),
-    async (c) => c.json(await separateEdition(ctxOf(c), c.req.valid('param').id), 200),
-  );
+  thin(r, IN_APP, 'post /editions/{id}/separate', {
+    operationId: 'separateEdition',
+    summary: 'Move an edition into a private book of its own',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['editions'],
+    description:
+      'Make an edition a book of its own, with the details it had if it was one before. Answers with that ' +
+      'book. 409 `last_edition` for the book’s only edition.',
+    request: { params: IdParam },
+    responses: { 200: json(BookDetail), 409: conflictErr, ...errors },
+    run: (ctx, { param }) => separateEdition(ctx, param.id),
+  });
 
-  r.openapi(
-    route(WRITE, {
-      method: 'patch',
-      path: '/editions/{id}',
-      operationId: 'updateEdition',
-      summary: 'Edit an edition or make it the default',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['editions'],
-      description:
-        'Rename an edition, or choose it as the one that opens for its kind (`preferred`).',
-      request: { params: IdParam, ...bodyOf(PatchEditionRequest) },
-      responses: { 200: json(Edition), ...errors },
-    }),
-    async (c) =>
-      c.json(await patchEdition(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 200),
-  );
+  thin(r, WRITE, 'patch /editions/{id}', {
+    operationId: 'updateEdition',
+    summary: 'Edit an edition or make it the default',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['editions'],
+    description:
+      'Rename an edition, or choose it as the one that opens for its kind (`preferred`).',
+    request: { params: IdParam, ...bodyOf(PatchEditionRequest) },
+    responses: { 200: json(Edition), ...errors },
+    run: (ctx, { param, json }) => patchEdition(ctx, param.id, json),
+  });
 
-  r.openapi(
-    route(WRITE, {
-      method: 'post',
-      path: '/preview',
-      operationId: 'previewChange',
-      summary: 'Find out what a change would do, without doing it',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['agents'],
-      description:
-        'Name an operation by its `operationId`, with what it takes in its path and body as `input`. The answer is what ' +
-        'it would do now, and a `mark`. Tell the person what it does. When they agree, do it with the mark in ' +
-        '`Carrel-Agreed`. It counts for one change, made within half a day. Every operation with ' +
-        '`x-carrel.access.mark` is here. The errors are those of the operation, and 409 `busy` when something else is changing it.',
-      request: bodyOf(PreviewRequest),
-      responses: { 200: json(PreviewResponse), 409: conflictErr, ...errors },
-    }),
-    async (c) => c.json(await previewChange(ctxOf(c), c.req.valid('json')), 200),
-  );
+  thin(r, WRITE, 'post /preview', {
+    operationId: 'previewChange',
+    summary: 'Find out what a change would do, without doing it',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['agents'],
+    description:
+      'Name an operation by its `operationId`, with what it takes in its path and body as `input`. The answer is what ' +
+      'it would do now, and a `mark`. Tell the person what it does. When they agree, do it with the mark in ' +
+      '`Carrel-Agreed`. It counts for one change, made within half a day. Every operation with ' +
+      '`x-carrel.access.mark` is here. The errors are those of the operation, and 409 `busy` when something else is changing it.',
+    request: bodyOf(PreviewRequest),
+    responses: { 200: json(PreviewResponse), 409: conflictErr, ...errors },
+    run: (ctx, { json }) => previewChange(ctx, json),
+  });
 
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'delete',
-      path: '/editions/{id}',
-      operationId: 'deleteEdition',
-      summary: 'Remove an edition and its files for good',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['editions'],
-      description:
-        'Remove an edition for good: its files in the library, places, read-along and transcript. ' +
-        'Files in the sources stay and aren’t imported again. 409 `last_edition` for the book’s only ' +
-        'edition, 409 `job_in_progress` while a job runs for the book. 409 `not_agreed` or `changed` when the ' +
-        'person has to agree first, with what it does now and its mark in `error.preview`.',
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), 409: json(NotAgreedBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      await removeEdition(ctxOf(c), c.req.valid('param').id, { mark: markOf(c) });
-      return c.json(ok, 200);
-    },
-  );
+  thin(r, WRITE_AGREED, 'delete /editions/{id}', {
+    operationId: 'deleteEdition',
+    summary: 'Remove an edition and its files for good',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['editions'],
+    description:
+      'Remove an edition for good: its files in the library, places, read-along and transcript. ' +
+      'Files in the sources stay and aren’t imported again. 409 `last_edition` for the book’s only ' +
+      'edition, 409 `job_in_progress` while a job runs for the book. 409 `not_agreed` or `changed` when the ' +
+      'person has to agree first, with what it does now and its mark in `error.preview`.',
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    run: (ctx, { param }, c) => okAfter(removeEdition(ctx, param.id, { mark: markOf(c) })),
+  });
 
-  r.openapi(
-    route(WRITE, {
-      method: 'post',
-      path: '/editions/{id}/segments',
-      operationId: 'addChapterAudio',
-      summary: 'Add, insert or replace audiobook tracks',
-      'x-carrel': { effect: 'change', idempotent: false },
-      tags: ['editions'],
-      description:
-        'Add chapter audio to an audiobook: append, insert `at` an index, or `replace` the part at an index. ' +
-        'Each change is a new version; replaced audio is kept (not played) until DELETE /editions/{id}/replaced. ' +
-        'Read-along, the transcript and the listening place move to the new timeline. ' +
-        '409 `not_agreed` with an access token when others see the audiobook: add_chapter_audio of the MCP server asks first.',
-      request: { params: IdParam, ...bodyOf(AddSegmentsRequest) },
-      responses: {
-        200: json(Edition),
-        409: json(
-          ApiErrorBody,
-          'Wait for work on this book to finish (`job_in_progress`). For shared audio, use the MCP tool to ask first (`not_agreed`).',
-        ),
-        ...errors,
-      },
-    }),
-    async (c) =>
-      c.json(
-        await addSegments(
-          ctxOf(c),
-          c.req.valid('param').id,
-          c.req.valid('json'),
-          undefined,
-          byAgent(c),
-        ),
-        200,
+  thin(r, WRITE, 'post /editions/{id}/segments', {
+    operationId: 'addChapterAudio',
+    summary: 'Add, insert or replace audiobook tracks',
+    'x-carrel': { effect: 'change', idempotent: false },
+    tags: ['editions'],
+    description:
+      'Add chapter audio to an audiobook: append, insert `at` an index, or `replace` the part at an index. ' +
+      'Each change is a new version; replaced audio is kept (not played) until DELETE /editions/{id}/replaced. ' +
+      'Read-along, the transcript and the listening place move to the new timeline. ' +
+      '409 `not_agreed` with an access token when others see the audiobook: add_chapter_audio of the MCP server asks first.',
+    request: { params: IdParam, ...bodyOf(AddSegmentsRequest) },
+    responses: {
+      200: json(Edition),
+      409: json(
+        ApiErrorBody,
+        'Wait for work on this book to finish (`job_in_progress`). For shared audio, use the MCP tool to ask first (`not_agreed`).',
       ),
-  );
-
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'delete',
-      path: '/editions/{id}/replaced',
-      operationId: 'deleteReplacedAudio',
-      summary: 'Delete replaced audiobook tracks for good',
-      'x-carrel': { effect: 'delete', idempotent: false },
-      tags: ['editions'],
-      description:
-        'Delete the audio that newer chapter audio replaced. 409 `not_agreed` or `changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
-      request: { params: IdParam },
-      responses: { 200: json(Edition), 409: json(NotAgreedBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      const how = { mark: markOf(c) };
-      return c.json(
-        (await removeReplacedAudio(ctxOf(c), c.req.valid('param').id, how)).edition,
-        200,
-      );
+      ...errors,
     },
-  );
+    run: (ctx, { param, json }, c) => addSegments(ctx, param.id, json, undefined, byAgent(c)),
+  });
 
-  r.openapi(
-    route(READ_MEDIA, {
-      method: 'get',
-      path: '/editions/{id}/alignment',
-      operationId: 'getReadAlong',
-      summary: 'Get the read-along timing for an edition',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['editions'],
-      description:
-        'Read-along spans of an audiobook edition against an ebook edition, sorted by time. Accepts ?t=<token>.',
-      request: { params: IdParam, query: AlignmentQuery },
-      responses: { 200: json(AlignmentResponse), ...errors },
-    }),
-    async (c) => {
-      const ebook = c.req.valid('query').ebook;
-      return c.json(await getAlignment(ctxOf(c), c.req.valid('param').id, ebook || undefined), 200);
-    },
-  );
-  r.openapi(
-    route(WRITE, {
-      method: 'put',
-      path: '/editions/{id}/alignment',
-      operationId: 'addReadAlongVersion',
-      summary: 'Add a new version of an edition’s read-along timing',
-      'x-carrel': { effect: 'add', idempotent: false },
-      tags: ['editions'],
-      description:
-        'Add read-along sync data for this audiobook and an ebook of the same book. A pair that already has ' +
-        'it gets a new version. Read it back with GET /editions/{id}/alignment?ebook=.',
-      request: { params: IdParam, ...bodyOf(PutAlignmentRequest) },
-      responses: { 200: json(DerivedItem), ...errors },
-    }),
-    async (c) =>
-      c.json(await putAlignment(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 200),
-  );
+  thin(r, WRITE_AGREED, 'delete /editions/{id}/replaced', {
+    operationId: 'deleteReplacedAudio',
+    summary: 'Delete replaced audiobook tracks for good',
+    'x-carrel': { effect: 'delete', idempotent: false },
+    tags: ['editions'],
+    description:
+      'Delete the audio that newer chapter audio replaced. 409 `not_agreed` or `changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
+    request: { params: IdParam },
+    responses: { 200: json(Edition), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    run: async (ctx, { param }, c) =>
+      (await removeReplacedAudio(ctx, param.id, { mark: markOf(c) })).edition,
+  });
 
-  r.openapi(
-    route(WRITE, {
-      method: 'put',
-      path: '/editions/{id}/transcript',
-      operationId: 'addTranscriptVersion',
-      summary: 'Add a new version of an audiobook transcript',
-      'x-carrel': { effect: 'add', idempotent: false },
-      tags: ['editions'],
-      description:
-        'Add a transcript (timed lines) for this audiobook; one that exists gets a new version. Its text is ' +
-        'searchable (GET /search?transcripts=true).',
-      request: { params: IdParam, ...bodyOf(PutTranscriptRequest) },
-      responses: { 200: json(DerivedItem), ...errors },
-    }),
-    async (c) =>
-      c.json(await putTranscript(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 200),
-  );
+  thin(r, READ_MEDIA, 'get /editions/{id}/alignment', {
+    operationId: 'getReadAlong',
+    summary: 'Get the read-along timing for an edition',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['editions'],
+    description:
+      'Read-along spans of an audiobook edition against an ebook edition, sorted by time. Accepts ?t=<token>.',
+    request: { params: IdParam, query: AlignmentQuery },
+    responses: { 200: json(AlignmentResponse), ...errors },
+    run: (ctx, { param, query }) => getAlignment(ctx, param.id, query.ebook || undefined),
+  });
+  thin(r, WRITE, 'put /editions/{id}/alignment', {
+    operationId: 'addReadAlongVersion',
+    summary: 'Add a new version of an edition’s read-along timing',
+    'x-carrel': { effect: 'add', idempotent: false },
+    tags: ['editions'],
+    description:
+      'Add read-along sync data for this audiobook and an ebook of the same book. A pair that already has ' +
+      'it gets a new version. Read it back with GET /editions/{id}/alignment?ebook=.',
+    request: { params: IdParam, ...bodyOf(PutAlignmentRequest) },
+    responses: { 200: json(DerivedItem), ...errors },
+    run: (ctx, { param, json }) => putAlignment(ctx, param.id, json),
+  });
 
-  r.openapi(
-    route(READ_MEDIA, {
-      method: 'get',
-      path: '/editions/{id}/transcript',
-      operationId: 'getTranscript',
-      summary: 'Get the current transcript for an audiobook',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['editions'],
-      request: { params: IdParam },
-      responses: { 200: json(TranscriptResponse), ...errors },
-    }),
-    async (c) => c.json(await getTranscript(ctxOf(c), c.req.valid('param').id), 200),
-  );
+  thin(r, WRITE, 'put /editions/{id}/transcript', {
+    operationId: 'addTranscriptVersion',
+    summary: 'Add a new version of an audiobook transcript',
+    'x-carrel': { effect: 'add', idempotent: false },
+    tags: ['editions'],
+    description:
+      'Add a transcript (timed lines) for this audiobook; one that exists gets a new version. Its text is ' +
+      'searchable (GET /search?transcripts=true).',
+    request: { params: IdParam, ...bodyOf(PutTranscriptRequest) },
+    responses: { 200: json(DerivedItem), ...errors },
+    run: (ctx, { param, json }) => putTranscript(ctx, param.id, json),
+  });
+
+  thin(r, READ_MEDIA, 'get /editions/{id}/transcript', {
+    operationId: 'getTranscript',
+    summary: 'Get the current transcript for an audiobook',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['editions'],
+    request: { params: IdParam },
+    responses: { 200: json(TranscriptResponse), ...errors },
+    run: (ctx, { param }) => getTranscript(ctx, param.id),
+  });
 
   // ---------------------------------------------------------------- Sharing
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'put',
-      path: '/books/sharing',
-      operationId: 'setBookSharing',
-      summary: 'Share books with everyone on the server or make them private',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['sharing'],
-      description:
-        'Let everyone on this server see books of yours, or keep them to yourself again. ' +
-        'Flashcards and places are never shared, and summaries and notes only one by one. When you stop, ' +
-        'whoever added files, notes or cards to a book ' +
-        'goes on with those in a book of their own; sharing it again doesn’t bring them back. 404 or 403 when one ' +
-        'of them isn’t yours, and then nothing changes. `failed` has those that couldn’t be changed just now. ' +
-        '409 `not_agreed` or `changed` when the person has to agree first, ' +
-        'with what it does now and its mark in `error.preview`. One mark is for all of these books.',
-      request: bodyOf(ShareBooksRequest),
-      responses: { 200: json(ShareBooksResponse), 409: json(NotAgreedBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      const { bookIds, shared } = c.req.valid('json');
-      const { failed } = await shareBooks(ctxOf(c), bookIds, shared, { mark: markOf(c) });
-      return c.json({ failed }, 200);
+  thin(r, WRITE_AGREED, 'put /books/sharing', {
+    operationId: 'setBookSharing',
+    summary: 'Share books with everyone on the server or make them private',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['sharing'],
+    description:
+      'Let everyone on this server see books of yours, or keep them to yourself again. ' +
+      'Flashcards and places are never shared, and summaries and notes only one by one. When you stop, ' +
+      'whoever added files, notes or cards to a book ' +
+      'goes on with those in a book of their own; sharing it again doesn’t bring them back. 404 or 403 when one ' +
+      'of them isn’t yours, and then nothing changes. `failed` has those that couldn’t be changed just now. ' +
+      '409 `not_agreed` or `changed` when the person has to agree first, ' +
+      'with what it does now and its mark in `error.preview`. One mark is for all of these books.',
+    request: bodyOf(ShareBooksRequest),
+    responses: { 200: json(ShareBooksResponse), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    run: async (ctx, { json }, c) => {
+      const { failed } = await shareBooks(ctx, json.bookIds, json.shared, { mark: markOf(c) });
+      return { failed };
     },
-  );
+  });
 
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'put',
-      path: '/editions/{id}/sharing',
-      operationId: 'setEditionSharing',
-      summary: 'Share a file you added to someone else’s book or make it private',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['sharing'],
-      description:
-        'Let everyone who sees the book see a file you added to someone else’s book, or keep it to yourself ' +
-        'again. 400 for what came with the book, which is shared when the book is. ' +
-        '409 `not_agreed` or `changed` when the person has to agree first, ' +
-        'with what it does now and its mark in `error.preview`.',
-      request: { params: IdParam, ...bodyOf(ShareEditionRequest) },
-      responses: { 200: json(Edition), 409: json(NotAgreedBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      const { id } = c.req.valid('param');
-      await shareEdition(ctxOf(c), id, c.req.valid('json').shared, { mark: markOf(c) });
-      return c.json(await getEdition(ctxOf(c), id), 200);
+  thin(r, WRITE_AGREED, 'put /editions/{id}/sharing', {
+    operationId: 'setEditionSharing',
+    summary: 'Share a file you added to someone else’s book or make it private',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['sharing'],
+    description:
+      'Let everyone who sees the book see a file you added to someone else’s book, or keep it to yourself ' +
+      'again. 400 for what came with the book, which is shared when the book is. ' +
+      '409 `not_agreed` or `changed` when the person has to agree first, ' +
+      'with what it does now and its mark in `error.preview`.',
+    request: { params: IdParam, ...bodyOf(ShareEditionRequest) },
+    responses: { 200: json(Edition), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    run: async (ctx, { param, json }, c) => {
+      await shareEdition(ctx, param.id, json.shared, { mark: markOf(c) });
+      return getEdition(ctx, param.id);
     },
-  );
+  });
 
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'put',
-      path: '/editions/{id}/hiding',
-      operationId: 'setEditionHidden',
-      summary: 'Hide an edition from others or show it again',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['sharing'],
-      description:
-        'Hide a file that someone else shared on your book, or show it again. Whoever added it keeps it, and ' +
-        'sees that it’s hidden from others. ' +
-        '409 `not_agreed` or `changed` when the person has to agree first, ' +
-        'with what it does now and its mark in `error.preview`.',
-      request: { params: IdParam, ...bodyOf(HideEditionRequest) },
-      responses: { 200: json(Edition), 409: json(NotAgreedBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      const { id } = c.req.valid('param');
-      await hideEdition(ctxOf(c), id, c.req.valid('json').hidden, { mark: markOf(c) });
-      return c.json(await getEdition(ctxOf(c), id), 200);
+  thin(r, WRITE_AGREED, 'put /editions/{id}/hiding', {
+    operationId: 'setEditionHidden',
+    summary: 'Hide an edition from others or show it again',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['sharing'],
+    description:
+      'Hide a file that someone else shared on your book, or show it again. Whoever added it keeps it, and ' +
+      'sees that it’s hidden from others. ' +
+      '409 `not_agreed` or `changed` when the person has to agree first, ' +
+      'with what it does now and its mark in `error.preview`.',
+    request: { params: IdParam, ...bodyOf(HideEditionRequest) },
+    responses: { 200: json(Edition), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    run: async (ctx, { param, json }, c) => {
+      await hideEdition(ctx, param.id, json.hidden, { mark: markOf(c) });
+      return getEdition(ctx, param.id);
     },
-  );
+  });
 
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'put',
-      path: '/derived/{id}/sharing',
-      operationId: 'setDerivedSharing',
-      summary: 'Share a summary or notes of yours or make them private',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['sharing'],
-      description:
-        'Let everyone who sees the book read a summary, chapter notes or study guide of yours, or keep it to ' +
-        'yourself again. Others get the newest version only. 400 for a transcript or read-along, which go with ' +
-        'their files, and on a book only you see. ' +
-        '409 `not_agreed` or `changed` when the person has to agree first, ' +
-        'with what it does now and its mark in `error.preview`.',
-      request: { params: IdParam, ...bodyOf(ShareEditionRequest) },
-      responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      const { id } = c.req.valid('param');
-      await shareDerived(ctxOf(c), id, c.req.valid('json').shared, { mark: markOf(c) });
-      return c.json(await getDerived(ctxOf(c), id), 200);
+  thin(r, WRITE_AGREED, 'put /derived/{id}/sharing', {
+    operationId: 'setDerivedSharing',
+    summary: 'Share a summary or notes of yours or make them private',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['sharing'],
+    description:
+      'Let everyone who sees the book read a summary, chapter notes or study guide of yours, or keep it to ' +
+      'yourself again. Others get the newest version only. 400 for a transcript or read-along, which go with ' +
+      'their files, and on a book only you see. ' +
+      '409 `not_agreed` or `changed` when the person has to agree first, ' +
+      'with what it does now and its mark in `error.preview`.',
+    request: { params: IdParam, ...bodyOf(ShareEditionRequest) },
+    responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    run: async (ctx, { param, json }, c) => {
+      await shareDerived(ctx, param.id, json.shared, { mark: markOf(c) });
+      return getDerived(ctx, param.id);
     },
-  );
+  });
 
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'put',
-      path: '/derived/{id}/hiding',
-      operationId: 'setDerivedHidden',
-      summary: 'Hide what someone else shared on your book or show it again',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['sharing'],
-      description:
-        'Hide a summary or notes that someone else shared on your book, or show them again. Whoever made them ' +
-        'keeps them, and sees that they’re hidden from others. ' +
-        '409 `not_agreed` or `changed` when the person has to agree first, ' +
-        'with what it does now and its mark in `error.preview`.',
-      request: { params: IdParam, ...bodyOf(HideEditionRequest) },
-      responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      const { id } = c.req.valid('param');
-      await hideDerived(ctxOf(c), id, c.req.valid('json').hidden, { mark: markOf(c) });
-      return c.json(await getDerived(ctxOf(c), id), 200);
+  thin(r, WRITE_AGREED, 'put /derived/{id}/hiding', {
+    operationId: 'setDerivedHidden',
+    summary: 'Hide what someone else shared on your book or show it again',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['sharing'],
+    description:
+      'Hide a summary or notes that someone else shared on your book, or show them again. Whoever made them ' +
+      'keeps them, and sees that they’re hidden from others. ' +
+      '409 `not_agreed` or `changed` when the person has to agree first, ' +
+      'with what it does now and its mark in `error.preview`.',
+    request: { params: IdParam, ...bodyOf(HideEditionRequest) },
+    responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    run: async (ctx, { param, json }, c) => {
+      await hideDerived(ctx, param.id, json.hidden, { mark: markOf(c) });
+      return getDerived(ctx, param.id);
     },
-  );
+  });
 
   // ---------------------------------------------------------------- Derived content
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/books/{id}/derived',
-      operationId: 'listDerivedItems',
-      summary: 'List the summaries, notes and other material made from a book',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['derived'],
-      description:
-        'Summaries, notes, transcripts, read-along data and other content made from the book.',
-      request: { params: IdParam, query: DerivedListQuery },
-      responses: { 200: json(DerivedListResponse), ...errors },
-    }),
-    async (c) =>
-      c.json(
-        await listDerived(
-          ctxOf(c),
-          c.req.valid('param').id,
-          c.req.valid('query').kind || undefined,
-        ),
-        200,
-      ),
-  );
+  thin(r, READ, 'get /books/{id}/derived', {
+    operationId: 'listDerivedItems',
+    summary: 'List the summaries, notes and other material made from a book',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['derived'],
+    description:
+      'Summaries, notes, transcripts, read-along data and other content made from the book.',
+    request: { params: IdParam, query: DerivedListQuery },
+    responses: { 200: json(DerivedListResponse), ...errors },
+    run: (ctx, { param, query }) => listDerived(ctx, param.id, query.kind || undefined),
+  });
 
   r.openapi(
     route(WRITE, {
@@ -676,25 +556,17 @@ export function libraryRoutes() {
       c.json(await createDerived(ctxOf(c), c.req.valid('param').id, c.req.valid('json')), 201),
   );
 
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/derived/{id}',
-      operationId: 'getDerivedItem',
-      summary: 'Get material made from a book and list its versions',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['derived'],
-      description:
-        'An item with its inline content (the newest version, or `?version=`) and its versions.',
-      request: { params: IdParam, query: DerivedItemQuery },
-      responses: { 200: json(DerivedItemDetail), ...errors },
-    }),
-    async (c) =>
-      c.json(
-        await getDerived(ctxOf(c), c.req.valid('param').id, c.req.valid('query').version),
-        200,
-      ),
-  );
+  thin(r, READ, 'get /derived/{id}', {
+    operationId: 'getDerivedItem',
+    summary: 'Get material made from a book and list its versions',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['derived'],
+    description:
+      'An item with its inline content (the newest version, or `?version=`) and its versions.',
+    request: { params: IdParam, query: DerivedItemQuery },
+    responses: { 200: json(DerivedItemDetail), ...errors },
+    run: (ctx, { param, query }) => getDerived(ctx, param.id, query.version),
+  });
 
   rawGet(
     r,
@@ -738,84 +610,54 @@ export function libraryRoutes() {
     },
   );
 
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'post',
-      path: '/derived/{id}/versions',
-      operationId: 'addDerivedVersion',
-      summary: 'Add a version of material made from a book',
-      'x-carrel': { effect: 'add', idempotent: false },
-      tags: ['derived'],
-      description:
-        'Make the item again: adds a version and keeps the old ones until removed. When others read it, what is ' +
-        'saved takes its place for them: 409 `not_agreed` or `changed` when the person has to agree first, ' +
-        'with what it does now and its mark in `error.preview`.',
-      request: { params: IdParam, ...bodyOf(NewDerivedVersionRequest) },
-      responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      const { id } = c.req.valid('param');
-      const mark = markOf(c);
-      return c.json(await addDerivedVersion(ctxOf(c), id, c.req.valid('json'), { mark }), 200);
-    },
-  );
+  thin(r, WRITE_AGREED, 'post /derived/{id}/versions', {
+    operationId: 'addDerivedVersion',
+    summary: 'Add a version of material made from a book',
+    'x-carrel': { effect: 'add', idempotent: false },
+    tags: ['derived'],
+    description:
+      'Make the item again: adds a version and keeps the old ones until removed. When others read it, what is ' +
+      'saved takes its place for them: 409 `not_agreed` or `changed` when the person has to agree first, ' +
+      'with what it does now and its mark in `error.preview`.',
+    request: { params: IdParam, ...bodyOf(NewDerivedVersionRequest) },
+    responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    run: (ctx, { param, json }, c) => addDerivedVersion(ctx, param.id, json, { mark: markOf(c) }),
+  });
 
-  r.openapi(
-    route(WRITE_AGREED, {
-      method: 'patch',
-      path: '/derived/{id}',
-      operationId: 'updateDerivedItem',
-      summary: 'Edit the details of material made from a book',
-      'x-carrel': { effect: 'change', idempotent: true },
-      tags: ['derived'],
-      description:
-        'Change the title, or how far into the book it reaches. When others read it: 409 `not_agreed` or ' +
-        '`changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
-      request: { params: IdParam, ...bodyOf(PatchDerivedRequest) },
-      responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
-    }),
-    async (c) => {
-      const { id } = c.req.valid('param');
-      const mark = markOf(c);
-      return c.json(await patchDerived(ctxOf(c), id, c.req.valid('json'), { mark }), 200);
-    },
-  );
+  thin(r, WRITE_AGREED, 'patch /derived/{id}', {
+    operationId: 'updateDerivedItem',
+    summary: 'Edit the details of material made from a book',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['derived'],
+    description:
+      'Change the title, or how far into the book it reaches. When others read it: 409 `not_agreed` or ' +
+      '`changed` when the person has to agree first, with what it does now and its mark in `error.preview`.',
+    request: { params: IdParam, ...bodyOf(PatchDerivedRequest) },
+    responses: { 200: json(DerivedItemDetail), 409: json(NotAgreedBody, 'Conflict'), ...errors },
+    run: (ctx, { param, json }, c) => patchDerived(ctx, param.id, json, { mark: markOf(c) }),
+  });
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'delete',
-      path: '/derived/{id}',
-      operationId: 'deleteDerivedItem',
-      summary: 'Delete material made from a book and all its versions',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['derived'],
-      description: 'Remove the item and all its versions.',
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), ...errors },
-    }),
-    async (c) => {
-      await deleteDerived(ctxOf(c), c.req.valid('param').id);
-      return c.json(ok, 200);
-    },
-  );
+  thin(r, IN_APP, 'delete /derived/{id}', {
+    operationId: 'deleteDerivedItem',
+    summary: 'Delete material made from a book and all its versions',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['derived'],
+    description: 'Remove the item and all its versions.',
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), ...errors },
+    run: (ctx, { param }) => okAfter(deleteDerived(ctx, param.id)),
+  });
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'delete',
-      path: '/derived/{id}/versions/{version}',
-      operationId: 'deleteDerivedVersion',
-      summary: 'Delete one version of material made from a book',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['derived'],
-      description: 'Remove one version. 409 `only_version` when it is the last one.',
-      request: { params: VersionParam },
-      responses: { 200: json(DerivedItemDetail), 409: conflictErr, ...errors },
-    }),
-    async (c) => {
-      const p = c.req.valid('param');
-      return c.json(await deleteDerivedVersion(ctxOf(c), p.id, p.version), 200);
-    },
-  );
+  thin(r, IN_APP, 'delete /derived/{id}/versions/{version}', {
+    operationId: 'deleteDerivedVersion',
+    summary: 'Delete one version of material made from a book',
+    'x-carrel': { effect: 'delete', idempotent: true },
+    tags: ['derived'],
+    description: 'Remove one version. 409 `only_version` when it is the last one.',
+    request: { params: VersionParam },
+    responses: { 200: json(DerivedItemDetail), 409: conflictErr, ...errors },
+    run: (ctx, { param }) => deleteDerivedVersion(ctx, param.id, param.version),
+  });
 
   return r;
 }

@@ -21,6 +21,7 @@ import {
 import { timingSafeEqual } from 'node:crypto';
 import { forPerson, type AppCtx, type PersonCtx } from '../services/context.js';
 import { ANYONE, IN_APP, neededFor, route, type Needs } from './needs.js';
+import { okAfter, thin } from './thin.js';
 import { hashPassword, hashToken, RateLimiter, verifyPassword } from '../lib/auth.js';
 import { addressKey, clientAddress } from '../lib/client-address.js';
 import { knownBrowser, newBrowserKey } from '../lib/known-browser.js';
@@ -454,103 +455,74 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
     },
   );
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'get',
-      path: '/auth/devices',
-      operationId: 'listDevices',
-      summary: 'List the devices signed in to the person’s account',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['auth'],
-      description: 'Where you are signed in: this device first, then the last used.',
-      responses: { 200: json(DevicesResponse), 401: errors[401] },
-    }),
-    async (c) => c.json({ items: await listDevices(ctxOf(c), c.get('sessionId')) }, 200),
-  );
+  thin(r, IN_APP, 'get /auth/devices', {
+    operationId: 'listDevices',
+    summary: 'List the devices signed in to the person’s account',
+    'x-carrel': { effect: 'read', idempotent: true },
+    tags: ['auth'],
+    description: 'Where you are signed in: this device first, then the last used.',
+    responses: { 200: json(DevicesResponse), 401: errors[401] },
+    run: async (ctx, _, c) => ({ items: await listDevices(ctx, c.get('sessionId')) }),
+  });
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'delete',
-      path: '/auth/devices/{id}',
-      operationId: 'signOutDevice',
-      summary: 'Sign a device out',
-      'x-carrel': { effect: 'delete', idempotent: true, peopleOnly: 'Ends a device’s sign-in.' },
-      tags: ['auth'],
-      description: 'Sign a device out.',
-      request: { params: IdParam },
-      responses: { 200: json(OkResponse), 401: errors[401], 404: errors[404] },
-    }),
-    async (c) => {
-      await signOutDevice(ctxOf(c), c.req.valid('param').id);
-      return c.json({ ok: true as const }, 200);
+  thin(r, IN_APP, 'delete /auth/devices/{id}', {
+    operationId: 'signOutDevice',
+    summary: 'Sign a device out',
+    'x-carrel': { effect: 'delete', idempotent: true, peopleOnly: 'Ends a device’s sign-in.' },
+    tags: ['auth'],
+    description: 'Sign a device out.',
+    request: { params: IdParam },
+    responses: { 200: json(OkResponse), 401: errors[401], 404: errors[404] },
+    run: (ctx, { param }) => okAfter(signOutDevice(ctx, param.id)),
+  });
+
+  thin(r, IN_APP, 'post /auth/device-code', {
+    operationId: 'createDeviceCode',
+    summary: 'Make a one-time code for signing in on another device',
+    'x-carrel': {
+      effect: 'add',
+      idempotent: false,
+      peopleOnly: 'Makes a code that lets another device sign in.',
     },
-  );
+    tags: ['auth'],
+    description:
+      'A one-time code for signing in on another device of your own (POST /auth/code). It works for 15 minutes, ' +
+      'as long as this device is signed in, and replaces the one before.',
+    responses: { 200: json(OneTimeCode), 401: errors[401] },
+    run: (ctx, _, c) => makeDeviceCode(ctx, c.get('sessionId')),
+  });
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'post',
-      path: '/auth/device-code',
-      operationId: 'createDeviceCode',
-      summary: 'Make a one-time code for signing in on another device',
-      'x-carrel': {
-        effect: 'add',
-        idempotent: false,
-        peopleOnly: 'Makes a code that lets another device sign in.',
-      },
-      tags: ['auth'],
-      description:
-        'A one-time code for signing in on another device of your own (POST /auth/code). It works for 15 minutes, ' +
-        'as long as this device is signed in, and replaces the one before.',
-      responses: { 200: json(OneTimeCode), 401: errors[401] },
-    }),
-    async (c) => c.json(await makeDeviceCode(ctxOf(c), c.get('sessionId')), 200),
-  );
-
-  r.openapi(
-    route(IN_APP, {
-      method: 'post',
-      path: '/auth/help-seen',
-      operationId: 'dismissSignInNotice',
-      summary: 'Dismiss the sign-in link notice on this device',
-      'x-carrel': {
-        effect: 'change',
-        idempotent: true,
-        peopleOnly: 'Changes a notice about the device’s sign-in.',
-      },
-      tags: ['auth'],
-      description:
-        'Stop telling on this device that a sign-in link was made (`helpedAt` in GET /me).',
-      responses: { 200: json(OkResponse), 401: errors[401] },
-    }),
-    async (c) => {
-      await helpSeen(ctxOf(c), c.get('sessionId'));
-      return c.json({ ok: true as const }, 200);
+  thin(r, IN_APP, 'post /auth/help-seen', {
+    operationId: 'dismissSignInNotice',
+    summary: 'Dismiss the sign-in link notice on this device',
+    'x-carrel': {
+      effect: 'change',
+      idempotent: true,
+      peopleOnly: 'Changes a notice about the device’s sign-in.',
     },
-  );
+    tags: ['auth'],
+    description:
+      'Stop telling on this device that a sign-in link was made (`helpedAt` in GET /me).',
+    responses: { 200: json(OkResponse), 401: errors[401] },
+    run: (ctx, _, c) => okAfter(helpSeen(ctx, c.get('sessionId'))),
+  });
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'post',
-      path: '/auth/sign-out-others',
-      operationId: 'signOutOtherDevices',
-      summary: 'Sign out other devices and optionally disconnect agents',
-      'x-carrel': {
-        effect: 'delete',
-        idempotent: false,
-        peopleOnly: 'Ends sign-ins and can disconnect agents.',
-      },
-      tags: ['auth'],
-      description:
-        'Sign out every device but this one. Agents stay connected, unless `disconnectAgents` is true.',
-      request: optionalBodyOf(SignOutOthersRequest),
-      responses: { 200: json(OkResponse), 401: errors[401] },
-    }),
-    async (c) => {
-      const { disconnectAgents } = c.req.valid('json') ?? {};
-      await signOutOthers(ctxOf(c), c.get('sessionId'), disconnectAgents);
-      return c.json({ ok: true as const }, 200);
+  thin(r, IN_APP, 'post /auth/sign-out-others', {
+    operationId: 'signOutOtherDevices',
+    summary: 'Sign out other devices and optionally disconnect agents',
+    'x-carrel': {
+      effect: 'delete',
+      idempotent: false,
+      peopleOnly: 'Ends sign-ins and can disconnect agents.',
     },
-  );
+    tags: ['auth'],
+    description:
+      'Sign out every device but this one. Agents stay connected, unless `disconnectAgents` is true.',
+    request: optionalBodyOf(SignOutOthersRequest),
+    responses: { 200: json(OkResponse), 401: errors[401] },
+    run: (ctx, { json }, c) =>
+      okAfter(signOutOthers(ctx, c.get('sessionId'), (json ?? {}).disconnectAgents)),
+  });
 
   r.openapi(
     route(IN_APP, {

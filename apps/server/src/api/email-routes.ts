@@ -49,6 +49,7 @@ import {
 import { BROWSER_COOKIE, callerKey, onlyOwnPages } from './auth.js';
 import { bodyOf, ctxOf, errors, json, newRouter, type AuthUser } from './common.js';
 import { ANYONE, IN_APP, OWNER, route } from './needs.js';
+import { thin } from './thin.js';
 import { later, limits, mailSender, MINUTES, tooMany } from './send-mail.js';
 
 /** What every way to sign in goes through (auth.ts) */
@@ -170,23 +171,19 @@ export function emailRoutes(
     },
   );
 
-  r.openapi(
-    route(IN_APP, {
-      method: 'get',
-      path: '/auth/sign-in',
-      operationId: 'getSignInSettings',
-      summary: 'Get the person’s email address and the server’s sign-in settings',
-      'x-carrel': {
-        effect: 'read',
-        idempotent: true,
-        peopleOnly: 'Shows account and server sign-in settings.',
-      },
-      tags: ['auth'],
-      description: 'Your email address, and how signing in works on this server.',
-      responses: { 200: json(SignInSettings), 401: errors[401] },
-    }),
-    async (c) => c.json(await signInSettings(ctxOf(c)), 200),
-  );
+  thin(r, IN_APP, 'get /auth/sign-in', {
+    operationId: 'getSignInSettings',
+    summary: 'Get the person’s email address and the server’s sign-in settings',
+    'x-carrel': {
+      effect: 'read',
+      idempotent: true,
+      peopleOnly: 'Shows account and server sign-in settings.',
+    },
+    tags: ['auth'],
+    description: 'Your email address, and how signing in works on this server.',
+    responses: { 200: json(SignInSettings), 401: errors[401] },
+    run: (ctx) => signInSettings(ctx),
+  });
 
   r.openapi(
     route(IN_APP, {

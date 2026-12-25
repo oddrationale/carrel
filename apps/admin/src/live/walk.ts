@@ -1,6 +1,7 @@
 /** The pages a live check opens, each in a tab of its own. Everything goes through `base`. */
 import type { Browser, ConsoleMessage, Page } from 'playwright-core';
 import { REFUSED } from './guard.js';
+import { Requests } from './requests.js';
 
 export interface TabResult {
   name: string;
@@ -36,7 +37,7 @@ export const isRefusal = (text: string) =>
 
 /** Opens a tab, does something in it, takes a screenshot, and always closes it. */
 export async function inTab(
-  { browser, shot }: WalkOptions,
+  { browser, base, shot }: WalkOptions,
   problems: Problems,
   name: string,
   fn: (page: Page) => Promise<string>,
@@ -50,13 +51,15 @@ export async function inTab(
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     problems.watch(page, name, expected);
+    const requests = new Requests(page, base);
     try {
       const detail = await fn(page);
       await shot(page, name);
       return done(true, detail);
     } catch (e) {
+      const asked = String(requests); // before the screenshot, which takes a moment
       await shot(page, name).catch(() => {});
-      return done(false, firstLine(e));
+      return done(false, `${firstLine(e)} ${asked}`);
     } finally {
       // Closing is part of the check: this is when the web app saves the place.
       await page.close();

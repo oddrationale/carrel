@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vite-plus/test';
-import { ApiError } from '@carrel/client';
+import { ApiError, matchesBook } from '@carrel/client';
 import { addFile } from '../src/lib/add-file';
-import { booksFound } from '../src/lib/every-book';
 
 /** A server that writes down what it's asked, and someone who cancels during one of the steps. */
 function adding(
@@ -81,21 +80,11 @@ describe('adding a file to a book', () => {
   });
 });
 
-test('selecting after a search keeps what the search found nearly right', () => {
-  const book = (id: string, title: string, name: string) => ({
-    id,
-    title,
-    authors: [{ id: name, name }],
-  });
-  const books = [
-    book('f', 'Frankenstein', 'Mary Shelley'),
-    book('m', 'Moby-Dick', 'Herman Melville'),
-    book('p', 'Pride and Prejudice', 'Jane Austen'),
-  ];
-  const ids = (q: string, near?: { id: string }[]) => booksFound(books, q, near).map((b) => b.id);
-  expect(ids('Frankenstien')).toEqual([]);
-  // (Someone else's book that the search found isn't among one's own.)
-  expect(ids('Frankenstien', [{ id: 'f' }, { id: 'theirs' }])).toEqual(['f']);
-  expect(ids('melville', [])).toEqual(['m']);
-  expect(ids('')).toEqual(['f', 'm', 'p']);
+test('books are found by title or author, not by a near spelling', () => {
+  const book = (title: string, name: string) => ({ title, authors: [{ id: name, name }] });
+  const books = [book('Frankenstein', 'Mary Shelley'), book('Moby-Dick', 'Herman Melville')];
+  const titles = (q: string) => books.filter((b) => matchesBook(b, q)).map((b) => b.title);
+  expect(titles('Frankenstien')).toEqual([]);
+  expect(titles('melville')).toEqual(['Moby-Dick']);
+  expect(titles('')).toEqual(['Frankenstein', 'Moby-Dick']);
 });

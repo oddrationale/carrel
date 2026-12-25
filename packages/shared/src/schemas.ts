@@ -590,7 +590,6 @@ export const User = z.object({
 // ---------------------------------------------------------------------------
 
 export const OkResponse = z.object({ ok: z.literal(true) });
-export const HealthResponse = OkResponse;
 
 export const StatusResponse = z.object({
   setupNeeded: z.boolean(),
@@ -1001,7 +1000,6 @@ export const PatchBookRequest = z.object({
  * phone and for keeping many covers there. A server below that level sends the large one for it, so don't ask it.
  */
 export const CoverSize = z.enum(['sm', 'lg', 'xs']);
-export const CoverQuery = z.object({ size: CoverSize.optional() });
 
 export const AuthorsResponse = z.object({
   items: z.array(z.object({ id, name: z.string(), bookCount: z.number() })),
@@ -1135,8 +1133,6 @@ export const PutProgressRequest = z.object({
   /** Addition: optional device name for display */
   device: z.string().max(200).optional(),
 });
-
-export const ProgressOrNull = Progress.nullable();
 
 export const SearchQuery = z.object({
   q: z.string().min(1).max(500),
@@ -1836,8 +1832,6 @@ export type PutTranscriptRequest = z.infer<typeof PutTranscriptRequest>;
 export type TranscriptResponse = z.infer<typeof TranscriptResponse>;
 export type EditionWorkFile = z.infer<typeof EditionWorkFile>;
 
-/** Server-sent events on GET /api/v1/events */
-export type ServerEvent = { type: 'job'; data: Job } | { type: 'library'; data: LibraryEvent };
 export type TokenScope = z.infer<typeof TokenScope>;
 export type AccessToken = z.infer<typeof AccessToken>;
 export type AccessTokensResponse = z.infer<typeof AccessTokensResponse>;

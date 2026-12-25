@@ -3,7 +3,6 @@ import {
   computeJump,
   isMatter,
   shouldAcceptProgress,
-  spineAtFraction,
   chapterAt,
   formatClock,
 } from '../src/lib/progress.js';
@@ -38,10 +37,7 @@ const prog = (editionId: string, fraction: number) => ({
 });
 
 describe('jump hint (fraction conversion, no alignment)', () => {
-  it('maps fractions to spine items and chapters', () => {
-    expect(spineAtFraction(spine, 0.05)?.href).toBe('front.xhtml');
-    expect(spineAtFraction(spine, 0.3)?.href).toBe('ch1.xhtml');
-    expect(spineAtFraction(spine, 0.9)?.label).toBe('Chapter 2');
+  it('finds the chapter at a time, and writes it as a clock', () => {
     expect(chapterAt(chapters, 700_000)?.title).toBe('Chapter 2');
     expect(formatClock(3_725_000)).toBe('1:02:05');
   });

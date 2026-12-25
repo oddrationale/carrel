@@ -97,7 +97,6 @@ function RootStack() {
           <Stack.Screen name="connect" />
           <Stack.Screen name="sign-in" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="audio-test" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="choose" options={{ animation: 'slide_from_bottom' }} />

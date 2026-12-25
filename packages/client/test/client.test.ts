@@ -85,14 +85,9 @@ describe('createClient', () => {
   it('sends the preview’s mark with a change that was agreed to', async () => {
     const s = server(200, {});
     const api = createClient({ baseUrl: 'http://carrel.test', fetch: s.fetch });
-    const version = { format: 'markdown', body: 'New', provenance: { madeBy: 'owner' } } as const;
     for (const [method, path, change] of [
-      [
-        'POST',
-        '/derived/d1/versions',
-        (mark?: string) => api.addDerivedVersion('d1', version, mark),
-      ],
-      ['PATCH', '/derived/d1', (mark?: string) => api.updateDerived('d1', { title: 'New' }, mark)],
+      ['PUT', '/derived/d1/sharing', (mark?: string) => api.shareDerived('d1', true, mark)],
+      ['DELETE', '/editions/e1', (mark?: string) => api.removeEdition('e1', mark)],
     ] as const) {
       await change('a-mark');
       expect(s.calls.at(-1)!.init.method).toBe(method);
@@ -123,7 +118,6 @@ describe('createClient', () => {
       api.fileUrl('f1'),
       api.coverUrl('b1', 'sm'),
       api.eventsUrl(),
-      api.skillsUrl(),
       api.mediaUrl('/reader/index.html'),
     ])
       expect(url).not.toContain('abc');

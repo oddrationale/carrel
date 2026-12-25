@@ -26,8 +26,6 @@ interface Kept {
   waiting: string[];
 }
 
-export type ToldPlacesKeeper = ReturnType<typeof createToldPlaces>;
-
 const isPlace = (p: unknown): p is LibraryPlace => {
   const { bookId, kind, fraction, label, updatedAt } = (p ?? {}) as Partial<LibraryPlace>;
   return (

@@ -3,7 +3,6 @@
  */
 import type {
   AlignmentResponse,
-  Job,
   AudioLinks,
   AudioResponse,
   AuthResponse,
@@ -69,22 +68,14 @@ import type {
   UndoRequest,
   UndoResponse,
   CoverSize,
-  AddSegmentsRequest,
-  CreateDerivedRequest,
   CreateEditionRequest,
   HideEditionRequest,
   MoveIntoBookRequest,
   ShareBooksRequest,
   ShareBooksResponse,
   ShareEditionRequest,
-  DerivedItem,
   DerivedItemDetail,
-  DerivedListResponse,
-  NewDerivedVersionRequest,
-  PatchDerivedRequest,
   PatchEditionRequest,
-  PutAlignmentRequest,
-  PutTranscriptRequest,
   TranscriptResponse,
   StartUploadRequest,
   Upload,
@@ -175,7 +166,7 @@ export type { AnswerStore, UnsureAnswer } from './answers.js';
 export { createServerClock } from './clock.js';
 export type { Moment, ServerClock } from './clock.js';
 export { createPlaceKeeper, followReading } from './places.js';
-export type { PlaceKeeper, PlaceStore, PlaceToKeep, UnsavedPlace } from './places.js';
+export type { PlaceStore, PlaceToKeep, UnsavedPlace } from './places.js';
 export {
   hasRetention,
   isAiMade,
@@ -401,14 +392,12 @@ export function createClient(opts: ClientOptions) {
   const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, body);
   const del = <T>(path: string) => request<T>('DELETE', path);
   /** A change that says what was agreed to, if there was a preview of it. */
-  const sendAgreed = async <T>(method: string, path: string, body: unknown, mark?: string) =>
+  const putAgreed = async <T>(path: string, body: unknown, mark?: string) =>
     (await send(path, {
-      method,
+      method: 'PUT',
       headers: { ...JSON_BODY, ...(mark ? { [AGREED_HEADER]: mark } : {}) },
       body: JSON.stringify(body),
     })) as T;
-  const putAgreed = <T>(path: string, body: unknown, mark?: string) =>
-    sendAgreed<T>('PUT', path, body, mark);
 
   /**
    * Every book and shelf at once, with the tag to ask with next time; null when nothing changed since `tag`. Fails
@@ -641,26 +630,11 @@ export function createClient(opts: ClientOptions) {
         method: 'DELETE',
         ...(mark ? { headers: { [AGREED_HEADER]: mark } } : {}),
       })) as OkResponse,
-    addSegments: (id: string, body: AddSegmentsRequest) =>
-      post<Edition>(`/editions/${enc(id)}/segments`, body),
     removeReplacedAudio: (id: string) => del<Edition>(`/editions/${enc(id)}/replaced`),
-    putAlignment: (audioEditionId: string, body: PutAlignmentRequest) =>
-      put<DerivedItem>(`/editions/${enc(audioEditionId)}/alignment`, body),
-    putTranscript: (audioEditionId: string, body: PutTranscriptRequest) =>
-      put<DerivedItem>(`/editions/${enc(audioEditionId)}/transcript`, body),
     transcript: (audioEditionId: string) =>
       get<TranscriptResponse>(`/editions/${enc(audioEditionId)}/transcript`),
-    derivedList: (bookId: string, kind?: string) =>
-      get<DerivedListResponse>(`/books/${enc(bookId)}/derived`, { kind }),
     derived: (id: string, version?: number) =>
       get<DerivedItemDetail>(`/derived/${enc(id)}`, { version }),
-    createDerived: (bookId: string, body: CreateDerivedRequest) =>
-      post<DerivedItemDetail>(`/books/${enc(bookId)}/derived`, body),
-    /** `mark`: the preview's, needed with a token when others read it. */
-    addDerivedVersion: (id: string, body: NewDerivedVersionRequest, mark?: string) =>
-      sendAgreed<DerivedItemDetail>('POST', `/derived/${enc(id)}/versions`, body, mark),
-    updateDerived: (id: string, body: PatchDerivedRequest, mark?: string) =>
-      sendAgreed<DerivedItemDetail>('PATCH', `/derived/${enc(id)}`, body, mark),
     /** Let everyone who sees the book read a summary or notes of one's own, or keep them to oneself again. */
     shareDerived: (id: string, shared: boolean, mark?: string) =>
       putAgreed<DerivedItemDetail>(
@@ -676,8 +650,6 @@ export function createClient(opts: ClientOptions) {
         mark,
       ),
     deleteDerived: (id: string) => del<OkResponse>(`/derived/${enc(id)}`),
-    deleteDerivedVersion: (id: string, version: number) =>
-      del<DerivedItemDetail>(`/derived/${enc(id)}/versions/${version}`),
     toc: (editionId: string) => get<TocResponse>(`/editions/${enc(editionId)}/toc`),
     audio: (editionId: string) => get<AudioResponse>(`/editions/${enc(editionId)}/audio`),
 
@@ -723,10 +695,7 @@ export function createClient(opts: ClientOptions) {
     oauthRequest: (request: string) => get<OAuthRequestResponse>('/oauth/request', { request }),
     decideOauthRequest: (body: OAuthDecisionRequest) =>
       post<OAuthDecisionResponse>('/oauth/request', body),
-    /** A zip of the skill folders, for agents that load skills from disk. */
-    skillsUrl: () => mediaUrl(`${API_PREFIX}/skills.zip`),
 
-    cancelJob: (jobId: string) => post<Job>(`/jobs/${enc(jobId)}/cancel`),
     alignment: (audioEditionId: string, ebookEditionId?: string) =>
       get<AlignmentResponse>(`/editions/${enc(audioEditionId)}/alignment`, {
         ebook: ebookEditionId,

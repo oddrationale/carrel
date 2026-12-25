@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/oddrationale/carrel/compare/v0.28.0...v0.29.0) (2026-12-25)
+
+
+### New
+
+* Bookmarks in the web audio player ([#401](https://github.com/oddrationale/carrel/issues/401)) ([b308f27](https://github.com/oddrationale/carrel/commit/b308f27ed508adb71cf805f7d489d8a1c49b9b68))
+
 ## [0.28.0](https://github.com/oddrationale/carrel/compare/v0.27.5...v0.28.0) (2026-12-25)
 
 

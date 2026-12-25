@@ -286,7 +286,10 @@ describe('changing who reads it', () => {
     const guide = await guideOf(asOwner);
     await stopSharingBook(owner.ctx, library.book);
     const input = { id: guide, shared: false };
-    const { effects } = await asOwner('POST', '/preview', { operation: 'setDerivedSharing', input });
+    const { effects } = await asOwner('POST', '/preview', {
+      operation: 'setDerivedSharing',
+      input,
+    });
     expect(effects.undo).toEqual({ how: 'none' });
     await setShared(asOwner, guide, false);
     await shareBook(owner.ctx, library.book);

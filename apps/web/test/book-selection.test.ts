@@ -1,8 +1,8 @@
 import { keepPreviousData, QueryClient, QueryObserver } from '@tanstack/react-query';
-import { booksForShelf } from '@carrel/shared';
+import { booksOnShelf } from '@carrel/shared';
 import { expect, it } from 'vite-plus/test';
 
-it('waits for the newly chosen shelf before deciding which books can be added', async () => {
+it('waits for the newly chosen shelf before deciding which books are on it', async () => {
   const client = new QueryClient();
   const onA = { id: 'on-a' };
   const onNeither = { id: 'on-neither' };
@@ -18,7 +18,7 @@ it('waits for the newly chosen shelf before deciding which books can be added', 
     const onB = new Promise<{ id: string }[]>((resolve) => {
       resolveB = resolve;
     });
-    expect(booksForShelf(selected, await observer.refetch(), true)).toEqual([onNeither]);
+    expect(booksOnShelf(selected, await observer.refetch())).toEqual([onA]);
     observer.setOptions({
       queryKey: ['shelf', 'B'],
       queryFn: () => onB,
@@ -26,10 +26,9 @@ it('waits for the newly chosen shelf before deciding which books can be added', 
     });
     const waiting = observer.getCurrentResult();
     expect(waiting).toMatchObject({ data: [onA], isPlaceholderData: true });
-    expect(booksForShelf(selected, waiting, true)).toBeUndefined();
-    expect(booksForShelf(selected, waiting, false)).toBeUndefined();
+    expect(booksOnShelf(selected, waiting)).toBeUndefined();
     resolveB([]);
-    expect(booksForShelf(selected, await observer.refetch(), true)).toEqual(selected);
+    expect(booksOnShelf(selected, await observer.refetch())).toEqual([]);
   } finally {
     unsubscribe();
     client.clear();

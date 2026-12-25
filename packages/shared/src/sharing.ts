@@ -250,21 +250,27 @@ export function separateWords(
   };
 }
 
-/** What to say before sharing books, or before stopping. One paragraph each. */
-export function sharingWords(books: { title: string }[], share: boolean) {
+/**
+ * What to say before sharing books, or before stopping. One paragraph each. `shelf`: they are shared to go on this one.
+ */
+export function sharingWords(books: { title: string }[], share: boolean, shelf?: string) {
   const one = books.length === 1;
   const it = one ? 'it' : 'them';
   const what = one ? `“${books[0]!.title}”` : `${books.length} books`;
   return share
     ? {
         title: `Share ${what}?`,
-        text: [
-          `Everyone on this server will be able to read, listen to and download ${it}.`,
-          // (Notes shared one by one before stay shared, and a screen that lists them says which.)
-          `Your ${one ? 'place' : 'places'}, cards and unshared notes stay private.`,
-          'You can stop sharing at any time.',
-        ],
-        button: 'Share',
+        text: shelf
+          ? [
+              `Only shared books can go on “${shelf}”. Everyone on this server will be able to read, listen to and download ${it}, until you stop sharing.`,
+            ]
+          : [
+              `Everyone on this server will be able to read, listen to and download ${it}.`,
+              // (Notes shared one by one before stay shared, and a screen that lists them says which.)
+              `Your ${one ? 'place' : 'places'}, cards and unshared notes stay private.`,
+              'You can stop sharing at any time.',
+            ],
+        button: shelf ? 'Share and add' : 'Share',
         doing: 'Sharing',
         done: `Shared ${what}.`,
       }

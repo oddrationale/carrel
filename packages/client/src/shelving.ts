@@ -2,9 +2,7 @@ import { SHELF_ADD_MAX } from '@carrel/shared';
 import { loadBookPages } from './book-pages.js';
 import { ApiError, type CarrelClient } from './index.js';
 
-/** Of some that were chosen for a shared shelf: by the lists they aren't shared, but the server says they are. */
-export const sharedElsewhere = (n: number): string =>
-  `${n} ${n === 1 ? 'is' : 'are'} already shared.`;
+const books = (n: number) => (n === 1 ? '1 book' : `${n} books`);
 
 /** Some went on, and then it failed. */
 class PartlyShelved extends Error {
@@ -23,7 +21,7 @@ const TAKES_MANY = 19;
  * Puts books on a shelf in one request, or in as few as it takes. Each takes all of its books or none. An older server
  * takes them one by one.
  */
-export async function putOnShelf(
+async function putOnShelf(
   client: Pick<CarrelClient, 'addManyToShelf' | 'addToShelf' | 'serverLevel'>,
   shelfId: string,
   bookIds: string[],
@@ -53,32 +51,41 @@ export async function putOnShelf(
 }
 
 /**
- * What to say when that failed. A book that has gone meanwhile holds up all of them, so those that have are
- * answered too, to be left out of the choice. `notShared`: one of them isn't shared, or not any more, and it is a shared
- * shelf.
+ * Puts these books on a shelf, and says how it went. `shared`: how many of them were shared for it a moment ago.
+ * `gone`: a book that has gone meanwhile holds up all of them, so those that have are answered, to be left out.
  */
-export async function whyNotShelved(
-  client: Pick<CarrelClient, 'books'>,
-  error: unknown,
+export async function shelve(
+  client: Pick<CarrelClient, 'addManyToShelf' | 'addToShelf' | 'serverLevel' | 'books'>,
+  shelf: { id: string; name: string },
   bookIds: string[],
+  shared: number,
   message: (error: unknown) => string,
-): Promise<{ text: string; gone: string[]; notShared: boolean }> {
-  const added = error instanceof PartlyShelved ? error.added : 0;
-  const why = error instanceof PartlyShelved ? error.why : error;
-  const some = added ? `${added} of ${bookIds.length} books were added. ` : '';
-  if (why instanceof ApiError && why.isNotFound && why.code !== 'server_too_old') {
-    const here = await loadBookPages((offset, limit) => client.books({ offset, limit })).catch(
-      () => undefined,
-    );
-    const ids = new Set(here?.map((b) => b.id));
-    const gone = here ? bookIds.filter((id) => !ids.has(id)) : [];
-    if (gone.length)
-      return {
-        text: `${some}${gone.length === 1 ? '1 book is' : `${gone.length} books are`} no longer in your library. Try again to add the others.`,
-        gone,
-        notShared: false,
-      };
+): Promise<{ done: boolean; text: string; gone: string[] }> {
+  try {
+    await putOnShelf(client, shelf.id, bookIds);
+    return {
+      done: true,
+      text: `Added to ${shelf.name}.${shared ? ` Shared ${books(shared)}.` : ''}`,
+      gone: [],
+    };
+  } catch (error) {
+    const added = error instanceof PartlyShelved ? error.added : 0;
+    const why = error instanceof PartlyShelved ? error.why : error;
+    const so = [
+      shared && `Shared ${books(shared)}, but can’t add to the shelf.`,
+      added && `${added} of ${bookIds.length} books were added.`,
+    ];
+    let gone: string[] = [];
+    if (why instanceof ApiError && why.isNotFound && why.code !== 'server_too_old') {
+      const here = await loadBookPages((offset, limit) => client.books({ offset, limit })).catch(
+        () => undefined,
+      );
+      const ids = new Set(here?.map((b) => b.id));
+      gone = here ? bookIds.filter((id) => !ids.has(id)) : [];
+    }
+    const text = gone.length
+      ? `${gone.length === 1 ? '1 book is' : `${gone.length} books are`} no longer in your library. Try again to add the others.`
+      : message(why);
+    return { done: false, text: [...so, text].filter(Boolean).join(' '), gone };
   }
-  const notShared = why instanceof ApiError && why.code === 'not_shared';
-  return { text: some + message(why), gone: [], notShared };
 }

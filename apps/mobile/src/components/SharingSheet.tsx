@@ -28,10 +28,12 @@ export interface AskSharing {
   books: Pick<BookSummary, 'id' | 'title'>[];
   share: boolean;
   note?: string;
+  /** They are shared to go on this shelf. `ready`: how many others go with them, which are shared already. */
+  shelf?: { name: string; ready: number; add: (shared: string[]) => void };
 }
 
 /** Without an answer from the server, what the phone says about it (“fetch failed: …”) helps nobody. */
-const message = (e: unknown) =>
+export const message = (e: unknown) =>
   e instanceof ApiError
     ? e.message
     : 'Can’t reach the server. Check your connection and try again.';
@@ -94,7 +96,7 @@ export function SharingSheet({
     if (ask?.share) look(ask.books.map((b) => b.id));
   }, [ask, look]);
   if (!kept) return null;
-  const { books, share } = kept;
+  const { books, share, shelf } = kept;
   const todo = books.filter((b) => !done.includes(b.id));
   const seen = shown ? todo.flatMap((b) => shown.get(b.id) ?? []) : undefined;
   /** Those that will be sent: all of them, but for what the server says can't be shared. */
@@ -106,7 +108,7 @@ export function SharingSheet({
     some.map((b) => ({ ...b, title: shown?.get(b.id)?.title ?? b.title }));
   const total =
     running || result ? done.length + (result?.left.length ?? sent.length) : books.length;
-  const words = sharingWords(titled(sent.length ? sent : books), share);
+  const words = sharingWords(titled(sent.length ? sent : books), share, shelf?.name);
 
   const run = async (ids: string[]) => {
     stop.current = false;
@@ -136,6 +138,7 @@ export function SharingSheet({
     if (r.left.length) return;
     const did = titled(books.filter((b) => every.includes(b.id)));
     onClose();
+    if (shelf && did.length) return shelf.add(every);
     snack.show(
       did.length
         ? sharingWords(did, share).done
@@ -208,6 +211,17 @@ export function SharingSheet({
                 disabled={running}
                 onPress={onClose}
               />
+              {shelf?.ready && !left.length ? (
+                <Button
+                  label={`Add ${shelf.ready} shared`}
+                  disabled={running}
+                  onPress={() => {
+                    turn.current += 1;
+                    onClose();
+                    shelf.add([]);
+                  }}
+                />
+              ) : null}
               {nothing ? null : lookError !== undefined ? (
                 <Button
                   label="Try again"

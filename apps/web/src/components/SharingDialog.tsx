@@ -22,6 +22,14 @@ import { ProgressBar, Spinner } from './ui';
 
 type Book = { id: string; title: string };
 
+export interface AskSharing {
+  books: Book[];
+  share: boolean;
+  note?: string;
+  /** They are shared to go on this shelf. `ready`: how many others go with them, which are shared already. */
+  shelf?: { name: string; ready: number; add: (shared: string[]) => void };
+}
+
 /**
  * Says what sharing one's books means, or stopping, before it happens; before sharing, it lists what everyone will see.
  * Then it does that, however many they are, and says how it went.
@@ -32,11 +40,9 @@ export function SharingDialog({
   onClose,
   onDone,
   note,
+  shelf,
   onChanged,
-}: {
-  books: Book[];
-  share: boolean;
-  note?: string;
+}: AskSharing & {
   onChanged?: (ids: string[]) => void;
   onClose: () => void;
   /** All of them are done. */
@@ -75,7 +81,7 @@ export function SharingDialog({
   /** Those that will be sent: all of them, but for what the server says can't be shared. */
   const sent = share ? all.filter((b) => seen?.some((s) => s.id === b.id && !s.cannot)) : all;
   const nothing = share && !!seen && !sent.length;
-  const words = sharingWords(titled(share && sent.length ? sent : all), share);
+  const words = sharingWords(titled(share && sent.length ? sent : all), share, shelf?.name);
   const total = running || result ? done.length + (result?.left.length ?? sent.length) : all.length;
 
   const gone = `${total === 1 ? 'This book is' : 'These books are'} no longer in your library.`;
@@ -103,6 +109,7 @@ export function SharingDialog({
     if (r.left.length) return;
     const did = titled(all.filter((b) => every.includes(b.id)));
     onClose();
+    if (shelf && did.length) return shelf.add(every);
     if (did.length) say(sharingWords(did, share).done);
     else say(gone);
     onDone?.();
@@ -213,6 +220,19 @@ export function SharingDialog({
           >
             {nothing ? 'Close' : 'Cancel'}
           </button>
+          {!!shelf?.ready && (
+            <button
+              type="button"
+              className="btn"
+              disabled={running}
+              onClick={() => {
+                onClose();
+                shelf.add([]);
+              }}
+            >
+              Add {shelf.ready} shared
+            </button>
+          )}
           {!nothing && (
             <AgreeButton
               className="btn btn-primary"

@@ -1,18 +1,16 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronUp, X } from 'lucide-react';
-import { booksForShelf, sharingSelection, type BookSummary, type Shelf } from '@carrel/shared';
+import { shelve as shelving } from '@carrel/client';
+import { booksOnShelf, sharingSelection, type BookSummary, type Shelf } from '@carrel/shared';
 import { api, errorMessage, invalidateLibrary, qk } from '../lib/api';
 import { everyBook } from '../lib/every-book';
-import { plural } from '../lib/format';
 import { useRunsServer } from '../lib/me';
 import { libraryHomeOptions } from '../lib/library-queries';
-import { putOnShelf, whyNotShelved } from '../lib/shelving';
-import { ShelfSelectionDialog } from './AddSelectedToShelf';
+import { PickShelfDialog, TakeOffShelfDialog } from './AddSelectedToShelf';
 import { useBookSelection } from './BookSelection';
 import { SelectedBooks } from './SelectedBooks';
-import { SharingDialog } from './SharingDialog';
-import { ShelveDialog } from './ShelveDialog';
+import { SharingDialog, type AskSharing } from './SharingDialog';
 import { useSnack } from './Snackbar';
 
 export function BookSelectionBar({
@@ -47,11 +45,10 @@ function ActiveBar({
   const picked = [...state.books.values()];
   const [listing, setListing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [asking, setAsking] = useState(false);
   const leaveOut = (ids: string[]) => dispatch({ type: 'remove', ids });
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
-  const [ask, setAsk] = useState<{ share: boolean; books: BookSummary[]; note?: string }>();
+  const [ask, setAsk] = useState<AskSharing>();
   const [shelfAction, setShelfAction] = useState<'add' | 'remove'>();
   const say = useSnack();
   const home = useQuery(libraryHomeOptions).data;
@@ -73,7 +70,7 @@ function ActiveBar({
     queryFn: () => everyBook({ shelf: shelf!.id }),
     enabled: !!shelf && !!picked.length,
   });
-  const canRemove = !!booksForShelf(picked, onShelf, false)?.length;
+  const onIt = booksOnShelf(picked, onShelf) ?? [];
 
   async function selectAll() {
     if (!all || loadingRef.current) return;
@@ -92,25 +89,23 @@ function ActiveBar({
     }
   }
 
-  /** Puts what was chosen on the shelf it was chosen for. Books of one's own are asked about first. */
-  async function shelve() {
-    if (!destination) return;
-    const { shelf } = destination;
-    if (shelf.shared && picked.some((b) => !b.shared)) return setAsking(true);
-    const ids = picked.map((b) => b.id);
+  /** Puts what was chosen on a shelf. A shared one takes only shared books: about one's own it asks first. */
+  function shelve(shelf: Shelf) {
+    const own = shelf.shared ? picked.filter((b) => !b.shared) : [];
+    const ready = picked.filter((b) => !own.includes(b)).map((b) => b.id);
+    const add = (shared: string[]) => void put(shelf, [...ready, ...shared], shared.length);
+    if (own.length)
+      setAsk({ share: true, books: own, shelf: { name: shelf.name, ready: ready.length, add } });
+    else add([]);
+  }
+  async function put(shelf: Shelf, ids: string[], shared: number) {
     setSaving(true);
-    try {
-      await putOnShelf(shelf.id, ids);
-      say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.`);
-      end();
-    } catch (e) {
-      const { text, gone } = await whyNotShelved(e, ids);
-      say(text);
-      leaveOut(gone);
-    } finally {
-      void invalidateLibrary();
-      setSaving(false);
-    }
+    const { done, text, gone } = await shelving(api, shelf, ids, shared, (e) => errorMessage(e));
+    setSaving(false);
+    say(text);
+    void invalidateLibrary();
+    if (done) end();
+    else leaveOut(gone);
   }
 
   return (
@@ -163,7 +158,7 @@ function ActiveBar({
             // (A phone has no room beside the count, and a shelf's name can be long.)
             className="btn btn-sm btn-primary min-w-0 max-sm:basis-full sm:max-w-[280px]"
             disabled={!picked.length || saving}
-            onClick={() => void shelve()}
+            onClick={() => shelve(destination.shelf)}
           >
             <span className="truncate">
               {saving ? 'Adding…' : `Add to ${destination.shelf.name}`}
@@ -189,11 +184,16 @@ function ActiveBar({
           </button>
         )}
         {!destination && picked.length > 0 && (
-          <button type="button" className="btn btn-sm" onClick={() => setShelfAction('add')}>
-            Add to shelf…
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={saving}
+            onClick={() => setShelfAction('add')}
+          >
+            {saving ? 'Adding…' : 'Add to shelf…'}
           </button>
         )}
-        {!destination && canRemove && (
+        {!destination && onIt.length > 0 && (
           <button type="button" className="btn btn-sm" onClick={() => setShelfAction('remove')}>
             Remove from shelf…
           </button>
@@ -210,33 +210,39 @@ function ActiveBar({
           onClose={() => setListing(false)}
         />
       )}
-      {asking && destination && (
-        <ShelveDialog
-          shelf={destination.shelf}
-          books={picked}
-          onClose={() => setAsking(false)}
-          onDone={() => {
-            setAsking(false);
-            end();
-          }}
-          onGone={leaveOut}
-        />
-      )}
       {ask && (
         <SharingDialog
           {...ask}
           onClose={() => setAsk(undefined)}
           onDone={end}
-          onChanged={(ids) => dispatch({ type: 'remove', ids })}
+          onChanged={(ids) =>
+            ask.shelf
+              ? // (They wait for the shelf, as shared books.)
+                dispatch({
+                  type: 'add',
+                  books: picked
+                    .filter((b) => ids.includes(b.id))
+                    .map((b) => ({ ...b, shared: true })),
+                })
+              : leaveOut(ids)
+          }
         />
       )}
-      {shelfAction && (
-        <ShelfSelectionDialog
-          books={picked}
-          removeFrom={shelfAction === 'remove' ? shelf : undefined}
+      {shelfAction === 'add' && (
+        <PickShelfDialog
+          onPick={(shelf) => {
+            setShelfAction(undefined);
+            shelve(shelf);
+          }}
+          onClose={() => setShelfAction(undefined)}
+        />
+      )}
+      {shelfAction === 'remove' && shelf && (
+        <TakeOffShelfDialog
+          shelf={shelf}
+          books={onIt}
           onClose={() => setShelfAction(undefined)}
           onDone={end}
-          onGone={leaveOut}
         />
       )}
     </>

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.20.2](https://github.com/oddrationale/carrel/compare/v0.20.1...v0.20.2) (2026-12-25)
+
+
+### Fixed
+
+* **android:** Shorter, simpler wording ([#331](https://github.com/oddrationale/carrel/issues/331)) ([b6e919a](https://github.com/oddrationale/carrel/commit/b6e919a5ba714fd1ed12e536f9288dd22f9310fc))
+* Shorter, simpler messages and emails ([#332](https://github.com/oddrationale/carrel/issues/332)) ([fe3f8d0](https://github.com/oddrationale/carrel/commit/fe3f8d02f8c866a652c74bdc44c7ccf1fc58d59c))
+
 ## [0.20.1](https://github.com/oddrationale/carrel/compare/v0.20.0...v0.20.1) (2026-12-25)
 
 

@@ -3,22 +3,17 @@
  * server and a stand-in speech service, and what they make is added over the API. No paid calls.
  */
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { serve } from '@hono/node-server';
 import { strToU8, zipSync } from 'fflate';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { loadConfig } from '../src/config.js';
-import { connect, type Database } from '../src/db/index.js';
-import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
 import { ownDatabase } from './database.js';
-import { system } from './people.js';
+import { startSkillServer } from './skill-server.js';
 import { signLink } from '../src/services/tokens.js';
-import { runScan } from '../src/worker/index.js';
 
 const own = ownDatabase('audio_skills');
 
@@ -75,11 +70,10 @@ function makeEpub(file: string) {
 }
 
 let root = '';
-let db: Database;
 let ctx: AppCtx;
-let server: ReturnType<typeof serve>;
+let skill: Awaited<ReturnType<typeof startSkillServer>>;
+let call: (typeof skill)['call'];
 let origin = '';
-let session = '';
 let tokenId = '';
 let ebookId = '';
 let audioId = '';
@@ -108,18 +102,6 @@ function chapterOf(audio: Buffer): number {
   return CHAPTERS.map((_, i) => i).sort(
     (a, b) => Math.abs(seconds(a) - s) - Math.abs(seconds(b) - s),
   )[0]!;
-}
-
-async function call(method: string, url: string, body?: unknown) {
-  const res = await fetch(`${origin}${url}`, {
-    method,
-    headers: {
-      ...(session ? { authorization: `Bearer ${session}` } : {}),
-      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-    },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-  return { status: res.status, json: (await res.json().catch(() => null)) as any };
 }
 
 const python = (script: string, args: string[], env: Record<string, string> = {}) =>
@@ -204,47 +186,21 @@ beforeAll(async () => {
   await new Promise<void>((r) => speech.listen(0, '127.0.0.1', r));
   speechUrl = `http://127.0.0.1:${(speech.address() as AddressInfo).port}/api/v1`;
 
-  await own.create();
-  const config = {
-    ...loadConfig({}),
-    databaseUrl: own.url,
-    libraryDir: path.join(root, 'library'),
-    sourcesDir: sources,
-    webDir: path.join(root, 'no-web'),
-    readerDir: path.join(root, 'no-reader'),
-    backupDir: path.join(root, 'backups'),
-    uploadDir: path.join(root, 'uploads'),
-    autoSource: true,
-  };
-  db = connect(own.url, { max: 4 });
-  ctx = { sql: db.sql, config, enqueue: async () => 'id' };
-  const app = createApp(ctx);
-  await new Promise<void>((r) => {
-    server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, () => r());
-  });
-  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  config.publicUrl = origin;
-  const owner = { email: 'o@example.com', password: 'a-long-password' };
-  await call('POST', '/api/v1/setup', { name: 'Owner', code: ctx.setupCode, ...owner });
-  session = (await call('POST', '/api/v1/auth/login', { ...owner, kind: 'device' })).json.token;
-  await runScan(system(ctx), null, (await call('GET', '/api/v1/sources')).json[0].id);
-  const books = (await call('GET', '/api/v1/books')).json.items;
+  skill = await startSkillServer(own, root);
+  ({ ctx, origin, call } = skill);
+  const books = (await call('GET', '/books')).json.items;
   expect(books).toHaveLength(1);
-  const { editions } = (await call('GET', `/api/v1/books/${books[0].id}`)).json;
+  const { editions } = (await call('GET', `/books/${books[0].id}`)).json;
   ebookId = editions.find((e: any) => e.kind === 'ebook').id;
   audioId = editions.find((e: any) => e.kind === 'audiobook').id;
-  tokenId = (await call('POST', '/api/v1/access-tokens', { name: 'Agent', scope: 'write' })).json
-    .item.id;
+  tokenId = (await call('POST', '/access-tokens', { name: 'Agent', scope: 'write' })).json.item.id;
   work = path.join(root, 'work');
   mkdirSync(work);
 });
 
 afterAll(async () => {
-  server?.close();
   speech?.close();
-  await db?.close();
-  await own.drop();
-  if (root) rmSync(root, { recursive: true, force: true });
+  await skill?.close();
 });
 
 beforeEach(() => {
@@ -390,20 +346,20 @@ describe('sync.py', () => {
 
     const short = structuredClone(transcript);
     short.segments[0].wordsMs.pop();
-    const bad = await call('PUT', `/api/v1/editions/${audioId}/transcript`, {
+    const bad = await call('PUT', `/editions/${audioId}/transcript`, {
       ...short,
       provenance,
     });
     expect(bad.status).toBe(400);
     expect(bad.json.error.message).toContain('one time per word');
 
-    const put = await call('PUT', `/api/v1/editions/${audioId}/transcript`, {
+    const put = await call('PUT', `/editions/${audioId}/transcript`, {
       ...transcript,
       provenance,
     });
     expect(put.status, JSON.stringify(put.json)).toBe(200);
     // The apps don't get the word times; scripts do.
-    const shown = (await call('GET', `/api/v1/editions/${audioId}/transcript`)).json;
+    const shown = (await call('GET', `/editions/${audioId}/transcript`)).json;
     expect(shown.segments[0].wordsMs).toBeUndefined();
     const audio = await workFile(audioId, 'audiobook.json');
     expect(audio.json.transcript.segments).toEqual(transcript.segments);
@@ -441,7 +397,7 @@ describe('sync.py', () => {
       if (i) expect(s.startMs).toBeGreaterThanOrEqual(sync.spans[i - 1].endMs);
     }
 
-    const added = await call('PUT', `/api/v1/editions/${audioId}/alignment`, {
+    const added = await call('PUT', `/editions/${audioId}/alignment`, {
       ...sync,
       ebookEditionId: ebookId,
       provenance,

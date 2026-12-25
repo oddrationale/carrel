@@ -16,17 +16,12 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { serve } from '@hono/node-server';
 import { strToU8, zipSync } from 'fflate';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { loadConfig } from '../src/config.js';
-import { connect, type Database } from '../src/db/index.js';
-import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
 import { ownDatabase } from './database.js';
-import { system } from './people.js';
+import { startSkillServer } from './skill-server.js';
 import { signLink } from '../src/services/tokens.js';
-import { runScan } from '../src/worker/index.js';
 
 const own = ownDatabase('narrate');
 
@@ -84,11 +79,10 @@ function makeEpub(file: string) {
 }
 
 let root = '';
-let db: Database;
 let ctx: AppCtx;
-let server: ReturnType<typeof serve>;
+let skill: Awaited<ReturnType<typeof startSkillServer>>;
+let call: (typeof skill)['call'];
 let origin = '';
-let session = '';
 let tokenId = '';
 let bookId = '';
 let ebookId = '';
@@ -117,18 +111,6 @@ const wordsOf = (text: string): string[] =>
     .replaceAll('’', "'")
     .replaceAll('1984', 'nineteen eighty four')
     .match(/[぀-鿿。]{1,3}|[^\s—぀-鿿。]+/g)!;
-
-async function call(method: string, url: string, body?: unknown) {
-  const res = await fetch(`${origin}/api/v1${url}`, {
-    method,
-    headers: {
-      ...(session ? { authorization: `Bearer ${session}` } : {}),
-      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-    },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-  return { status: res.status, json: (await res.json().catch(() => null)) as any };
-}
 
 const python = (args: string[], env: Record<string, string> = {}) =>
   new Promise<{ code: number; out: string }>((resolve) => {
@@ -222,30 +204,8 @@ beforeAll(async () => {
   await new Promise<void>((r) => speech.listen(0, '127.0.0.1', r));
   speechUrl = `http://127.0.0.1:${(speech.address() as AddressInfo).port}/api/v1`;
 
-  await own.create();
-  const config = {
-    ...loadConfig({}),
-    databaseUrl: own.url,
-    libraryDir: path.join(root, 'library'),
-    sourcesDir: sources,
-    webDir: path.join(root, 'no-web'),
-    readerDir: path.join(root, 'no-reader'),
-    backupDir: path.join(root, 'backups'),
-    uploadDir: path.join(root, 'uploads'),
-    autoSource: true,
-  };
-  db = connect(own.url, { max: 4 });
-  ctx = { sql: db.sql, config, enqueue: async () => 'id' };
-  const app = createApp(ctx);
-  await new Promise<void>((r) => {
-    server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, () => r());
-  });
-  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  config.publicUrl = origin;
-  const owner = { email: 'o@example.com', password: 'a-long-password' };
-  await call('POST', '/setup', { name: 'Owner', code: ctx.setupCode, ...owner });
-  session = (await call('POST', '/auth/login', { ...owner, kind: 'device' })).json.token;
-  await runScan(system(ctx), null, (await call('GET', '/sources')).json[0].id);
+  skill = await startSkillServer(own, root);
+  ({ ctx, origin, call } = skill);
   bookId = (await call('GET', '/books')).json.items[0].id;
   ebookId = (await call('GET', `/books/${bookId}`)).json.editions[0].id;
   tokenId = (await call('POST', '/access-tokens', { name: 'Agent', scope: 'write' })).json.item.id;
@@ -255,11 +215,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  server?.close();
   speech?.close();
-  await db?.close();
-  await own.drop();
-  if (root) rmSync(root, { recursive: true, force: true });
+  await skill?.close();
 });
 
 beforeEach(() => {

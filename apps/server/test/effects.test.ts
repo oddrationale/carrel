@@ -19,9 +19,11 @@ import { patchEdition, removeEdition } from '../src/services/editions.js';
 import { mergeBooks, separateEdition } from '../src/services/move-editions.js';
 import { previewChange } from '../src/services/preview.js';
 import {
+  hideDerived,
   hideEdition,
   shareBook,
   shareBooks,
+  shareDerived,
   shareEdition,
   stopSharingBook,
 } from '../src/services/sharing.js';
@@ -401,7 +403,20 @@ describe('sharing', () => {
     input: { id, shared },
     body: { shared },
   });
-  type What = ReturnType<typeof setBooks | typeof setHidden | typeof setShared>;
+  /** A summary of the other person's on the owner's shared book, which they share or not. */
+  const theirNote = async (shared: boolean) => {
+    await shareBook(owner.ctx, library.book);
+    const { id } = await note(other, library.ebook);
+    if (shared) await shareDerived(other.ctx, id, true);
+    return id;
+  };
+  const setNote = (what: 'shared' | 'hidden', id: string, on: boolean) => ({
+    operation: what === 'shared' ? 'setDerivedSharing' : 'setDerivedHidden',
+    url: `/derived/${id}/${what === 'shared' ? 'sharing' : 'hiding'}`,
+    input: { id, [what]: on },
+    body: { [what]: on },
+  });
+  type What = ReturnType<typeof setBooks | typeof setHidden | typeof setShared | typeof setNote>;
   const looks = async ({ operation, input }: What, bearer = owner.writeToken) =>
     (await ask(bearer, 'POST', '/preview', { body: { operation, input } })).body;
   const doIt = ({ url, body }: What, mark?: string, bearer = owner.writeToken) =>
@@ -441,6 +456,30 @@ describe('sharing', () => {
       'no longer sharing a file',
       'set_edition_sharing',
       async () => [setShared(await theirs(), false), other] as const,
+    ],
+    [
+      'sharing a summary',
+      'set_edition_sharing',
+      async () => [setNote('shared', await theirNote(false), true), other] as const,
+    ],
+    [
+      'no longer sharing it',
+      'set_edition_sharing',
+      async () => [setNote('shared', await theirNote(true), false), other] as const,
+    ],
+    [
+      'hiding a summary',
+      'set_edition_sharing',
+      async () => [setNote('hidden', await theirNote(true), true), owner] as const,
+    ],
+    [
+      'showing a summary',
+      'set_edition_sharing',
+      async () => {
+        const id = await theirNote(true);
+        await hideDerived(owner.ctx, id, true);
+        return [setNote('hidden', id, false), owner] as const;
+      },
     ],
   ])('%s only happens with a mark that fits, and has one line', async (_, tool, prepare) => {
     const [what, p] = await prepare();
@@ -599,12 +638,21 @@ describe('a yes', () => {
       { [what]: on },
     ] as const,
   });
+  const setNote = (what: 'shared' | 'hidden', id: string, on: boolean) => ({
+    operation: what === 'shared' ? 'setDerivedSharing' : 'setDerivedHidden',
+    input: { id, [what]: on },
+    send: [
+      'PUT',
+      `/derived/${id}/${what === 'shared' ? 'sharing' : 'hiding'}`,
+      { [what]: on },
+    ] as const,
+  });
   const trash = () => ({
     operation: 'trashBook',
     input: { id: library.book },
     send: ['DELETE', `/books/${library.book}`, undefined] as const,
   });
-  type What = ReturnType<typeof setBooks | typeof setFile | typeof trash>;
+  type What = ReturnType<typeof setBooks | typeof setFile | typeof setNote | typeof trash>;
   const looks = async ({ operation, input }: What, p: TestPerson) =>
     (await ask(p.writeToken, 'POST', '/preview', { body: { operation, input } })).body;
   const doIt = ({ send: [method, url, body] }: What, p: TestPerson, mark: string) =>
@@ -671,6 +719,31 @@ describe('a yes', () => {
           setFile('hidden', id, false),
           owner,
           () => hideEdition(owner.ctx, id, true),
+        ] as const;
+      },
+    ],
+    [
+      'sharing a summary',
+      async () => {
+        await shareBook(owner.ctx, library.book);
+        const { id } = await note(other, library.ebook);
+        return [
+          setNote('shared', id, true),
+          other,
+          () => shareDerived(other.ctx, id, false),
+        ] as const;
+      },
+    ],
+    [
+      'hiding a summary',
+      async () => {
+        await shareBook(owner.ctx, library.book);
+        const { id } = await note(other, library.ebook);
+        await shareDerived(other.ctx, id, true);
+        return [
+          setNote('hidden', id, true),
+          owner,
+          () => hideDerived(owner.ctx, id, false),
         ] as const;
       },
     ],

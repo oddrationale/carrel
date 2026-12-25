@@ -27,6 +27,7 @@ import {
   asOwner,
   asThird,
   ctx,
+  everyRow,
   hearing,
   ids,
   library,
@@ -42,7 +43,7 @@ import {
   stopWorld,
   third,
 } from './access-world.js';
-import { addTo } from './added-world.js';
+import { addTo, hears, inTurn } from './added-world.js';
 import { system } from './people.js';
 
 beforeAll(() => startWorld('share_guides'));
@@ -222,6 +223,93 @@ describe('on someone else’s book', () => {
       title: 'Share this with “Ishmael”?',
       yes: 'Share',
     });
+  });
+});
+
+describe('changing who reads it', () => {
+  const guideOf = async (as: As, shared = true) => {
+    await shareBook(owner.ctx, library.book);
+    const guide = await make(as, 'The guide');
+    if (shared) await setShared(as, guide);
+    return guide;
+  };
+
+  it('is heard by who read it before and who does now, and by nobody else', async () => {
+    const guide = await guideOf(asOther, false);
+    const told = async (work: () => Promise<unknown>) => {
+      const heard = await hears(work);
+      for (const [, e] of heard)
+        expect(e).toEqual({ reason: 'derived_changed', bookId: library.book });
+      return heard.map(([name]) => name);
+    };
+    const everyone = ['owner', 'adder', 'reader'];
+    expect(await told(() => setShared(asOther, guide))).toEqual(everyone);
+    expect(await told(() => setHidden(asOwner, guide))).toEqual(everyone);
+    expect(await told(() => setShared(asOther, guide, false))).toEqual(['owner', 'adder']);
+    expect(await told(() => setShared(asOther, guide))).toEqual(['owner', 'adder']);
+    expect(await told(() => setHidden(asOwner, guide, false))).toEqual(everyone);
+    expect(await told(() => setShared(asOther, guide, false))).toEqual(everyone);
+  });
+
+  it('does nothing, and says nothing, when it is so already', async () => {
+    const guide = await guideOf(asOther);
+    const file = await addTo(asOther, library.book, 'c.epub', 'Pip’s copy');
+    await shareEdition(other.ctx, file, true);
+    await settle();
+    const rows = await everyRow();
+    const again = async () => {
+      await setShared(asOther, guide);
+      await setHidden(asOwner, guide, false);
+      await shareEdition(other.ctx, file, true);
+      await hideEdition(owner.ctx, file, false);
+    };
+    expect(await hears(again)).toEqual([]);
+    expect(await everyRow()).toEqual(rows);
+  });
+
+  it('is its maker’s alone, and hiding is for what someone else made', async () => {
+    const [theirs, own] = [await guideOf(asOther), await guideOf(asOwner)];
+    const secret = await make(asOther, 'Not shared');
+    await settle();
+    const rows = await everyRow();
+    for (const as of [asOwner, asThird])
+      for (const on of [true, false])
+        await expect(setShared(as, theirs, on)).rejects.toThrow(/403 .*Only the person who made/);
+    await expect(setHidden(asOther, theirs)).rejects.toThrow('403');
+    await expect(setHidden(asOwner, own)).rejects.toThrow(/400 .*This is yours/);
+    for (const set of [setShared, setHidden])
+      await expect(set(asOwner, secret)).rejects.toThrow(/404 .*Item not found/);
+    expect(await everyRow()).toEqual(rows);
+  });
+
+  it('can be taken back once the book is private, without promising an undo', async () => {
+    const guide = await guideOf(asOwner);
+    await stopSharingBook(owner.ctx, library.book);
+    const input = { id: guide, shared: false };
+    const { effects } = await asOwner('POST', '/preview', { operation: 'setDerivedSharing', input });
+    expect(effects.undo).toEqual({ how: 'none' });
+    await setShared(asOwner, guide, false);
+    await shareBook(owner.ctx, library.book);
+    expect(await sharedWith(asOther)).toEqual([]);
+  });
+
+  it('just as the book stops being shared leaves it to its maker, in a book of their own', async () => {
+    for (const [i, change] of [
+      (id: string) => setShared(asOther, id),
+      (id: string) => setHidden(asOwner, id),
+    ].entries()) {
+      await reset();
+      const guide = await guideOf(asOther, i === 1);
+      const [, late] = await inTurn(
+        () => stopSharingBook(owner.ctx, library.book),
+        () => change(guide),
+      );
+      expect(String(late)).toMatch(i ? /404 .*Item not found/ : /400 .*This book is private/);
+      const [row] = await ctx.sql`
+        select b.owner_id, i.shared_at, i.hidden_at from derived_items i join books b on b.id = i.book_id
+        where i.id = ${guide}::uuid`;
+      expect(row).toEqual({ owner_id: ids.other, shared_at: null, hidden_at: null });
+    }
   });
 });
 

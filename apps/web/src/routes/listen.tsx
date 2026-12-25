@@ -12,6 +12,7 @@ import {
   WAITING_FOR_CONNECTION,
 } from '../audio/engine';
 import { PlayMark } from '../audio/PlayMark';
+import { ContentsTabs, useBookmarks } from '../components/Bookmarks';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
@@ -57,6 +58,13 @@ export function ListenPage() {
     queryKey: qk.book(bookId ?? ''),
     queryFn: () => api.book(bookId!),
     enabled: !!bookId,
+  });
+
+  // (By the chapters as they are now: a bookmark moves when a chapter's audio is replaced.)
+  const marks = useBookmarks(editionId, (b) => {
+    const ms = b.locator.audioMs ?? 0;
+    const ch = a.chapters[audio.chapterIndexAt(ms)];
+    return [ch?.title ?? '', clock(ms - (ch?.startMs ?? 0))];
   });
 
   // Keyboard: Space play/pause, ←/→ 30 s, Shift+←/→ chapters.
@@ -137,6 +145,11 @@ export function ListenPage() {
         >
           {a.book.title}
         </Link>
+        {marks.button({
+          locator: { audioMs: Math.round(a.positionMs) },
+          fraction: Math.min(1, a.positionMs / (a.durationMs || 1)),
+          label: ch?.title ?? '',
+        })}
         <MenuButton label="More" icon={<Ellipsis size={24} />}>
           {(closeMenu) => (
             <>
@@ -362,53 +375,58 @@ export function ListenPage() {
       <Dialog
         open={sheet === 'chapters'}
         onClose={() => setSheet(null)}
-        title={
-          <span className="flex flex-col">
-            Chapters
-            <span className="text-caption font-normal text-text-muted">
-              {info.count} chapters · {left(info.leftInBookMs)} left
-            </span>
-          </span>
-        }
+        title={a.book.title}
         closeButton
         width={560}
       >
-        <ol className="-mx-6">
-          {a.chapters.map((c, i) => {
-            const cur = i === info.index;
-            return (
-              <li key={c.index}>
-                <button
-                  type="button"
-                  className="flex min-h-14 w-full items-center gap-4 px-6 py-2 text-left hover:bg-surface-2"
-                  aria-current={cur ? 'true' : undefined}
-                  onClick={() => {
-                    audio.goToChapter(i);
-                    setSheet(null);
-                  }}
-                >
-                  <span className="w-6 flex-none text-right text-caption text-text-muted tabular">
-                    {i + 1}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className={`block truncate ${cur ? 'font-medium text-primary' : ''}`}>
-                      {c.title}
-                    </span>
-                    {cur && (
-                      <span className="block text-caption text-primary">
-                        {a.playing ? 'Playing' : 'Paused'} · {left(info.leftInChapterMs)} left
+        <div className="-mx-6">
+          <ContentsTabs
+            marks={marks}
+            label="Chapters"
+            onGo={(locator) => {
+              audio.seek(locator.audioMs ?? 0);
+              setSheet(null);
+            }}
+          >
+            <ol>
+              {a.chapters.map((c, i) => {
+                const cur = i === info.index;
+                return (
+                  <li key={c.index}>
+                    <button
+                      type="button"
+                      className="flex min-h-14 w-full items-center gap-4 px-6 py-2 text-left hover:bg-surface-2"
+                      aria-current={cur ? 'true' : undefined}
+                      onClick={() => {
+                        audio.goToChapter(i);
+                        setSheet(null);
+                      }}
+                    >
+                      <span className="w-6 flex-none text-right text-caption text-text-muted tabular">
+                        {i + 1}
                       </span>
-                    )}
-                  </span>
-                  <span className="text-time text-text-muted tabular">
-                    {clock(c.endMs - c.startMs)}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
+                      <span className="min-w-0 flex-1">
+                        <span className={`block truncate ${cur ? 'font-medium text-primary' : ''}`}>
+                          {c.title}
+                        </span>
+                        {cur && (
+                          <span className="block text-caption text-primary">
+                            {a.playing ? 'Playing' : 'Paused'} · {left(info.leftInChapterMs)} left
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-time text-text-muted tabular">
+                        {clock(c.endMs - c.startMs)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </ContentsTabs>
+        </div>
       </Dialog>
+      {marks.dialog}
     </div>
   );
 }

@@ -81,7 +81,8 @@ export default function PdfReaderView({
     readerRef.current?.flush(),
   );
 
-  const marks = useBookmarks(editionId, true);
+  // (A PDF's label is its page, which says enough.)
+  const marks = useBookmarks(editionId, (b) => [b.label]);
   const places = useRef(marks.places);
   places.current = marks.places;
   useEffect(() => readerRef.current?.setBookmarks(marks.places), [marks.places]);
@@ -225,7 +226,7 @@ export default function PdfReaderView({
             <div className="hidden items-center sm:flex">
               <ZoomButtons pal={pal} zoom={zoom} reader={readerRef} disabled={!ready} />
             </div>
-            {marks.button(pal, ready && loc ? bookmarkPlace(loc) : null)}
+            {marks.button(ready && loc ? bookmarkPlace(loc) : null, pal)}
             <button
               type="button"
               className="iconbtn"

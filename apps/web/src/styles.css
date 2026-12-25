@@ -721,6 +721,12 @@
   .dark .dialog {
     background: #1f1f23;
   }
+  .dialog-tabs {
+    background: var(--color-surface);
+  }
+  .dark .dialog-tabs {
+    background: #1f1f23;
+  }
   .dialog-head {
     display: flex;
     align-items: center;

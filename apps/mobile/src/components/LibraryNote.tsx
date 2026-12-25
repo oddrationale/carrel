@@ -12,11 +12,13 @@ import { Text } from './Text';
 /** Why something can't be done now, in the sheets that have it. */
 export const NEEDS_CONNECTION = 'Offline. Connect to make changes.';
 
-/** Of when the library is that shows, while the server can't be reached. Otherwise nothing. */
+/** Of when the library is that shows, while the server can't be reached or is too old. Otherwise nothing. */
 export function useAwayLine(): string | null {
-  const { at, library } = useLibraryLists().state;
+  const { at, library, tooOld } = useLibraryLists().state;
   const away = useAway();
-  return away && library && at !== null ? `Offline. Last updated ${asOf(at)}.` : null;
+  const why = tooOld ? 'Update your Carrel server.' : 'Offline.';
+  if (away && library && at !== null) return `${why} Last updated ${asOf(at)}.`;
+  return tooOld ? why : null;
 }
 
 /**

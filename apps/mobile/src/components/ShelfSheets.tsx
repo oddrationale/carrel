@@ -41,9 +41,7 @@ function ShelfNameForm({
   const [busy, setBusy] = useState(false);
   const [whose, setWhose] = useState(library);
   const others = useLibraryHome().data?.hasOtherPeople;
-  // (A server from before shared shelves doesn't list any, not even none.)
-  const knowsShared = !!useShelves().data?.shared;
-  const choose = !shelf && !onlyMine && !!others && knowsShared;
+  const choose = !shelf && !onlyMine && !!others;
   const save = async () => {
     const n = name.trim();
     if (!n) return setError('Enter a name.');

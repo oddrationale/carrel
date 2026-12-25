@@ -25,8 +25,8 @@ export async function shareBooks(
     onLate,
     ...how
   }: {
-    /** What the person saw that others will see. Without it, from an older server, there is nothing to compare. */
-    shown: ReadonlyMap<string, SharingBook> | null | undefined;
+    /** What the person saw that others will see, before sharing. */
+    shown: ReadonlyMap<string, SharingBook> | undefined;
     /** Until the server is asked again after it, nobody can say who sees these books (`createHowSure`). */
     change: HowSure['change'];
     /** One that was given up on has ended after all: only now the server can be asked how it is. */

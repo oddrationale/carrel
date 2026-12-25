@@ -59,8 +59,7 @@ export function MergeSheet({
     gcTime: 0,
   });
   const [into, from] = both.data ?? [];
-  // (What moves into a shared book stays private, but not on a server below level 22.)
-  const words = into && from && mergeWords(from, into, as, (client.serverLevel() ?? 22) < 22);
+  const words = into && from && mergeWords(from, into, as);
   const lines = into && from && fileLines([...into.editions, ...from.editions]);
 
   const merge = async (into: BookDetail, from: BookDetail) => {

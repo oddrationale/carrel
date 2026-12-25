@@ -174,7 +174,6 @@ export function useUploadsTo() {
       credentials: 'omit',
       // (Only pieces can be stopped.)
       fetch: (input, init) => fetchWithTimeout(init?.signal ? PIECE_MS : REQUEST_MS)(input, init),
-      saysLevel: true,
       // (Asked with the client of the session, it ends that.)
       onUnauthorized: () => void client.me().catch(() => {}),
     });

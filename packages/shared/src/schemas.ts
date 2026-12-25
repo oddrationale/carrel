@@ -549,7 +549,7 @@ export const StudyStats = z.object({
   retention30d: z.number(),
   /**
    * Reviews of cards already in the review state in the last 30 days, the reviews `retention30d`
-   * is measured over. 0 means there's no figure yet. Missing from older servers.
+   * is measured over. 0 means there's no figure yet.
    */
   retentionSamples: z.number().optional(),
   minutesToday: z.number(),
@@ -598,11 +598,11 @@ export const StatusResponse = z.object({
   serverName: z.string(),
   /** Addition: when the server process started (ISO time); changes on every restart or deploy. */
   startedAt: isoTime.optional(),
-  /** Addition: the server's API level (see version.ts). Servers from before the version check send none. */
+  /** Addition: the server's API level (see version.ts). */
   apiLevel: z.number().int().optional(),
   /** Addition: the lowest app API level the server accepts. */
   minAppApiLevel: z.number().int().optional(),
-  /** Addition (level 4): how people sign in here. Servers from before it take passwords only. */
+  /** Addition (level 4): how people sign in here. */
   signIn: z.object({ password: z.boolean(), email: z.boolean() }).optional(),
 });
 

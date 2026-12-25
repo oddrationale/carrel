@@ -1,10 +1,4 @@
-import {
-  askedWords,
-  createWhoSees,
-  EDITION_SHARING,
-  STAYS_WITH_THEM,
-  type WhoSeesOptions,
-} from '@carrel/client';
+import { askedWords, createWhoSees, EDITION_SHARING, type WhoSeesOptions } from '@carrel/client';
 import {
   createContext,
   useContext,
@@ -24,16 +18,6 @@ import { useSnackbar } from '@/ui/Snackbar';
 import { Button } from './Button';
 import { Sheet } from './Sheet';
 import { Text } from './Text';
-
-/** For a server that can't say what others will see. True of every file, on a book that is shared or not. */
-const ownWords = {
-  title: undefined,
-  yes: undefined,
-  paragraphs: [
-    'Everyone who sees the book will be able to read, listen to and download this file.',
-    `You can stop sharing at any time. ${STAYS_WITH_THEM}`,
-  ],
-};
 
 type Change = ReturnType<typeof createWhoSees>['change'];
 const Ctx = createContext<Change>(async () => {});
@@ -59,8 +43,7 @@ export function WhoSeesProvider({ children }: { children: ReactNode }) {
   const asked = useSyncExternalStore(who.subscribe, () => who.asked);
 
   const label = asked && EDITION_SHARING[asked.what].label;
-  const known = asked && askedWords(asked);
-  const words = known === null && asked ? ownWords : known;
+  const words = asked && askedWords(asked);
   const waiting = !!asked && !words && !asked.problem;
   const sheet = (
     <Sheet

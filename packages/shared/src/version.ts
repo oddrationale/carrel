@@ -7,10 +7,14 @@
  *   that no longer needs it, after an app with that level has been published. Apps below it are told
  *   to update instead of failing in odd ways.
  *
+ * - Raise MIN_SERVER_API_LEVEL to drop what the apps still do for older servers. An app says "Update your Carrel
+ *   server" to anything below it, and goes on with what is on the phone.
+ *
  * A request without a level is never stopped: scripts and agents send none, nor do the web's own links and pictures.
  */
 export const API_LEVEL = 31;
 export const MIN_APP_API_LEVEL = 28;
+export const MIN_SERVER_API_LEVEL = 28;
 
 /** Sent both ways: the app's level on requests, the server's on answers. */
 export const API_LEVEL_HEADER = 'Carrel-Api-Level';
@@ -26,7 +30,7 @@ export function parseApiLevel(header: string | null | undefined): number | undef
   return header && /^\d{1,9}$/.test(header) ? Number(header) : undefined;
 }
 
-/** Whether a server with this status refuses this app. Servers from before the check never do. */
+/** Whether a server with this status refuses this app. */
 export function appIsTooOld(status: { minAppApiLevel?: number }, level = API_LEVEL): boolean {
   return level < (status.minAppApiLevel ?? 0);
 }

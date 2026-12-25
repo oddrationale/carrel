@@ -3,7 +3,6 @@
  * and by the places from here that it couldn't know.
  */
 import {
-  ApiError,
   placeInBook,
   type LibraryPlace,
   type Progress,
@@ -21,13 +20,13 @@ let phone: Phone;
 let server: ReturnType<typeof makeServer>;
 /** What the server has, from every device. */
 let saved: Map<string, Progress>;
-/** It is from before it could tell them. */
-let older: boolean;
+/** How far the phone's clock is ahead of the server's. */
+let ahead: number;
 
 const pass = (ms = 1000) => vi.advanceTimersByTimeAsync(ms);
 const hear = () => {
   if (server.down) throw server.down();
-  phone.clock.heard(Date.now());
+  phone.clock.heard(Date.now() - ahead);
 };
 const start = (connected = true) => {
   phone?.close();
@@ -71,7 +70,6 @@ const ask = () => {
     libraryPlaces: async () => {
       await waits;
       hear();
-      if (older) throw new ApiError(404, 'server_too_old', 'Please update the server.');
       return { items };
     },
   });
@@ -106,7 +104,7 @@ beforeEach(() => {
   disk = folderDisk();
   server = makeServer(() => disk);
   saved = new Map();
-  older = false;
+  ahead = 0;
   for (const id of ['moby', 'typee', 'omoo']) server.ebook(id, `PK ${id}`, {}, 'epub');
   start();
 });
@@ -195,6 +193,22 @@ describe('where they were last in each book', () => {
     expect(shown()).toEqual(['moby 0.3']);
     await askNow();
     expect(shown()).toEqual(['moby 0.3']);
+  });
+
+  it('goes by the server’s clock, whatever this phone’s says', async () => {
+    await phone.book(server.remote, 'moby');
+    for (const hour of [1, -1]) {
+      ahead = hour * 3_600_000;
+      phone.clock.reset();
+      // (It is asked before the phone has heard the server's time.)
+      const late = ask();
+      await pass();
+      read('moby-e', 0.3 + hour / 10);
+      await pass();
+      await late();
+      expect(shown()).toEqual([`moby ${0.3 + hour / 10}`]);
+      saved.clear();
+    }
   });
 
   it('is the last answer, not an earlier one that comes later', async () => {
@@ -323,16 +337,6 @@ describe('a book that was finished', () => {
 });
 
 describe('what the phone keeps of it', () => {
-  it('goes when the server is too old to tell', async () => {
-    elsewhere('moby-e', 0.2);
-    await askNow();
-    older = true;
-    await expect(askNow()).rejects.toThrow();
-    expect(phone.placesOfBooks()).toBeNull();
-    start(false);
-    expect(phone.placesOfBooks()).toBeNull();
-  });
-
   it('stays when the server can’t be reached', async () => {
     elsewhere('moby-e', 0.2);
     await askNow();

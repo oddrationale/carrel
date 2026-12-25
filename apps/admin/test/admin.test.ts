@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { API_LEVEL, API_LEVEL_HEADER } from '@carrel/client';
 import { describe, expect, it } from 'vite-plus/test';
 import { byPrefix, parseArgs, run, type Io } from '../src/admin.js';
 import { memorySessionStore } from '../src/session.js';
@@ -62,7 +63,12 @@ function io(fetch: typeof globalThis.fetch, extra: Partial<Io> = {}, store = mem
       env: {},
       out: (t: string) => out.push(t),
       err: (t: string) => err.push(t),
-      fetch,
+      // (Without its level, an answer isn't Carrel's.)
+      fetch: async (...asked) => {
+        const answer = await fetch(...asked);
+        answer.headers.set(API_LEVEL_HEADER, String(API_LEVEL));
+        return answer;
+      },
       config,
       session: () => store,
       ...extra,
@@ -295,17 +301,6 @@ describe('run', () => {
       'a1a1a1a1  Laptop  full access, last used 2026-12-21 12:30 by Claude Code',
     );
     expect(t.out[0]).toContain('2026-12-21 12:31  Claude Code: Added 5 cards (Alice)');
-  });
-
-  it('checks a server from before access tokens', async () => {
-    const server = fakeServer({
-      'GET /status': { serverName: 'Carrel', version: '0.1.0', setupNeeded: false },
-      'GET /settings': settings,
-      'GET /jobs?active=1': { items: [] },
-    });
-    const t = io(server.fetch);
-    expect(await run(['check'], t.io)).toBe(0);
-    expect(t.out[0]).toContain('No access tokens.');
   });
 
   it('signs in again when the saved session has ended', async () => {

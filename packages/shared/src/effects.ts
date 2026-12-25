@@ -179,7 +179,7 @@ export const SetEditionHiddenEffects = z.object({
   yours: z.boolean().optional(),
   /**
    * `none`: what is shown can't be hidden again by itself: a file of one's own on a book that isn't shared, or one that
-   * others would then miss. (Servers before level 22 also said it of hiding one, which couldn't be undone there.)
+   * others would then miss.
    */
   undo: z.object({ how: z.enum(['opposite', 'none']) }),
 });

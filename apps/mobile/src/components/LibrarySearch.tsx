@@ -179,9 +179,7 @@ export function useLibrarySearch(q: string, narrow: Narrow) {
     initialPageParam: 0,
     getNextPageParam: (_last, pages) => {
       const next = pages.length * PASSAGE_BOOK_PAGE_SIZE;
-      return pages[0]?.passageBooks && next < pages[0].passageTotalsByBook.length
-        ? next
-        : undefined;
+      return next < pages[0]!.passageTotalsByBook.length ? next : undefined;
     },
     enabled: !!q,
     placeholderData: keepPreviousData,
@@ -312,15 +310,11 @@ export function SearchResults({
     const totals = new Map(data.passageTotalsByBook.map((hit) => [hit.bookId, hit.total]));
     const summaries = new Map(data.books.map((book) => [book.id, book]));
     const order = new Set<string>();
-    if (data.passageBooks) {
-      for (const page of pages) {
-        for (const book of page.passageBooks ?? []) {
-          order.add(book.id);
-          summaries.set(book.id, book);
-        }
+    for (const page of pages) {
+      for (const book of page.passageBooks ?? []) {
+        order.add(book.id);
+        summaries.set(book.id, book);
       }
-    } else {
-      for (const id of byBook.keys()) order.add(id);
     }
     return [...order].map((id) => ({
       id,

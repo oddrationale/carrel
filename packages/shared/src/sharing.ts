@@ -193,12 +193,11 @@ export const mergeWords = (
   from: SharedBook & { title: string },
   into: SharedBook & { title: string },
   as: MergeAs,
-  share = false,
 ) => ({
   into: 'Keeps its title and cover.',
   // (A workbook's shelves aren't the book's.)
   from: `Its files, places, cards${as === 'full' ? ', notes and shelves' : ' and notes'} move to the first book.`,
-  text: [movedSharing([from], into, share), 'This can’t be undone.'].filter((t) => !!t),
+  text: [movedSharing([from], into), 'This can’t be undone.'].filter((t) => !!t),
 });
 
 /** The files that a merge brought into a shared book, and that others don't see yet. (Not those hidden on purpose.) */

@@ -258,22 +258,6 @@ describe('the library on the phone', () => {
     expect(w.here).toEqual([line('moby'), line('typee')]);
   });
 
-  it('isn’t asked of an older server again and again', async () => {
-    const server = w.of('ishmael');
-    server.down = () => new ApiError(404, 'server_too_old', '');
-    w.start('ishmael');
-    for (let i = 0; i < 5; i++) {
-      w.phone.wake();
-      await later();
-    }
-    expect(w.times('ishmael')).toBe(1);
-    expect(w.here).toBeNull();
-    server.down = null;
-    w.start('ishmael');
-    await soon();
-    expect(w.here).toEqual([]);
-  });
-
   it('stays and can be read when they have to sign in again, and nothing is asked', async () => {
     titled('ishmael', 'moby');
     w.start('ishmael');
@@ -538,11 +522,31 @@ describe('what a screen hears', () => {
     expect(w.phone.catalog.reachable).toBe(reached);
   });
 
-  it('says of an older server that it has none, not that it can’t be reached', async () => {
-    w.of('ishmael').down = () => new ApiError(404, 'server_too_old', '');
+  it('says when the server is too old for the app, keeps all there is, and goes on when it is new', async () => {
+    titled('ishmael', 'moby');
     w.start('ishmael');
     await soon();
-    expect(state()).toMatchObject({ library: null, tooOld: true, reachable: true, behind: false });
+    w.phone.places.keep(
+      { locator: { editionId: 'moby-e' }, fraction: 0.4, label: '' },
+      w.phone.places.moved(),
+    );
+    w.of('ishmael').down = () => new ApiError(0, 'server_too_old', 'Update your Carrel server.');
+    w.phone.catalog.refreshNow();
+    await soon();
+    expect(state()).toMatchObject({ tooOld: true, reachable: false, at: START });
+    // Also after a restart.
+    w.start('ishmael');
+    await soon();
+    expect(state()).toMatchObject({ tooOld: true, reachable: false, at: START });
+    expect(w.here).toEqual([line('moby')]);
+    expect(w.phone.lastPlace('moby-e')?.fraction).toBe(0.4);
+    expect(w.phone.unsent).toBe(1);
+    w.of('ishmael').down = offline;
+    await later();
+    expect(state()).toMatchObject({ tooOld: false, reachable: false });
+    w.of('ishmael').down = null;
+    await later();
+    expect(state()).toMatchObject({ tooOld: false, reachable: true, behind: false });
   });
 
   it('doesn’t open a damaged file again and again', async () => {

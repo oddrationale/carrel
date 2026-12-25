@@ -1,10 +1,10 @@
 import {
   ApiError,
-  askWhatOthersWillSee,
   BOOKS_NOT_KNOWN,
   CHANGED_SINCE,
   changedSince,
   forShelf,
+  lookAtSharing,
   newlyShared,
   notAdded,
   shareBooks,
@@ -69,8 +69,8 @@ export function SharingSheet({
   const [fresh, setFresh] = useState(0);
   const [now, setNow] = useState(0);
   const [result, setResult] = useState<BooksShared | null>(null);
-  /** What others would see of each book. `null`: the server is from before it could say. Not there while it's asked. */
-  const [shown, setShown] = useState<Map<string, SharingBook> | null | undefined>();
+  /** What others would see of each book. Not there while it's asked. */
+  const [shown, setShown] = useState<Map<string, SharingBook>>();
   const [lookError, setLookError] = useState<unknown>();
   const [problem, setProblem] = useState<string>();
   const stop = useRef(false);
@@ -91,7 +91,7 @@ export function SharingSheet({
       const mine = ++turn.current;
       setShown(undefined);
       setLookError(undefined);
-      askWhatOthersWillSee(client, ids).then(
+      lookAtSharing(client, ids).then(
         (found) => mine === turn.current && setShown(found),
         (e: unknown) => mine === turn.current && setLookError(e ?? true),
       );
@@ -302,8 +302,6 @@ export function SharingSheet({
                 ? 'Already shared.'
                 : `${total === 1 ? 'This book is' : 'These books are'} no longer in your library.`}
             </Text>
-          ) : shelf && shown === null ? (
-            <Text>Update your Carrel server to share from here.</Text>
           ) : lookError !== undefined ? (
             <Text tone="danger" accessibilityRole="alert">
               {message(lookError)}

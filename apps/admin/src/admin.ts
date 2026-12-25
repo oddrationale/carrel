@@ -237,11 +237,7 @@ const COMMANDS: Record<string, Command> = {
     const [status, settings, tokens, jobs] = await Promise.all([
       client.status(),
       client.settings(),
-      client.accessTokens().catch((e: unknown) => {
-        // A server from before access tokens.
-        if (e instanceof ApiError && e.isNotFound) return { items: [] };
-        throw e;
-      }),
+      client.accessTokens(),
       client.jobs(true),
     ]);
     return {

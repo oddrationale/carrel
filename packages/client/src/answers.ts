@@ -7,8 +7,6 @@ import type { Card, Rating, ReviewNextResponse, ReviewResponse, UndoRequest } fr
 import type { Moment, ServerClock } from './clock.js';
 import type { CarrelClient } from './index.js';
 
-/** From this level on a server knows an answer by its id. An older one counts each time it is sent. */
-const KNOWS_IDS = 26;
 /** The most a server takes. (The card can have been open since yesterday.) */
 const LONGEST_MS = 24 * 3600 * 1000;
 
@@ -29,7 +27,7 @@ export interface AnswerStore {
 }
 
 export interface CardAnswersOptions {
-  client: Pick<CarrelClient, 'review' | 'reviewNext' | 'undoReview' | 'serverLevel'>;
+  client: Pick<CarrelClient, 'review' | 'reviewNext' | 'undoReview'>;
   clock: ServerClock;
   newId: () => string;
   /** Whose answers these are. One that someone else left on the device is never sent as theirs. */
@@ -45,8 +43,8 @@ const isRefused = (e: unknown) =>
 
 /** One round of reviewing. (`using` is looked at each time: the app can sign in anew meanwhile.) */
 export function createCardAnswers(using: CardAnswersOptions) {
-  /** What arrived, the last one at the end. Without its id if the server didn't say it knows it by that. */
-  const arrived: (UndoRequest | undefined)[] = [];
+  /** What arrived, the last one at the end. */
+  const arrived: UndoRequest[] = [];
   let unsure: UnsureAnswer | undefined;
   let looked = false;
 
@@ -58,7 +56,6 @@ export function createCardAnswers(using: CardAnswersOptions) {
     return mine;
   };
 
-  const knowsIds = () => (using.client.serverLevel() ?? 0) >= KNOWS_IDS;
   const named = ({ reviewId, cardId }: UndoRequest) => ({ reviewId, cardId });
 
   /** What an earlier round left, once. */
@@ -100,17 +97,15 @@ export function createCardAnswers(using: CardAnswersOptions) {
   };
   /** They answer differently now, or go back: that one must not count. Until that is sure, nothing else is sent. */
   const withdraw = async (it: UnsureAnswer) => {
-    if (knowsIds()) {
-      if (!it.withdrawn) await keep({ ...it, withdrawn: true });
-      await using.client.undoReview(named(it)).catch((e: unknown) => {
-        if (!isRefused(e)) throw e;
-      });
-    }
+    if (!it.withdrawn) await keep({ ...it, withdrawn: true });
+    await using.client.undoReview(named(it)).catch((e: unknown) => {
+      if (!isRefused(e)) throw e;
+    });
     await settled(it);
   };
   /** Make sure of an answer whose card isn't shown any more: they gave it, so it counts, unless they took it back. */
   const settle = async (it: UnsureAnswer) => {
-    if (it.withdrawn || !knowsIds()) return withdraw(it);
+    if (it.withdrawn) return withdraw(it);
     await send(it).catch((e: unknown) => {
       if (!isRefused(e)) throw e;
     });
@@ -121,10 +116,7 @@ export function createCardAnswers(using: CardAnswersOptions) {
     next: (deckId?: string): Promise<ReviewNextResponse> =>
       inTurn(async () => {
         await look();
-        // (First, because it also tells the server's level.)
-        const reply = await using.client.reviewNext(deckId);
-        if (!unsure) return reply;
-        await settle(unsure);
+        if (unsure) await settle(unsure);
         return using.client.reviewNext(deckId);
       }),
     /**
@@ -155,7 +147,7 @@ export function createCardAnswers(using: CardAnswersOptions) {
           const reply = await send(it, deckId);
           // Taken back meanwhile, in another tab. But they want it to count, so it is a new one.
           if (again && reply.review?.undone) continue;
-          arrived.push(reply.review && named(it));
+          arrived.push(named(it));
           return reply;
         }
       }),
@@ -163,10 +155,10 @@ export function createCardAnswers(using: CardAnswersOptions) {
     undo: (): Promise<Card | undefined> =>
       inTurn(async () => {
         if (unsure) await withdraw(unsure);
-        if (!arrived.length) return undefined;
+        const newest = arrived.at(-1);
+        if (!newest) return undefined;
         try {
-          // (Without a name it's the last one that a server got without one.)
-          const { card } = await using.client.undoReview(arrived.at(-1) ?? {});
+          const { card } = await using.client.undoReview(newest);
           arrived.pop();
           return card;
         } catch (e) {

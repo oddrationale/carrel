@@ -36,8 +36,6 @@ export const clock = createServerClock();
 const sameOrigin = {
   baseUrl: '',
   credentials: 'include' as const,
-  // (This page came from it.)
-  saysLevel: true,
   onTooOld: () => pageIsOld.set(),
   onServerTime: (time: number) => clock.heard(time),
   onServerLevel: (level: number) => {

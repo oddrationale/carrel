@@ -66,13 +66,7 @@ describe('FSRS wrapper', () => {
 
 describe('hasRetention', () => {
   it('shows a real 0% but not a missing figure', () => {
-    expect(hasRetention({ retention30d: 0, retentionSamples: 0 })).toBe(false);
-    expect(hasRetention({ retention30d: 0, retentionSamples: 4 })).toBe(true);
-    expect(hasRetention({ retention30d: 0.9, retentionSamples: 10 })).toBe(true);
-  });
-
-  it('falls back to hiding 0 for older servers', () => {
-    expect(hasRetention({ retention30d: 0 })).toBe(false);
-    expect(hasRetention({ retention30d: 0.5 })).toBe(true);
+    expect(hasRetention({ retentionSamples: 0 })).toBe(false);
+    expect(hasRetention({ retentionSamples: 4 })).toBe(true);
   });
 });

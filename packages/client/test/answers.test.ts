@@ -1,5 +1,4 @@
 /** Answers to cards on their way: sent again after an error, changed, and taken back. */
-import { API_LEVEL } from '@carrel/shared';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import {
   ApiError,
@@ -14,7 +13,6 @@ const lost = () => new ApiError(0, 'network_error', 'Your server didn’t answer
 
 /** The device's time, and what the server's clock shows then. */
 let now: number;
-let level: number | undefined;
 /** What the server got. */
 let sent: any[];
 /** What goes wrong next: before it arrives, or (`replyLost`) with the answer. */
@@ -32,7 +30,7 @@ let open: (userId?: string) => void;
 const AHEAD = 5 * 3_600_000;
 
 beforeEach(() => {
-  [now, level, sent, failing, ids] = [1_000_000, API_LEVEL, [], [], 0];
+  [now, sent, failing, ids] = [1_000_000, [], [], 0];
   [counts, undone, stored] = [[], [], null];
   const clock = createServerClock(
     () => now,
@@ -47,7 +45,6 @@ beforeEach(() => {
     if (error) throw error;
     return made as any;
   };
-  const knows = () => level! >= 26;
   open = (userId = 'jo') => {
     answers = createCardAnswers({
       clock,
@@ -58,24 +55,19 @@ beforeEach(() => {
         set: async (it) => void (stored = it && JSON.parse(JSON.stringify(it))),
       },
       client: {
-        serverLevel: () => level,
         reviewNext: () =>
           reply('next', () => ({ item: null, remaining: 0, counted: counts.length })),
         review: (cardId, body) =>
           reply({ cardId, ...body }, () => {
             const id = body.id!;
-            // (An older server counts each time, and goes by no id.)
-            if (!knows()) counts.push('unnamed');
-            else if (!undone.includes(id) && !counts.includes(id)) counts.push(id);
+            if (!undone.includes(id) && !counts.includes(id)) counts.push(id);
             const review = { id, answeredAt: body.answeredAt!, undone: undone.includes(id) };
-            return { next: null, remaining: 0, ...(knows() ? { review } : {}) };
+            return { next: null, remaining: 0, review };
           }),
         undoReview: (body) =>
           reply({ undo: body.reviewId, cardId: body.cardId }, () => {
-            if (knows() && body.reviewId) {
-              undone.push(body.reviewId);
-              counts = counts.filter((id) => id !== body.reviewId);
-            } else counts.splice(knows() ? counts.lastIndexOf('unnamed') : -1, 1);
+            undone.push(body.reviewId);
+            counts = counts.filter((id) => id !== body.reviewId);
             return { card: { id: body.cardId } };
           }),
       },
@@ -139,14 +131,6 @@ describe('an answer', () => {
     ]);
   });
 
-  it('isn’t taken back on a server that would take back another', async () => {
-    level = 25;
-    failing = [lost()];
-    await expect(answers.answer('a', 'good', 900)).rejects.toThrow();
-    await answers.answer('a', 'again', 900);
-    expect(sent.map((s) => s.id)).toEqual(['id 1', 'id 2']);
-  });
-
   it('is not the one to another card, which waits until it is sure', async () => {
     failing = [lost(), lost()];
     await expect(answers.answer('a', 'good', 900)).rejects.toThrow();
@@ -204,9 +188,7 @@ describe('after the app was closed', () => {
     now += 3_600_000;
     open();
     await answers.next('deck');
-    // (The queue once more, now that it is sure.)
     expect(sent.slice(1)).toEqual([
-      'next',
       { cardId: 'a', rating: 'good', durationMs: 900, id: 'id 1', answeredAt: at(given) },
       'next',
     ]);
@@ -221,7 +203,7 @@ describe('after the app was closed', () => {
   });
 
   it('one that never arrived does so now, and no card is shown before', async () => {
-    failing = [lost(), undefined, lost()];
+    failing = [lost(), lost()];
     await expect(answers.answer('a', 'good', 900)).rejects.toThrow();
     open();
     await expect(answers.next()).rejects.toThrow('didn’t answer');
@@ -260,7 +242,7 @@ describe('after the app was closed', () => {
   });
 
   it('one whose card is gone is forgotten', async () => {
-    failing = [lost(), undefined, new ApiError(404, 'not_found', 'Card not found.')];
+    failing = [lost(), new ApiError(404, 'not_found', 'Card not found.')];
     await expect(answers.answer('a', 'good', 900)).rejects.toThrow();
     open();
     await answers.next();
@@ -276,15 +258,6 @@ describe('after the app was closed', () => {
     open('jo');
     await answers.next();
     expect(counts).toEqual(['id 1']);
-  });
-
-  it('isn’t sent once more to a server that would count it twice', async () => {
-    level = 25;
-    failing = [replyLost];
-    await expect(answers.answer('a', 'good', 900)).rejects.toThrow();
-    open();
-    await answers.next();
-    expect([counts, stored]).toEqual([['unnamed'], null]);
   });
 });
 
@@ -332,20 +305,6 @@ describe('undo', () => {
     ]);
     expect([failed!.status, next!.status]).toEqual(['rejected', 'fulfilled']);
     expect(counts).toEqual(['id 3', 'id 4']);
-  });
-
-  it('goes only by an id that the server has confirmed', async () => {
-    // A server from before ids got the first answer, and was updated then.
-    level = 25;
-    await answers.answer('a', 'good', 900);
-    level = API_LEVEL;
-    await answers.answer('b', 'good', 900);
-    expect(counts).toEqual(['unnamed', 'id 2']);
-    await answers.undo();
-    expect(counts).toEqual(['unnamed']);
-    await answers.undo();
-    expect(counts).toEqual([]);
-    expect(sent.at(-1)).toEqual({ undo: undefined, cardId: undefined });
   });
 
   it('also takes back one that may have arrived, and goes on when its card is gone', async () => {

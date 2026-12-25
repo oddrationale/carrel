@@ -1,5 +1,4 @@
 import {
-  canShareOne,
   derivedKindLabel,
   derivedSeenBy,
   derivedSharing,
@@ -53,10 +52,7 @@ export default function NotesScreen() {
   const sure = !!d && !!book.data && howSure(d.bookId, [book.data, d]) === 'now';
   const whoSees = useWhoSees();
   const [menuOpen, setMenuOpen] = useState(false);
-  const sharing =
-    d && book.data && canShareOne('item', client.serverLevel())
-      ? derivedSharing(book.data, d)
-      : undefined;
+  const sharing = d && book.data ? derivedSharing(book.data, d) : undefined;
 
   const history = useMemo(
     () => [...(d?.history ?? [])].sort((a, b) => a.version - b.version),

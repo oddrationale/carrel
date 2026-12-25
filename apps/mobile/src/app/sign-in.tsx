@@ -21,6 +21,7 @@ function signInError(e: unknown, host: string, withPassword: boolean): string {
   if (e instanceof ApiError) {
     if (withPassword && (e.status === 401 || e.status === 400)) return 'Wrong email or password.';
     if (e.status === 429) return e.message || 'Too many tries. Wait 1 minute and try again.';
+    if (e.code === 'server_too_old') return e.message;
     if (e.status === 0) return `Can’t reach ${host}. Check your connection and try again.`;
     return e.message || 'Can’t sign in. Try again.';
   }
@@ -39,7 +40,7 @@ export default function SignInScreen() {
     queryFn: () => clientFor(url).status(),
     enabled: !!url,
   });
-  // (Servers from before level 4 take passwords only.)
+  // (Until the server has said.)
   const { password: byPassword, email: byEmail } = status.data?.signIn ?? {
     password: true,
     email: false,

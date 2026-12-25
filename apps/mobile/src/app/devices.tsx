@@ -6,13 +6,7 @@ import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, ScrollView, View, type TextInput } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  useDevices,
-  usePeople,
-  useQueryKey,
-  useServerStatus,
-  useSignInSettings,
-} from '@/api/queries';
+import { useDevices, usePeople, useQueryKey, useSignInSettings } from '@/api/queries';
 import { Button } from '@/components/Button';
 import { Code } from '@/components/Code';
 import { GroupLabel, ListRow } from '@/components/ListRow';
@@ -135,8 +129,8 @@ export default function DevicesScreen() {
               <EmailGroup settings={settings} onSend={setEmailing} />
             ) : null}
 
-            <GroupLabel>Password</GroupLabel>
-            {(settings?.passwords ?? true) ? (
+            {settings ? <GroupLabel>Password</GroupLabel> : null}
+            {settings?.passwords ? (
               <Note text="Signs out your other devices.">
                 <Button label="Change password" size="sm" onPress={() => setChanging(true)} />
               </Note>
@@ -159,7 +153,6 @@ export default function DevicesScreen() {
       </ScrollView>
       <SignOutSheet
         visible={leaving}
-        canDisconnect={!!settings}
         onClose={() => setLeaving(false)}
         onSignOut={(disconnectAgents) => {
           setLeaving(false);
@@ -186,7 +179,6 @@ export default function DevicesScreen() {
       ) : null}
       <PasswordSheet
         visible={changing}
-        canDisconnect={!!settings}
         onClose={() => setChanging(false)}
         onChanged={() => {
           setChanging(false);
@@ -216,11 +208,9 @@ function Note({ text, children }: { text: string; children?: ReactNode }) {
 /** A code for signing in on another device of one's own, made when it's asked for. */
 function AnotherDevice({ host }: { host: string }) {
   const { client } = useSession();
-  const status = useServerStatus();
   const [code, setCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  if ((status.data?.apiLevel ?? 1) < 6) return null;
   const make = async () => {
     setBusy(true);
     setError(null);
@@ -313,12 +303,10 @@ function AgentsToo({ value, onChange }: { value: boolean; onChange: (v: boolean)
 
 function SignOutSheet({
   visible,
-  canDisconnect,
   onClose,
   onSignOut,
 }: {
   visible: boolean;
-  canDisconnect: boolean;
   onClose: () => void;
   onSignOut: (disconnectAgents: boolean) => void;
 }) {
@@ -348,7 +336,7 @@ function SignOutSheet({
         </>
       }
     >
-      {canDisconnect ? <AgentsToo value={agentsToo} onChange={setAgentsToo} /> : null}
+      <AgentsToo value={agentsToo} onChange={setAgentsToo} />
     </Sheet>
   );
 }
@@ -463,13 +451,10 @@ function EmailSheet({
 
 function PasswordSheet({
   visible,
-  canDisconnect,
   onClose,
   onChanged,
 }: {
   visible: boolean;
-  /** The server can disconnect agents along with it (level 4). */
-  canDisconnect: boolean;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -573,7 +558,7 @@ function PasswordSheet({
           error={err.next}
         />
       </View>
-      {canDisconnect ? <AgentsToo value={agentsToo} onChange={setAgentsToo} /> : null}
+      <AgentsToo value={agentsToo} onChange={setAgentsToo} />
     </Sheet>
   );
 }

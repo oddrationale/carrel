@@ -19,8 +19,6 @@ export function useBookFacts(): (book: BookSummary) => string | undefined {
       // (A list that is being moved waits with what is new, and `heard` doesn't.)
       const newest = newestInLists(library, drawn.id);
       const book = newest ?? drawn;
-      // (Older servers don't say what a book has. Then the list is as it was.)
-      if (!book.formats) return undefined;
       const sure = howSure(book.id, [{ id: 'library', heard }]);
       // The list has no room for how sure it is. So who sees a book is only there when it is so, or without a
       // connection: the foot of the list says then from when all of it is (LibraryNote.tsx).

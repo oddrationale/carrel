@@ -1,5 +1,4 @@
 import {
-  ApiError,
   firstTimeZone,
   wasRefused,
   type BookLettersQuery,
@@ -88,26 +87,12 @@ export function useFirstTimeZone() {
 }
 
 export function useLibraryHome() {
-  const { client, phone } = useSession();
+  const { client } = useSession();
   const key = useKey();
   return useQuery({
     queryKey: [key, 'library-home'],
-    queryFn: async () => {
-      const asked = phone.asking();
-      return { ...(await client.libraryHome()), asked };
-    },
+    queryFn: () => client.libraryHome(),
   });
-}
-
-/**
- * What the library says about sharing. Nothing on servers from before level 7, which can't do it: then the app
- * doesn't offer it either.
- */
-export function useSharing() {
-  const home = useLibraryHome().data;
-  return home?.ownCount === undefined
-    ? undefined
-    : { ownCount: home.ownCount, sharing: home.sharing ?? [] };
 }
 
 export function useBooks(query: BooksQuery) {
@@ -145,8 +130,6 @@ export function useBookLetters(query: BookLettersQuery, enabled: boolean) {
   return useQuery({
     queryKey: [key, 'books', 'letters', query],
     queryFn: () => client.bookLetters(query),
-    retry: (count, error) =>
-      count < 1 && !(error instanceof ApiError && error.code === 'server_too_old'),
     staleTime: 30_000,
     enabled,
   });
@@ -187,20 +170,12 @@ export function useSources() {
   return useQuery({ queryKey: [key, 'sources'], queryFn: () => client.sources(), enabled });
 }
 
-/** Who has a library here, for whoever runs the server. Servers from before level 6 don't have it: null. */
-export function usePeople(when = true) {
+/** Who has a library here, for whoever runs the server. */
+export function usePeople() {
   const { client } = useSession();
   const key = useKey();
-  const enabled = useRunsServer() && when;
-  return useQuery({
-    queryKey: [key, 'people'],
-    queryFn: () =>
-      client.people().catch((e: unknown) => {
-        if (e instanceof ApiError && e.isNotFound) return null;
-        throw e;
-      }),
-    enabled,
-  });
+  const enabled = useRunsServer();
+  return useQuery({ queryKey: [key, 'people'], queryFn: () => client.people(), enabled });
 }
 
 /** This person, and whether someone made a sign-in link for them. */
@@ -240,7 +215,7 @@ const stopNothing = () => {};
 
 /**
  * The cover of a book in a list: a small one, which is kept on the phone for as long as the book is in the library.
- * Of other books, with an older server, and when the phone can't keep it, it is asked for each time.
+ * Of other books, and when the phone can't keep it, it is asked for each time.
  */
 export function useListCover(book: Pick<BookSummary, 'id' | 'coverUrl'>) {
   const { catalog, covers } = useSession().phone;
@@ -300,7 +275,7 @@ export function useBook(id: string | undefined) {
 }
 
 // ---------------------------------------------------------------------------
-// Connections: access tokens for agents. Older servers answer 404.
+// Connections: access tokens for agents
 // ---------------------------------------------------------------------------
 
 export function useConnections() {
@@ -328,18 +303,11 @@ export function useDevices() {
   return useQuery({ queryKey: [key, 'devices'], queryFn: () => client.devices() });
 }
 
-/** One's email address, and whether passwords are on. Servers from before level 4 don't have it. */
+/** One's email address, and whether passwords are on. */
 export function useSignInSettings() {
   const { client } = useSession();
   const key = useKey();
-  return useQuery({
-    queryKey: [key, 'sign-in'],
-    queryFn: () =>
-      client.signInSettings().catch((e: unknown) => {
-        if (e instanceof ApiError && e.isNotFound) return null;
-        throw e;
-      }),
-  });
+  return useQuery({ queryKey: [key, 'sign-in'], queryFn: () => client.signInSettings() });
 }
 
 /** What agents changed with a token, newest first. */

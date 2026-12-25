@@ -4,6 +4,7 @@ import type { User } from '@carrel/client';
 export interface Vault {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
+  remove(key: string): Promise<void>;
 }
 
 export interface SignIn {
@@ -15,6 +16,8 @@ export interface SignIn {
 
 /** All of it in one value, so that it is there as a whole or not at all. Without a user: nobody. */
 const KEY = 'carrel.session';
+/** What apps from before 0.14 had instead. Nothing reads them any more. */
+const OLD_KEYS = ['carrel.token', 'carrel.user'];
 
 const parse = (text: string | null): Partial<SignIn> | null => {
   try {
@@ -37,6 +40,8 @@ export function createSessionStore(vault: Vault) {
     /** Who was signed in. */
     async read(): Promise<SignIn | null> {
       const kept = parse(await vault.get(KEY));
+      // (What can't be removed now is at the next start.)
+      for (const key of OLD_KEYS) vault.remove(key).catch(() => {});
       if (!kept?.user?.id || !kept.serverUrl) return null;
       return { serverUrl: kept.serverUrl, token: kept.token ?? '', user: kept.user };
     },

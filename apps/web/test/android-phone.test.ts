@@ -38,6 +38,7 @@ function makeWorld(like?: {
   const sessions = createSessionStore({
     get: async (key) => (disk.touch('get', key), secrets.get(key) ?? null),
     set: async (key, value) => (disk.touch('set', key), void secrets.set(key, value)),
+    remove: async (key) => (disk.touch('remove', key), void secrets.delete(key)),
   });
   const people = new Map<string, ReturnType<typeof makePerson>>();
   const makePerson = (userId: string) => {
@@ -578,6 +579,17 @@ describe('who is signed in', () => {
     void w.sessions.ended(signInOf('ishmael'));
     await w.sessions.signedIn(signInOf('ahab'));
     expect(await w.sessions.read()).toEqual(signInOf('ahab'));
+  });
+
+  it('starting removes the sign-in of an app from before 0.14, and does without it', async () => {
+    const w = track(makeWorld());
+    w.secrets.set('carrel.token', 'old').set('carrel.user', '{"id":"ishmael"}');
+    // One of them can't be removed: that is for the next start.
+    w.disk.troubleAt('fails', 2);
+    expect(await w.sessions.read()).toBeNull();
+    expect([...w.secrets.keys()]).toEqual(['carrel.token']);
+    expect(await w.sessions.read()).toBeNull();
+    expect(w.secrets.size).toBe(0);
   });
 });
 

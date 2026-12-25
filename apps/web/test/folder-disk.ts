@@ -127,7 +127,7 @@ export function folderDisk(like?: { root: string }) {
     uri: (path: string) => `file://${at(path)}`,
 
     /** A step of something else, like the secure storage, that can have the same trouble. */
-    touch(op: 'get' | 'set', key: string) {
+    touch(op: 'get' | 'set' | 'remove', key: string) {
       step(op, key);
       if (op === 'set' && disk.full) throw new Error('set failed: ENOSPC');
     },

@@ -12,6 +12,7 @@ import {
 import { QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { queryClient } from '../../mobile/src/api/query-client';
+import { isOnlyYours } from '../../mobile/src/lib/in-lists';
 import { createWhoSees, STILL_BUSY, type WhoSeesOptions } from '../../mobile/src/lib/who-sees';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk } from './folder-disk';
@@ -249,6 +250,40 @@ describe('who sees a file, by what the phone has heard', () => {
       stop();
       queryClient.clear();
     }
+  });
+
+  it('is said of a chosen book by what the newest lists have, not by what they had when it was chosen', async () => {
+    const shared = (yes: boolean) =>
+      server.books.set('moby', { ...server.books.get('moby')!, shared: yes });
+    const refresh = async () => {
+      phone.catalog.refreshNow();
+      await soon();
+    };
+    const onlyYours = () =>
+      isOnlyYours(phone.catalog.state(), (...of) => phone.howSure.sure(...of), 'moby');
+    shared(false);
+    await refresh();
+    const chosen = phone.catalog.state().library!.books.find((b) => b.id === 'moby')!;
+    expect(chosen.shared).toBeFalsy();
+    expect(onlyYours()).toBe(true);
+    // Shared on another device: the lists are newer than what was chosen, and sure of it.
+    shared(true);
+    await refresh();
+    expect(chosen.shared).toBeFalsy();
+    expect(inLists()).toBe('now');
+    expect(onlyYours()).toBe(false);
+    // The same after it was shared here.
+    shared(false);
+    await refresh();
+    expect(onlyYours()).toBe(true);
+    await phone.howSure.change(['moby'], async () => shared(true));
+    expect(onlyYours()).toBe(false);
+    await refresh();
+    expect(onlyYours()).toBe(false);
+    // Nothing is said of one that the lists don't have.
+    server.books.delete('moby');
+    await refresh();
+    expect(onlyYours()).toBe(false);
   });
 
   it('keeps nothing of this with the book', async () => {

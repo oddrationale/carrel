@@ -16,6 +16,7 @@ import {
   useRunsServer,
 } from '@/api/queries';
 import { plural } from '@/lib/format';
+import { newestInLists } from '@/lib/in-lists';
 import { message } from '@/lib/shelving';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -25,7 +26,7 @@ import { Button, IconButton } from './Button';
 import { Icon } from './Icon';
 import { SelectedBooks } from './SelectedBooks';
 import { SharingSheet, type AskSharing } from './SharingSheet';
-import { useAway } from '@/api/library';
+import { useAway, useLibraryLists } from '@/api/library';
 import { NEEDS_CONNECTION } from './LibraryNote';
 import { ShelfSelectionSheet } from './ShelfSelectionSheet';
 import { ShelveSheet } from './ShelveSheet';
@@ -73,7 +74,9 @@ function ActiveBar({
   selection: NonNullable<ReturnType<typeof useBookSelection>>;
 }) {
   const { state, dispatch, end, version, destination } = selection;
-  const picked = [...state.books.values()];
+  const { library } = useLibraryLists().state;
+  // (As they are by now, not as they were when they were chosen.)
+  const picked = [...state.books.values()].map((b) => newestInLists(library, b.id) ?? b);
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
   const [saving, setSaving] = useState(false);

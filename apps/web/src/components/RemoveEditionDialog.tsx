@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { effectWords } from '@carrel/shared';
 import { api, ApiError, errorMessage } from '../lib/api';
+import { usePressOn } from '../lib/share-preview';
 import { Dialog } from './Dialog';
 import { Spinner } from './ui';
 
@@ -54,6 +55,7 @@ export function RemoveEditionDialog({
   onStopSharing?: () => void;
 }) {
   const preview = useQuery(removalPreview(unavailable ? undefined : editionId));
+  const isPressOn = usePressOn(preview.data);
   const words = preview.data && effectWords(preview.data.effects);
   return (
     <Dialog
@@ -76,7 +78,7 @@ export function RemoveEditionDialog({
             <button
               type="button"
               className="btn btn-danger-outline"
-              onClick={() => preview.data && onRemove(preview.data.mark)}
+              onClick={() => preview.data && isPressOn(preview.data) && onRemove(preview.data.mark)}
               disabled={!preview.data || preview.isFetching || busy}
             >
               {remove}

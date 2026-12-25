@@ -4,6 +4,7 @@ import { ActivityIndicator, FlatList, Pressable, View } from 'react-native';
 
 import { useInvalidateLibrary } from '@/api/queries';
 import { plural } from '@/lib/format';
+import { createPresses } from '@/lib/pressed';
 import { createShelving, type Shelving, type ShelvingOptions } from '@/lib/shelving';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -14,7 +15,7 @@ import { CheckBox } from './CheckBox';
 import { seenLines } from './SharingPreview';
 import { Sheet } from './Sheet';
 import { Text } from './Text';
-import { useListSays } from './useListSays';
+import { useOnlyYours } from './useOnlyYours';
 
 /** How many titles are named before "and 3 more". */
 const NAMED = 5;
@@ -78,18 +79,14 @@ function SoFar({ now }: Pick<Page, 'now'>) {
   const { shared, lost, problem } = now;
   return (
     <>
-      {shared.size ? (
-        <Text>
-          {`You shared ${plural(shared.size, 'book')}: everyone here sees ${shared.size === 1 ? 'it' : 'them'} now.`}
-        </Text>
-      ) : null}
+      {shared.size ? <Text>{`You shared ${plural(shared.size, 'book')}.`}</Text> : null}
       {lost && !problem ? <Text>{lost}</Text> : null}
     </>
   );
 }
 
 function Ask({ shelving, now, shelf, onClose, onBack }: Page & { onBack?: () => void }) {
-  const says = useListSays();
+  const onlyYours = useOnlyYours();
   const { own, ready, running, problem, shared } = now;
   return (
     <Sheet
@@ -134,7 +131,7 @@ function Ask({ shelving, now, shelf, onClose, onBack }: Page & { onBack?: () => 
             <Text>
               {/* (They were chosen earlier, and can be shared by now.) */}
               {own.length === 1 ? 'One of these books ' : `${own.length} of these books `}
-              {own.every(says)
+              {own.every((b) => onlyYours(b.id))
                 ? own.length === 1
                   ? 'is only yours'
                   : 'are only yours'
@@ -156,7 +153,7 @@ function Ask({ shelving, now, shelf, onClose, onBack }: Page & { onBack?: () => 
           <Text>
             {`${plural(ready.length, 'book')} will go on it.${shelf.shared ? ' The shelf changes for everyone here.' : ''}`}
           </Text>
-        ) : (
+        ) : now.gone.size ? null : (
           <Text>They are all on this shelf already.</Text>
         )}
         <SoFar now={now} />
@@ -175,6 +172,9 @@ function Review({ shelving, now, shelf, onClose }: Page) {
   const { colors } = useTheme();
   const { own, ready, can, chosen, shown, looking, lookFailed, running, unticked, again } = now;
   const { problem } = now;
+  const [pressed] = useState(createPresses);
+  const all = chosen.length === can.length;
+  const canIds = can.map((b) => b.id);
   const titleOf = (b: BookSummary) => shown?.get(b.id)?.title ?? b.title;
   const words = sharingWords(
     (chosen.length ? chosen : own).map((b) => ({ title: titleOf(b) })),
@@ -241,11 +241,11 @@ function Review({ shelving, now, shelf, onClose }: Page) {
                     {can.length ? (
                       <Button
                         size="sm"
-                        label={
-                          chosen.length === can.length ? 'Untick all' : `Tick all ${can.length}`
-                        }
-                        disabled={running}
-                        onPress={() => shelving.tickAll()}
+                        label={all ? 'Untick all' : `Tick all ${can.length}`}
+                        disabled={running || looking}
+                        {...pressed('all', () =>
+                          all ? shelving.untick(canIds) : shelving.tick(canIds, shown),
+                        )}
                       />
                     ) : null}
                   </>
@@ -273,7 +273,7 @@ function Review({ shelving, now, shelf, onClose }: Page) {
           renderItem={({ item: b }) => {
             const seen = shown?.get(b.id);
             const on = chosen.includes(b);
-            const off = running || !seen || !!seen.cannot;
+            const off = running || looking || !seen || !!seen.cannot;
             const lines = seen
               ? seenLines(seen).map((line) => (seen.cannot ? `Can’t be shared. ${line}` : line))
               : ['This book isn’t in your library any more.'];
@@ -283,7 +283,9 @@ function Review({ shelving, now, shelf, onClose }: Page) {
                 accessibilityState={{ checked: on, disabled: off }}
                 accessibilityLabel={[titleOf(b), ...lines].join(', ')}
                 disabled={off}
-                onPress={() => shelving.tick(b.id)}
+                {...pressed(b.id, () =>
+                  on ? shelving.untick([b.id]) : shelving.tick([b.id], shown),
+                )}
                 android_ripple={{ color: colors['surface-2'] }}
                 className="min-h-12 flex-row gap-4 px-6 py-2"
               >

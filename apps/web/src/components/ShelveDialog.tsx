@@ -12,6 +12,7 @@ import {
   PREVIEW_QUERY,
   sameAsSeen,
   shareBooks,
+  usePressOn,
   type SharingBook,
 } from '../lib/share-preview';
 import { putOnShelf, whyNotShelved } from '../lib/shelving';
@@ -54,12 +55,15 @@ export function ShelveDialog({
   const [tookOff, setTookOff] = useState(new Set<string>());
   /** That some of those chosen aren't in the library any more */
   const [goneLine, setGoneLine] = useState('');
+  const [someGone, setSomeGone] = useState(false);
   // Shared from here already, when the rest didn't work.
   const [sharedNow, setSharedNow] = useState(new Set<string>());
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string>();
   const own = shelf.shared ? books.filter((b) => !b.shared && !sharedNow.has(b.id)) : [];
   const ready = books.filter((b) => !own.includes(b));
+  /** Shared from here, but for those that aren't there any more. */
+  const youShared = books.filter((b) => sharedNow.has(b.id)).length;
   // What everyone would see of one's own, listed under each before it can be ticked.
   const look = useQuery({
     queryKey: ['preview', 'setBookSharing', own.map((b) => b.id)],
@@ -68,6 +72,8 @@ export function ShelveDialog({
     ...PREVIEW_QUERY,
   });
   const shown = look.data;
+  // A tick is for the list that was on screen when they pressed.
+  const isPressOn = usePressOn(shown);
   // A tick counts for what was on screen then. When the book is different it comes off, and stays off, also if the
   // book is changed back.
   const stale = [...ticked]
@@ -133,9 +139,14 @@ export function ShelveDialog({
       say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}${lost && ` ${lost}`}`);
       onDone();
     } catch (e) {
-      const { text, gone } = await whyNotShelved(e, ids);
+      const { text, gone, notShared } = await whyNotShelved(e, ids);
       setError(text);
-      if (gone.length) onGone?.(gone);
+      // One isn't shared any more, and it may be one that was shared from here: all of those are looked at again.
+      if (notShared) setSharedNow(new Set());
+      if (gone.length) {
+        setSomeGone(true);
+        onGone?.(gone);
+      }
     } finally {
       void invalidateLibrary();
       setRunning(false);
@@ -148,12 +159,7 @@ export function ShelveDialog({
     </p>
   );
   // Shared from here, and not on the shelf yet: that much is done, and the shelf can be tried again.
-  const done = sharedNow.size > 0 && (
-    <p>
-      You shared {plural(sharedNow.size, 'book')}: everyone here sees{' '}
-      {sharedNow.size === 1 ? 'it' : 'them'} now.
-    </p>
-  );
+  const done = youShared > 0 && <p>You shared {plural(youShared, 'book')}.</p>;
   const again = !chosen.length && sharedNow.size > 0 && ready.length > 0;
   const close = () => !running && onClose();
 
@@ -221,10 +227,11 @@ export function ShelveDialog({
                 <button
                   type="button"
                   className="btn btn-sm self-start"
-                  disabled={running}
+                  disabled={running || look.isFetching}
                   onClick={() => {
+                    if (!isPressOn(shown)) return;
                     setTicked(new Map(all ? [] : can.map((b) => [b.id, shown.get(b.id)!])));
-                    setTookOff(new Set());
+                    if (!all) setTookOff(new Set());
                   }}
                 >
                   {all ? 'Untick all' : `Tick all ${can.length}`}
@@ -259,9 +266,10 @@ export function ShelveDialog({
                       type="checkbox"
                       className="mt-0.5 size-5 flex-none accent-[var(--color-primary)]"
                       checked={stillTicked(b.id)}
-                      disabled={running || !seen || !!seen.cannot}
+                      disabled={running || look.isFetching || !seen || !!seen.cannot}
                       aria-describedby={seen ? `seen-of-${b.id}` : undefined}
                       onChange={() => {
+                        if (!isPressOn(shown)) return;
                         const next = new Map(ticked);
                         if (stillTicked(b.id)) next.delete(b.id);
                         else next.set(b.id, seen!);
@@ -373,7 +381,7 @@ export function ShelveDialog({
             {plural(ready.length, 'book')} will go on it.
             {shelf.shared ? ' The shelf changes for everyone here.' : ''}
           </p>
-        ) : (
+        ) : someGone ? null : (
           <p>They are all on this shelf already.</p>
         )}
         {done}

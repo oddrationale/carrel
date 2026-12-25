@@ -6,7 +6,7 @@ import { authorLine, plural } from '@/lib/format';
 import { IconButton } from './Button';
 import { Sheet } from './Sheet';
 import { Text } from './Text';
-import { useListSays } from './useListSays';
+import { useOnlyYours } from './useOnlyYours';
 
 /** What is selected, by title, also what a search or a filter has put out of sight. */
 export function SelectedBooks({
@@ -23,9 +23,9 @@ export function SelectedBooks({
   onRemove: (id: string) => void;
   onClose: () => void;
 }) {
-  const says = useListSays();
+  const onlyYours = useOnlyYours();
   const lineOf = (b: BookSummary) =>
-    [authorLine(b.authors), onlyMine && !b.shared && says(b) && 'Only you see it']
+    [authorLine(b.authors), onlyMine && onlyYours(b.id) && 'Only you see it']
       .filter(Boolean)
       .join(' · ');
   return (
@@ -35,7 +35,7 @@ export function SelectedBooks({
           {heading}
           <FlatList
             data={books}
-            extraData={says}
+            extraData={onlyYours}
             keyExtractor={(b) => b.id}
             style={{ flexGrow: 0, flexShrink: 1 }}
             renderItem={({ item: b }) => (

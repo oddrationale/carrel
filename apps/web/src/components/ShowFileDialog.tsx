@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { showingOne, type OneShared } from '@carrel/client';
 import { EDITION_SHARING, effectWords, type PreviewResponse } from '@carrel/shared';
 import { api, errorMessage } from '../lib/api';
-import { PREVIEW_QUERY } from '../lib/share-preview';
+import { PREVIEW_QUERY, usePressOn } from '../lib/share-preview';
 import { Dialog } from './Dialog';
 import { Spinner } from './ui';
 
@@ -32,6 +32,7 @@ export function ShowFileDialog({
     queryFn: () => api.previewChange(request),
     ...PREVIEW_QUERY,
   });
+  const isPressOn = usePressOn(preview.data);
   const words = preview.data && effectWords(preview.data.effects);
   return (
     <Dialog
@@ -47,7 +48,7 @@ export function ShowFileDialog({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => preview.data && onYes(preview.data)}
+            onClick={() => preview.data && isPressOn(preview.data) && onYes(preview.data)}
             disabled={!preview.data || preview.isFetching || busy}
           >
             {words?.yes ?? EDITION_SHARING[what].label}

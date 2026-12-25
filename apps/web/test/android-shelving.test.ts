@@ -1,6 +1,7 @@
 import { ApiError, putOnShelf, type BookSummary, type SharingBook } from '@carrel/client';
 import { SHELF_ADD_MAX } from '@carrel/shared';
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { createPresses } from '../../mobile/src/lib/pressed';
 import { createShelving, type ShelvingOptions } from '../../mobile/src/lib/shelving';
 
 /** Putting books on a shelf in the Android app: nothing of one's own is shared without having been looked at. */
@@ -78,7 +79,23 @@ function open(shelf: typeof OURS | typeof MINE, books: BookSummary[], level = 28
     onClose,
   }));
   const ids = (list: BookSummary[]) => list.map((b) => b.id);
-  return { shelving, client, says, sent, gone, said, changing, onDone, onClose, ids };
+  /** Pressed on what is on screen. */
+  const tick = (...some: string[]) => shelving.tick(some, shelving.now.shown);
+  const tickAll = () => tick(...ids(shelving.now.can));
+  return {
+    shelving,
+    client,
+    says,
+    sent,
+    gone,
+    said,
+    changing,
+    onDone,
+    onClose,
+    ids,
+    tick,
+    tickAll,
+  };
 }
 
 describe('a shared shelf', () => {
@@ -95,14 +112,14 @@ describe('a shared shelf', () => {
   it('gets those of one’s own that are ticked, with the mark of what was shown', async () => {
     const t = open(OURS, [anchors, currents, driftwood]);
     // Nothing is ticked before it has been shown, and nothing by itself.
-    t.shelving.tick('currents');
+    t.tick('currents');
     await t.shelving.shareAndAdd();
     await t.shelving.review();
     expect(t.shelving.now.chosen).toEqual([]);
     await t.shelving.shareAndAdd();
     expect(t.sent).toEqual([]);
 
-    t.shelving.tick('currents');
+    t.tick('currents');
     await t.shelving.shareAndAdd();
     expect(t.sent).toEqual([
       { to: 'sharing', ids: ['currents'], mark: 'mark-2' },
@@ -116,18 +133,18 @@ describe('a shared shelf', () => {
     const t = open(OURS, [anchors, currents]);
     t.says.set('currents', { cannot: 'no_files' });
     await t.shelving.review();
-    t.shelving.tick('currents');
+    t.tick('currents');
     expect(t.shelving.now.chosen).toEqual([]);
-    t.shelving.tickAll();
+    t.tickAll();
     expect(t.ids(t.shelving.now.chosen)).toEqual(['anchors']);
-    t.shelving.tickAll();
+    t.shelving.untick(['anchors']);
     expect(t.shelving.now.chosen).toEqual([]);
   });
 
   it('shares nothing when one has changed since, takes its tick off, and leaves it off', async () => {
     const t = open(OURS, [anchors, currents]);
     await t.shelving.review();
-    t.shelving.tickAll();
+    t.tickAll();
     // Another recording under the same name: only the book's fingerprint says so.
     t.says.set('anchors', { fingerprint: 'two' });
     await t.shelving.shareAndAdd();
@@ -141,16 +158,58 @@ describe('a shared shelf', () => {
     t.shelving.back();
     await t.shelving.review();
     expect(t.ids(t.shelving.now.chosen)).toEqual(['currents']);
-    t.shelving.tick('anchors');
+    t.tick('anchors');
     expect(t.shelving.now.unticked).toBe(false);
     await t.shelving.shareAndAdd();
     expect(t.sent.map((s) => s.to)).toEqual(['sharing', 'ours']);
   });
 
+  it('takes a tick only for the list that was on screen when it was pressed', async () => {
+    const t = open(OURS, [anchors, currents]);
+    await t.shelving.review();
+    t.tickAll();
+    t.says.set('anchors', { fingerprint: 'two' });
+    // The finger comes down on the list as it was.
+    const drawn = t.shelving.now.shown;
+    let answer = () => {};
+    const usual = t.client.previewChange.getMockImplementation()!;
+    // (Sharing looks once more by itself. The list is read again after that.)
+    t.client.previewChange.mockImplementationOnce(usual).mockImplementationOnce(async (change) => {
+      await new Promise<void>((done) => (answer = done));
+      return usual(change);
+    });
+    await t.shelving.shareAndAdd();
+    expect(t.shelving.now).toMatchObject({ looking: true, shown: drawn });
+    // It is lifted while the list is read again: nothing can be ticked then.
+    t.shelving.untick(['anchors', 'currents']);
+    t.shelving.tick(['anchors', 'currents'], drawn);
+    expect(t.shelving.now.chosen).toEqual([]);
+    answer();
+    await vi.waitFor(() => expect(t.shelving.now.looking).toBe(false));
+    // Or after that: it was about the other list.
+    expect(t.shelving.now.shown).not.toBe(drawn);
+    t.shelving.tick(['anchors', 'currents'], drawn);
+    expect(t.shelving.now.chosen).toEqual([]);
+    await t.shelving.shareAndAdd();
+    expect(t.sent).toEqual([]);
+  });
+
+  it('never ticks one with a press that was meant to untick', async () => {
+    const t = open(OURS, [anchors, currents]);
+    await t.shelving.review();
+    t.tickAll();
+    t.says.set('anchors', { fingerprint: 'two' });
+    await t.shelving.shareAndAdd();
+    await vi.waitFor(() => expect(t.shelving.now.looking).toBe(false));
+    expect(t.shelving.now.unticked).toBe(true);
+    t.shelving.untick(['anchors', 'currents']);
+    expect(t.shelving.now).toMatchObject({ chosen: [], unticked: true });
+  });
+
   it('says what was shared when the shelf fails after it, and tries only the shelf again', async () => {
     const t = open(OURS, [anchors, currents]);
     await t.shelving.review();
-    t.shelving.tickAll();
+    t.tickAll();
     t.client.addManyToShelf.mockRejectedValueOnce(new ApiError(503, 'busy', 'Try later.', null));
     await t.shelving.shareAndAdd();
     expect(t.shelving.now).toMatchObject({ problem: 'Try later.', again: true, own: [] });
@@ -160,10 +219,50 @@ describe('a shared shelf', () => {
     expect(t.said).toEqual(['Added 2 books to Family reads.']);
   });
 
+  it('doesn’t say of one that has gone since that it was shared', async () => {
+    const t = open(OURS, [anchors, currents]);
+    await t.shelving.review();
+    t.tickAll();
+    // It goes to the trash between the sharing and the shelf.
+    const share = t.client.shareBooks.getMockImplementation()!;
+    t.client.shareBooks.mockImplementationOnce(async (...asked) => {
+      const answer = await share(...asked);
+      t.says.set('anchors', 'gone');
+      return answer;
+    });
+    await t.shelving.shareAndAdd();
+    expect([...t.shelving.now.shared]).toEqual(['currents']);
+    expect(t.gone).toEqual(['anchors']);
+    expect(t.shelving.now).toMatchObject({
+      problem:
+        'One book isn’t in your library any more, so nothing was added. Try again for the rest.',
+      again: true,
+    });
+    await t.shelving.addReady();
+    expect(t.sent).toEqual([
+      { to: 'sharing', ids: ['anchors', 'currents'], mark: expect.any(String) },
+      { to: 'ours', ids: ['currents'] },
+    ]);
+  });
+
+  it('asks again about those it shared when the shelf says that one isn’t shared', async () => {
+    const t = open(OURS, [anchors, currents]);
+    await t.shelving.review();
+    t.tickAll();
+    t.client.addManyToShelf.mockRejectedValueOnce(
+      new ApiError(409, 'not_shared', 'Share it first.', null),
+    );
+    await t.shelving.shareAndAdd();
+    await vi.waitFor(() => expect(t.shelving.now.looking).toBe(false));
+    expect([...t.shelving.now.shared]).toEqual([]);
+    expect(t.ids(t.shelving.now.own)).toEqual(['anchors', 'currents']);
+    expect(t.shelving.now).toMatchObject({ problem: 'Share it first.', again: false });
+  });
+
   it('adds nothing when it isn’t known whether they were shared', async () => {
     const t = open(OURS, [anchors, driftwood]);
     await t.shelving.review();
-    t.shelving.tickAll();
+    t.tickAll();
     t.client.shareBooks.mockRejectedValueOnce(new TypeError('fetch failed'));
     await t.shelving.shareAndAdd();
     expect(t.sent).toEqual([]);
@@ -174,7 +273,7 @@ describe('a shared shelf', () => {
   it('leaves out one that is gone by then, and says so', async () => {
     const t = open(OURS, [anchors, breakers]);
     await t.shelving.review();
-    t.shelving.tickAll();
+    t.tickAll();
     t.says.set('breakers', 'gone');
     await t.shelving.shareAndAdd();
     expect(t.gone).toEqual(['breakers']);
@@ -191,8 +290,8 @@ describe('a shared shelf', () => {
     const t = open(OURS, [anchors, driftwood], 22);
     await t.shelving.review();
     expect(t.shelving.now.shown).toBeNull();
-    t.shelving.tick('anchors');
-    t.shelving.tickAll();
+    t.tick('anchors');
+    t.tickAll();
     await t.shelving.shareAndAdd();
     expect(t.sent).toEqual([]);
   });
@@ -260,5 +359,21 @@ describe('any shelf', () => {
       ['anchors', 'breakers'],
     );
     expect(added).toEqual(['anchors', 'breakers']);
+  });
+});
+
+describe('a press', () => {
+  it('does what the button said when the finger came down', () => {
+    const pressed = createPresses();
+    const did: string[] = [];
+    const drawn = pressed('all', () => did.push('untick'));
+    drawn.onPressIn();
+    // It became another button under the finger.
+    const redrawn = pressed('all', () => did.push('tick'));
+    redrawn.onPress();
+    expect(did).toEqual(['untick']);
+    // The next one is about what is there now, also without a finger.
+    redrawn.onPress();
+    expect(did).toEqual(['untick', 'tick']);
   });
 });

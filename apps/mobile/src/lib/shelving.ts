@@ -106,6 +106,7 @@ export function createShelving(
       unticked: own.some((b) => a.tookOff.has(b.id) && !a.ticked.has(b.id)),
       /** Shared from here, and not on the shelf yet: the shelf alone can be tried again. */
       again: !chosen.length && a.shared.size > 0 && ready.length > 0,
+      shared: new Set([...a.shared].filter((id) => !a.gone.has(id))),
       lost: a.gone.size ? lostLine(a.gone.size) : '',
     };
   };
@@ -195,9 +196,14 @@ export function createShelving(
       say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}${lost && ` ${lost}`}`);
       onDone();
     } catch (e) {
-      const { text, gone } = await whyNotShelved(client, e, ids, message);
+      const { text, gone, notShared } = await whyNotShelved(client, e, ids, message);
       set({ problem: text });
       lose(gone);
+      // One isn't shared any more, and it may be one that was shared from here: all of those are looked at again.
+      if (notShared && asked.shared.size) {
+        set({ shared: new Set() });
+        if (asked.review) void look(true);
+      }
     } finally {
       set({ running: false });
       onSettled();
@@ -225,23 +231,25 @@ export function createShelving(
     },
     /** It couldn't be looked up. */
     lookAgain: () => look(),
-    tick(id: string) {
-      const seen = asked.shown?.get(id);
-      if (asked.running || !seen || seen.cannot) return;
-      const ticked = new Map(asked.ticked);
-      if (!ticked.delete(id)) ticked.set(id, seen);
-      set({ ticked, tookOff: new Set([...asked.tookOff].filter((x) => x !== id)) });
-    },
-    /** All that can be, or none when they are already. */
-    tickAll() {
-      if (asked.running) return;
-      const { can, chosen, shown } = view;
-      set({
-        ticked: new Map(
-          chosen.length === can.length ? [] : can.map((b) => [b.id, shown!.get(b.id)!]),
-        ),
-        tookOff: new Set(),
+    /**
+     * `drawn`: the list that was on screen when they pressed. A tick is for that one: by the time it gets here there can
+     * be another, and then it is for nothing.
+     */
+    tick(ids: readonly string[], drawn: Asked['shown']) {
+      if (asked.running || asked.looking || !drawn || drawn !== asked.shown) return;
+      const seen = ids.flatMap((id) => {
+        const book = drawn.get(id);
+        return book && !book.cannot ? [[id, book] as const] : [];
       });
+      set({
+        ticked: new Map([...asked.ticked, ...seen]),
+        tookOff: new Set([...asked.tookOff].filter((id) => !seen.some(([x]) => x === id))),
+      });
+    },
+    /** (Whatever is on screen by now: to share less is always right.) */
+    untick(ids: readonly string[]) {
+      if (asked.running) return;
+      set({ ticked: new Map([...asked.ticked].filter(([id]) => !ids.includes(id))) });
     },
     /** Only those that can go on it as they are: nothing is shared. */
     async addReady() {

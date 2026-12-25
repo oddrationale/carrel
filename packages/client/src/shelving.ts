@@ -50,14 +50,15 @@ export async function putOnShelf(
 
 /**
  * What to say when that failed. A book that has gone meanwhile holds up all of them, so those that have are
- * answered too, to be left out of the choice.
+ * answered too, to be left out of the choice. `notShared`: one of them isn't shared, or not any more, and it is a shared
+ * shelf.
  */
 export async function whyNotShelved(
   client: Pick<CarrelClient, 'books'>,
   error: unknown,
   bookIds: string[],
   message: (error: unknown) => string,
-): Promise<{ text: string; gone: string[] }> {
+): Promise<{ text: string; gone: string[]; notShared: boolean }> {
   const added = error instanceof PartlyShelved ? error.added : 0;
   const why = error instanceof PartlyShelved ? error.why : error;
   const some = added ? `${added} of ${bookIds.length} books were added. ` : '';
@@ -71,7 +72,9 @@ export async function whyNotShelved(
       return {
         text: `${some}${gone.length === 1 ? 'One book isn’t' : `${gone.length} books aren’t`} in your library any more, so ${added ? 'the others weren’t' : 'nothing was'} added. Try again for the rest.`,
         gone,
+        notShared: false,
       };
   }
-  return { text: some + message(why), gone: [] };
+  const notShared = why instanceof ApiError && why.code === 'not_shared';
+  return { text: some + message(why), gone: [], notShared };
 }

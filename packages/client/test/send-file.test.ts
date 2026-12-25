@@ -6,8 +6,11 @@ const KB = 1024;
 const MB = 1024 * KB;
 beforeEach(() => Object.assign(pace, { bytes: MB, most: 64 * MB }));
 
+/** (A loop: `Uint8Array.from` with a function takes most of a second for 20 MB.) */
+const BYTES = new Uint8Array(30 * MB);
+for (let i = 0; i < BYTES.length; i++) BYTES[i] = i % 251;
 const fileOf = (size: number, name = 'a.m4b', lastModified = 1) =>
-  new File([Uint8Array.from({ length: size }, (_, i) => i % 251)], name, { lastModified });
+  new File([BYTES.subarray(0, size)], name, { lastModified });
 const lost = () => new ApiError(0, 'network_error', '');
 
 /** A server at the end of a connection of so many bytes a second. `trouble` can fail a request, after some bytes. */
@@ -104,8 +107,7 @@ describe('sending a file', () => {
     // So the parts of an audiobook take one request each.
     await send(fileOf(5 * MB), s.wire);
     expect(s.seen.whole).toBe(2);
-    // It moves 35 MB through memory, which takes a busy CI machine more than the usual 5 seconds.
-  }, 30_000);
+  });
 
   test('after a lost connection it goes on from where the server is, and says that it waits', async () => {
     const s = serverWith({ trouble: (n) => (n === 2 ? { after: 300 * KB } : undefined) });
@@ -138,6 +140,8 @@ describe('sending a file', () => {
     const f = fileOf(20 * MB);
     await same(f, s.content(await send(f, s.wire)));
     expect(s.seen.waits.length).toBeGreaterThan(15);
+    // (And it ends: after each lost one, a whole piece arrives, of 256 KB at least.)
+    expect(s.seen.waits.length).toBeLessThanOrEqual((20 * MB) / (256 * KB));
     expect(Math.max(...s.seen.waits)).toBeLessThan(5_000);
   });
 

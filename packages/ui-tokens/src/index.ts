@@ -310,6 +310,16 @@ export function cssVars(scheme: ColorSchemeName): Record<`--color-${ColorName}`,
   return out;
 }
 
+/** The study nook, on its tile of 512 × 512. The icon files are made from apps/mobile/assets/study-nook.svg. */
+export const logo = {
+  tile: '#63352a',
+  parts: [
+    { d: 'M100 210 245 123V259L129 327V365L100 382Z', fill: '#fff6ea' },
+    { d: 'M412 210 267 123V259L383 327V365L412 382Z', fill: '#ffdab0' },
+    { d: 'M256 277 362 341 256 403 150 341Z', fill: '#ffbe60' },
+  ],
+} as const;
+
 const tokens = {
   light,
   dark,

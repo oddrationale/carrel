@@ -6,7 +6,12 @@
  * protocol versions (stateless) and on 2026-07-28.
  */
 import type { Context } from 'hono';
-import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
+import {
+  createMcpHandler,
+  McpServer,
+  ProtocolError,
+  type ServerContext,
+} from '@modelcontextprotocol/server';
 import { forPerson, type AppCtx } from '../services/context.js';
 import { VERSION } from '../config.js';
 import { RateLimiter } from '../lib/auth.js';
@@ -16,7 +21,7 @@ import { checkOAuthToken, issuerOf, oauthAvailable } from '../services/oauth.js'
 import { skillCatalog } from '../services/skills.js';
 import { callerKey } from '../api/auth.js';
 import type { AppEnv } from '../api/common.js';
-import { clientName } from './format.js';
+import { clientName, OLD_LIST } from './format.js';
 import { registerBookTools } from './book-tools.js';
 import { registerApiReads } from './api-reads/tools.js';
 import { registerReadTools } from './read-tools.js';
@@ -44,6 +49,24 @@ function instructions(app: AppCtx, canWrite: boolean, skills: { name: string; ur
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+/** The SDK answers a call to a tool it doesn't have with only "not found", and has no place to say more. */
+function adviseOnMissingTools(server: McpServer) {
+  type Call = (request: { params: { name: string } }, ctx: ServerContext) => Promise<unknown>;
+  const { _requestHandlers: handlers } = server.server as unknown as {
+    _requestHandlers: Map<string, Call>;
+  };
+  const call = handlers.get('tools/call')!;
+  handlers.set('tools/call', async (request, ctx) => {
+    try {
+      return await call(request, ctx);
+    } catch (e) {
+      if (e instanceof ProtocolError && e.message === `Tool ${request.params.name} not found`)
+        throw new ProtocolError(e.code, `${e.message}. If this app lists it, ${OLD_LIST}`);
+      throw e;
+    }
+  });
 }
 
 const rpcError = (status: number, message: string, headers: Record<string, string> = {}) =>
@@ -123,6 +146,7 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
       registerBookTools(env);
       registerSharingTools(env);
       registerApiReads(env);
+      adviseOnMissingTools(server);
       return server;
     },
     {

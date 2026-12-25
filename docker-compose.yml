@@ -8,7 +8,7 @@
 
 name: carrel
 
-x-carrel-image: &carrel-image ${CARREL_IMAGE:-ghcr.io/oddrationale/carrel:0.27.2} # x-release-please-version
+x-carrel-image: &carrel-image ${CARREL_IMAGE:-ghcr.io/oddrationale/carrel:0.27.3} # x-release-please-version
 
 x-carrel-env: &carrel-env
   DATABASE_URL: postgres://${POSTGRES_USER:-carrel}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-carrel}

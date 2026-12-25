@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.3](https://github.com/oddrationale/carrel/compare/v0.27.2...v0.27.3) (2026-12-25)
+
+
+### Fixed
+
+* Going somewhere in a book while a page turns isn't ignored ([#389](https://github.com/oddrationale/carrel/issues/389)) ([7c19942](https://github.com/oddrationale/carrel/commit/7c19942327e69ce3cd43d821c1c8b079e57e6d43))
+
 ## [0.27.2](https://github.com/oddrationale/carrel/compare/v0.27.1...v0.27.2) (2026-12-25)
 
 

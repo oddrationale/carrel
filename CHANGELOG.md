@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.18.0](https://github.com/oddrationale/carrel/compare/v0.17.1...v0.18.0) (2026-12-25)
+
+
+### New
+
+* **android:** “Choose from library” opens the library with its search and filters ([#310](https://github.com/oddrationale/carrel/issues/310)) ([b82b994](https://github.com/oddrationale/carrel/commit/b82b994aa92ad06b79d758b8afb8ae8b97bb715f))
+* **android:** Several books go on a shelf at once, and your private ones are asked about first ([#312](https://github.com/oddrationale/carrel/issues/312)) ([cefde65](https://github.com/oddrationale/carrel/commit/cefde65f051679402541eb5b6aa37a7e7aa62d11))
+* **android:** The number of chosen books opens a list of them ([#309](https://github.com/oddrationale/carrel/issues/309)) ([1d6e92b](https://github.com/oddrationale/carrel/commit/1d6e92b995cbffa422516cb31516b4dc4ec7adca))
+* **android:** Titles, authors and series can be searched without a connection ([#308](https://github.com/oddrationale/carrel/issues/308)) ([0cdef4e](https://github.com/oddrationale/carrel/commit/0cdef4e94fa689e1ffeac7499bd212c34b8c5a7c))
+
+
+### Fixed
+
+* **android:** Behind a Wi-Fi sign-in page the app asks far less often ([#314](https://github.com/oddrationale/carrel/issues/314)) ([cc594e6](https://github.com/oddrationale/carrel/commit/cc594e69c11f6014f92ed4de01fad1d153769443))
+
 ## [0.17.1](https://github.com/oddrationale/carrel/compare/v0.17.0...v0.17.1) (2026-12-24)
 
 

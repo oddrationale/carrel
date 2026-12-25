@@ -208,6 +208,7 @@ describe('sending', () => {
       ['too many', { answer: { DATA: `451 ${leak}` } }, /MAIL_FROM.*limits/],
       ['refused at the end', { answer: { END: `554 ${leak}` } }, /didn’t take the email \(554\)/],
       ['silent', { silent: true }, /didn’t answer/],
+      ['hangs while encrypting', { hangAt: 'TLS' }, /didn’t answer/],
       ['hangs', { hangAt: 'MAIL FROM' }, /didn’t answer/],
       ['hangs at the end', { hangAt: 'END' }, /didn’t answer/],
       ['drops', { dropAt: 'RCPT TO' }, /didn’t (answer|take)/],

@@ -1,6 +1,7 @@
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { answer } from './answer';
 
 // Made-up cards on a server that keeps count of the answers, and whose replies can get lost.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -57,8 +58,9 @@ async function review(due: number[], onTestFinished: (fn: () => Promise<void>) =
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
-    const json = (body: unknown, status = 200) =>
-      route.fulfill({ status, json: body, headers: { 'Carrel-Api-Level': '26' } });
+    const json = (body: unknown, status = 200) => answer(route, { status, json: body });
+    // (The live updates: nothing happens.)
+    if (pathname.endsWith('/events')) return;
     const left = () => due.filter((n) => ![...state.given.values()].includes(id(n)));
     const fails = (what: 'next' | 'reply') => state.failing[0] === what && state.failing.shift();
     if (pathname.endsWith('/me'))

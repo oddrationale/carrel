@@ -199,6 +199,7 @@ export {
   canChangeEdition,
   editionProvenance,
   sharedLine,
+  aboutLine,
   editionSharedLine,
   editionSharing,
   editionSharingDone,
@@ -276,6 +277,8 @@ export interface ClientOptions {
   onUnauthorized?: (err: ApiError) => void;
   /** Called when the server refuses this app as too old (426). */
   onTooOld?: () => void;
+  /** The server is known to say its API level on every answer. Otherwise that is known once it has. */
+  saysLevel?: boolean;
   /** Called with the server's API level on every answer that has it. */
   onServerLevel?: (level: number) => void;
   /** Called with what the server's clock showed when it answered. */
@@ -317,6 +320,7 @@ export function createClient(opts: ClientOptions) {
     const token = opts.getToken?.();
     if (token) headers.Authorization = `Bearer ${token}`;
     let res: Response;
+    let serverLevel: number | undefined;
     let text: string;
     try {
       res = await doFetch(`${base}${API_PREFIX}${path}`, {
@@ -324,6 +328,11 @@ export function createClient(opts: ClientOptions) {
         headers,
         credentials: opts.credentials ?? 'include',
       });
+      serverLevel = parseApiLevel(res.headers.get(API_LEVEL_HEADER));
+      // All of Carrel's answers have it, but for servers before 0.4.0. This one is from something in between: a proxy
+      // while the server restarts, or the sign-in page of a Wi-Fi. That is no answer, whatever it says.
+      if (serverLevel === undefined && (opts.saysLevel || heardLevel !== undefined))
+        throw new Error('This isn’t Carrel’s answer.');
       // (An older server only has the header of every web server, to the second.)
       const time =
         Number(res.headers.get(SERVER_TIME_HEADER)) || Date.parse(res.headers.get('Date') ?? '');
@@ -338,7 +347,6 @@ export function createClient(opts: ClientOptions) {
         e,
       );
     }
-    const serverLevel = parseApiLevel(res.headers.get(API_LEVEL_HEADER));
     if (serverLevel !== undefined) {
       heardLevel = serverLevel;
       opts.onServerLevel?.(serverLevel);
@@ -748,4 +756,8 @@ export function createClient(opts: ClientOptions) {
 
 export type CarrelClient = ReturnType<typeof createClient>;
 
+export * from './heard.js';
+export * from './overtaken.js';
+export * from './share-books.js';
 export * from './share-preview.js';
+export { putOnShelf, sharedElsewhere, whyNotShelved } from './shelving.js';

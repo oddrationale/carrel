@@ -129,6 +129,8 @@ export function registerReadTools(env: ToolEnv) {
         `\nRecently added:\n${fresh.map(bookLine).join('\n') || 'Nothing yet.'}`,
         `\nFlashcards due today: ${study.due}`,
         shelves.length ? `\n${shelfLines(shelves)}` : '',
+        // (Here, because its name has not changed, so an old list still reaches it.)
+        '\nIds are short on purpose and work as they are. If this app won’t send one, or a tool is missing, it has an old list of Carrel’s tools: ask the user to refresh or reconnect Carrel in this app and start a new chat.',
       ]
         .filter(Boolean)
         .join('\n');

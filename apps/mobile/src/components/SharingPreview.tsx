@@ -12,19 +12,21 @@ import { Text } from './Text';
 
 type Row = { key: string; heading: string } | { key: string; book: SharingBook };
 
-/** What others would see of one book: its files, and what of it they won't. */
-function SeenOfBook({ book, named }: { book: SharingBook; named: boolean }) {
-  const lines = book.cannot
+/** What others would see of one book: its files, and what of it they won't. Or why it can't be shared. */
+export const seenLines = (book: SharingBook): string[] =>
+  book.cannot
     ? [NOTHING_TO_SHARE[book.cannot]]
     : [
         ...(book.files ?? []).map((f) => seenFileLine(f, book.title)),
         ...(book.items ?? []).map(seenItemLine),
         ...(book.hidden.length ? [staysHidden(book.hidden, book)] : []),
       ];
+
+function SeenOfBook({ book, named }: { book: SharingBook; named: boolean }) {
   return (
     <View className="px-6 pb-2">
       {named ? <Text>{book.title}</Text> : null}
-      {lines.map((line, i) => (
+      {seenLines(book).map((line, i) => (
         <Text key={i} variant="caption" muted>
           {line}
         </Text>

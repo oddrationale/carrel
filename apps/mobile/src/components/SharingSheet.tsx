@@ -1,9 +1,12 @@
 import {
   ApiError,
   askWhatOthersWillSee,
+  BOOKS_NOT_KNOWN,
   CHANGED_SINCE,
   changedSince,
+  shareBooks,
   sharingWords,
+  type BooksShared,
   type BookSummary,
   type SharingBook,
 } from '@carrel/client';
@@ -12,7 +15,6 @@ import { ActivityIndicator, View } from 'react-native';
 
 import { useInvalidateLibrary } from '@/api/queries';
 import { plural } from '@/lib/format';
-import { NOT_KNOWN, shareBooks, type BooksShared } from '@/lib/share-books';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -115,6 +117,7 @@ export function SharingSheet({
     const r = await shareBooks(client, ids, share, {
       shown,
       change: phone.howSure.change,
+      onLate: () => void invalidate(),
       onProgress: (n) => setNow(done.length + n),
       stopped: () => stop.current,
     });
@@ -149,7 +152,7 @@ export function SharingSheet({
   const error =
     !running && result?.error !== undefined ? (
       <Text tone="danger" accessibilityRole="alert">
-        {result.unknown ? NOT_KNOWN : message(result.error)}
+        {result.unknown ? BOOKS_NOT_KNOWN : message(result.error)}
       </Text>
     ) : null;
 

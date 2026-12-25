@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { effectWords } from '@carrel/shared';
 import { api, ApiError, errorMessage } from '../lib/api';
+import { AgreeButton } from './AgreeButton';
 import { Dialog } from './Dialog';
 import { Spinner } from './ui';
 
@@ -73,14 +74,14 @@ export function RemoveEditionDialog({
               Stop sharing the book…
             </button>
           ) : unavailable ? null : (
-            <button
-              type="button"
+            <AgreeButton
               className="btn btn-danger-outline"
-              onClick={() => preview.data && onRemove(preview.data.mark)}
+              to={[preview.data]}
+              onAgree={() => preview.data && onRemove(preview.data.mark)}
               disabled={!preview.data || preview.isFetching || busy}
             >
               {remove}
-            </button>
+            </AgreeButton>
           )}
         </>
       }

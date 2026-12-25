@@ -1,13 +1,19 @@
-import { ApiError, editionSeenBy, type BookDetail, type OneShared } from '@carrel/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { shareBooks } from '../../mobile/src/lib/share-books';
 import {
-  createWhoSees,
+  ApiError,
+  createHowSure,
+  editionSeenBy,
+  inWords,
   NOT_KNOWN,
-  STILL_BUSY,
-  type WhoSeesOptions,
-} from '../../mobile/src/lib/who-sees';
-import { createHowSure, inWords, type Answer } from '../../mobile/src/offline/heard';
+  shareBooks,
+  type Answer,
+  type BookDetail,
+  type OneShared,
+} from '@carrel/client';
+import { QueryObserver } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { queryClient } from '../../mobile/src/api/query-client';
+import { isOnlyYours } from '../../mobile/src/lib/in-lists';
+import { createWhoSees, STILL_BUSY, type WhoSeesOptions } from '../../mobile/src/lib/who-sees';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk } from './folder-disk';
 import { makeServer, offline } from './phone-server';
@@ -212,6 +218,74 @@ describe('who sees a file, by what the phone has heard', () => {
     expect(said()).toBe('Everyone');
   });
 
+  it('is asked for once more when it was changed elsewhere before the first answer came', async () => {
+    // (As on the page of a book that isn't on the phone, and as `ServerEvents` says that there is news.)
+    const answers: ((book: BookDetail) => void)[] = [];
+    const slow = { book: () => new Promise<BookDetail>((resolve) => answers.push(resolve)) };
+    const queryKey = ['me', 'book', 'moby'];
+    const news = () => {
+      phone.howSure.outdate('moby');
+      void queryClient.invalidateQueries({ queryKey: ['me', 'book'] });
+    };
+    const stop = new QueryObserver(queryClient, {
+      queryKey,
+      queryFn: () => phone.book(slow, 'moby'),
+    }).subscribe(({ data }) => data && (page = data));
+    try {
+      const before = server.books.get('moby')!;
+      const after = book(false);
+      for (let i = 0; i < 5; i++) news();
+      await soon();
+      expect(answers).toHaveLength(1);
+      answers[0]!(before);
+      await soon();
+      expect(said()).toBe(LAST_CHECKED);
+      expect(answers).toHaveLength(2);
+      answers[1]!(after);
+      await soon();
+      expect(said()).toBe('Everyone');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(answers).toHaveLength(2);
+    } finally {
+      stop();
+      queryClient.clear();
+    }
+  });
+
+  it('is said of a chosen book by what the newest lists have, not by what they had when it was chosen', async () => {
+    const shared = (yes: boolean) =>
+      server.books.set('moby', { ...server.books.get('moby')!, shared: yes });
+    const refresh = async () => {
+      phone.catalog.refreshNow();
+      await soon();
+    };
+    const onlyYours = () =>
+      isOnlyYours(phone.catalog.state(), (...of) => phone.howSure.sure(...of), 'moby');
+    shared(false);
+    await refresh();
+    const chosen = phone.catalog.state().library!.books.find((b) => b.id === 'moby')!;
+    expect(chosen.shared).toBeFalsy();
+    expect(onlyYours()).toBe(true);
+    // Shared on another device: the lists are newer than what was chosen, and sure of it.
+    shared(true);
+    await refresh();
+    expect(chosen.shared).toBeFalsy();
+    expect(inLists()).toBe('now');
+    expect(onlyYours()).toBe(false);
+    // The same after it was shared here.
+    shared(false);
+    await refresh();
+    expect(onlyYours()).toBe(true);
+    await phone.howSure.change(['moby'], async () => shared(true));
+    expect(onlyYours()).toBe(false);
+    await refresh();
+    expect(onlyYours()).toBe(false);
+    // Nothing is said of one that the lists don't have.
+    server.books.delete('moby');
+    await refresh();
+    expect(onlyYours()).toBe(false);
+  });
+
   it('keeps nothing of this with the book', async () => {
     await look();
     expect(page.heard).toBeDefined();
@@ -231,10 +305,19 @@ it('is as sure as the oldest of the answers that say it together, and about that
     async () => ({ id: 'moby' }),
   );
   expect(howSure.sure('moby', [{ ...book, heard: { ...heard!, at: 1000 } }])).toBe('kept');
+  // Somewhere else something was changed: about one book, or it isn't known what.
+  howSure.outdate('emma');
+  expect(howSure.sure('emma', [book])).toBe('kept');
+  expect(howSure.sure('moby', [book, item])).toBe('now');
+  howSure.outdate();
+  expect(howSure.sure('moby', [book, item])).toBe('kept');
+  expect(howSure.sure('moby', [await about('moby'), item])).toBe('kept');
+  const again = await about('summary');
+  expect(howSure.sure('moby', [await about('moby'), again])).toBe('now');
   await howSure.change(['moby', 'emma'], async () => {});
-  expect(howSure.sure('moby', [await about('moby'), item])).toBe('unknown');
+  expect(howSure.sure('moby', [await about('moby'), again])).toBe('unknown');
   expect(howSure.sure('emma', [{ id: 'emma' }])).toBe('unknown');
-  expect(howSure.sure('other', [book])).toBe('now');
+  expect(howSure.sure('other', [again])).toBe('now');
   expect(howSure.sure('moby', [await about('moby'), await about('summary')])).toBe('now');
   // Two at once: it isn't known until both have ended.
   let end!: () => void;
@@ -253,6 +336,10 @@ describe('sharing whole books', () => {
     const before = howSure.ask();
     const sureOf = (id: string) => howSure.sure(id, [{ id: 'library', heard: before }]);
     const during: string[] = [];
+    const onLate = vi.fn(() => void sure.push(howSure.sure(ids[0]!, [answer()])));
+    /** What an answer that is asked for then says. */
+    const sure: string[] = [];
+    const answer = () => ({ id: 'library', heard: howSure.ask() });
     const result = await shareBooks(
       {
         previewChange: () => Promise.reject(new Error('not asked')),
@@ -263,9 +350,9 @@ describe('sharing whole books', () => {
       },
       ids,
       true,
-      { shown: null, change: howSure.change, onProgress: () => {}, stopped: () => false },
+      { shown: null, change: howSure.change, onLate, onProgress: () => {}, stopped: () => false },
     );
-    return { during, result, after: ids.map(sureOf) };
+    return { during, result, after: ids.map(sureOf), late: () => sure };
   };
   const refuse = (status: number, code: string) => () =>
     Promise.reject(new ApiError(status, code, ''));
@@ -273,7 +360,7 @@ describe('sharing whole books', () => {
   it('leaves nothing said of those that were sent, and says when it isn’t known whether it was done', async () => {
     const done = await run(async () => ({ failed: [] }));
     expect(done).toMatchObject({ during: ['unknown'], after: ['unknown'] });
-    expect(done.result).toEqual({ done: ['b0'], left: [], unknown: false });
+    expect(done.result).toEqual({ done: ['b0'], left: [], unknown: false, already: [] });
     const refused = await run(refuse(409, 'changed'));
     expect(refused.result).toMatchObject({ left: ['b0'], unknown: false });
     // The first hundred went, the answer about the second got lost, and the rest was never sent.
@@ -299,11 +386,31 @@ describe('sharing whole books', () => {
     }
   });
 
-  it('takes a book for gone only when Carrel says so, and for shared too', async () => {
+  it('says so when an answer comes after all, and then the server can be asked how it is', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer!: () => void;
+      const waiting = run(() => new Promise((r) => (answer = () => r({ failed: [] }))));
+      await vi.advanceTimersByTimeAsync(60_000);
+      const { late } = await waiting;
+      expect(late()).toEqual([]);
+      answer();
+      await soon();
+      expect(late()).toEqual(['now']);
+      // One that is in time is asked about by whoever shares.
+      expect((await run(async () => ({ failed: [] }))).late()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes a book for gone only when the server says so', async () => {
     const gone = await run(refuse(404, 'not_found'));
-    expect(gone.result).toEqual({ done: [], left: [], unknown: false });
-    for (const other of [refuse(404, 'http_404'), refuse(403, 'blocked'), async () => ({})])
-      expect((await run(other)).result).toMatchObject({ done: [], left: ['b0'], unknown: true });
+    expect(gone.result).toEqual({ done: [], left: [], unknown: false, already: [] });
+    const other = await run(refuse(429, 'rate_limited'));
+    expect(other.result).toMatchObject({ done: [], left: ['b0'], unknown: false });
+    const trouble = await run(refuse(500, 'internal'));
+    expect(trouble.result).toMatchObject({ done: [], left: ['b0'], unknown: true });
   });
 });
 
@@ -370,7 +477,7 @@ describe('changing who sees something', () => {
     expect(t.messages).toEqual(['Everyone here sees it now.']);
   });
 
-  it('says that it isn’t known when no answer came, or one that isn’t Carrel’s, and why it was refused', async () => {
+  it('says that it isn’t known when no answer came, or the server had trouble, and why it was refused', async () => {
     const lost = make({ shareEdition: () => Promise.reject(offline()) });
     await lost.who.change(book, one, 'share');
     await lost.who.yes();
@@ -378,14 +485,11 @@ describe('changing who sees something', () => {
     expect(lost.messages).toEqual([NOT_KNOWN]);
     expect(lost.who.asked).toBeNull();
 
-    const other = make({ hideEdition: async () => ({ status: 'ok' }) });
-    await other.who.change(book, one, 'hide');
-    expect(other.messages).toEqual([NOT_KNOWN]);
-    const blocked = make({
-      hideEdition: () => Promise.reject(new ApiError(403, 'blocked', 'Blocked by a filter.')),
+    const trouble = make({
+      hideEdition: () => Promise.reject(new ApiError(500, 'internal', 'Something went wrong.')),
     });
-    await blocked.who.change(book, one, 'hide');
-    expect(blocked.messages).toEqual([NOT_KNOWN]);
+    await trouble.who.change(book, one, 'hide');
+    expect(trouble.messages).toEqual([NOT_KNOWN]);
 
     const refused = make({
       hideEdition: () => Promise.reject(new ApiError(409, 'last_shared', 'The only one.')),

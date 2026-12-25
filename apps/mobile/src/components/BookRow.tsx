@@ -28,8 +28,11 @@ export const BookRow = memo(function BookRow({
 } & RowSays) {
   const cover = useListCover(book);
   const { colors } = useTheme();
-  const { active, checked, here, props } = useBookPress(book, selectable, onPress);
-  const lines = rowLines(book, { caption, facts, series, volume });
+  const { active, checked, not, here, props } = useBookPress(book, selectable, onPress);
+  const says = rowLines(book, { caption, facts, series, volume });
+  // (In place of the last line: every row in a list is as tall.)
+  const lines = not ? [...says.slice(0, 1), not] : says;
+  const pale = here === false || !!not;
   return (
     <Pressable
       {...props}
@@ -40,7 +43,7 @@ export const BookRow = memo(function BookRow({
       className="min-h-18 flex-row items-center gap-4 px-4 py-2"
     >
       {active && <CheckBox on={checked} />}
-      <View style={{ opacity: here === false ? 0.45 : 1 }}>
+      <View style={{ opacity: pale ? 0.45 : 1 }}>
         <Cover
           title={book.title}
           color={book.coverColor}
@@ -53,11 +56,11 @@ export const BookRow = memo(function BookRow({
         />
       </View>
       <View className="min-w-0 flex-1">
-        <Text variant="body-strong" muted={here === false} numberOfLines={lines.length > 1 ? 1 : 2}>
+        <Text variant="body-strong" muted={pale} numberOfLines={lines.length > 1 ? 1 : 2}>
           {book.title}
         </Text>
         {lines.map((line) => (
-          <Text key={line} variant="caption" muted numberOfLines={1}>
+          <Text key={line} variant="caption" muted={line !== not} numberOfLines={1}>
             {line}
           </Text>
         ))}

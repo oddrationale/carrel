@@ -100,6 +100,10 @@ export class Mailer {
 
 function whatToLookAt(e: NodemailerError): string {
   const status = e.responseCode ? ` (${e.responseCode})` : '';
+  const silent =
+    'The mail server didn’t answer. Check SMTP_HOST and SMTP_PORT; some hosts block sending email.';
+  // (Also while it was still agreeing on the encryption: that says nothing against its certificate.)
+  if (['ETIMEDOUT', 'EABORT'].includes(e.code ?? '')) return silent;
   const tls = /certificate|self.signed|altname|\btls\b|\bssl\b/i.test(e.message);
   if (e.code === 'EAUTH' || e.code === 'ENOAUTH')
     return `The mail server didn’t accept the sign-in${status}. Check SMTP_USER and SMTP_PASSWORD.`;
@@ -110,7 +114,6 @@ function whatToLookAt(e: NodemailerError): string {
   if (e.responseCode && ['MAIL FROM', 'DATA'].includes(e.command ?? ''))
     return `The mail server didn’t take the email${status}. Check that MAIL_FROM is an address your provider lets you send from, and that you’re within its limits.`;
   if (e.code === 'EDNS') return 'The mail server wasn’t found. Check SMTP_HOST.';
-  if (['ECONNECTION', 'ESOCKET', 'ETIMEDOUT', 'EABORT'].includes(e.code ?? ''))
-    return 'The mail server didn’t answer. Check SMTP_HOST and SMTP_PORT; some hosts block sending email.';
+  if (['ECONNECTION', 'ESOCKET'].includes(e.code ?? '')) return silent;
   return `The mail server didn’t take the email${status}.`;
 }

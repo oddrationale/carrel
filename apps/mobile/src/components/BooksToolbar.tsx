@@ -27,6 +27,8 @@ export function SelectButton() {
   const away = useAway();
   const selection = useBookSelection();
   const selecting = !!selection?.state.active;
+  // (While choosing for a shelf, selecting is what is being done: it ends with Cancel or Add.)
+  if (selection?.destination) return null;
   return (
     <View>
       <Button

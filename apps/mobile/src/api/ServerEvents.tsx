@@ -39,11 +39,14 @@ export function ServerEvents() {
       if (!isActiveJob(job)) void invalidateLibrary();
     };
 
+    // (Nothing was heard while the app was away.)
+    phone.howSure.outdate();
     // What an agent (or another device) changed. Places saved here come back too; skip those.
-    const onLibrary = (reason: string) => {
+    const onLibrary = ({ reason, bookId }: LibraryEvent) => {
       if (reason === 'progress') return;
       // A sign-in link was made for this person.
       if (reason === 'helped') return invalidate('me');
+      phone.howSure.outdate(bookId);
       clearTimeout(timer);
       timer = setTimeout(() => {
         void invalidateLibrary();
@@ -56,19 +59,24 @@ export function ServerEvents() {
       client.eventsUrl(),
       (type, data) => {
         if (type === 'job') onJob(JSON.parse(data) as Job);
-        if (type === 'library') onLibrary((JSON.parse(data) as LibraryEvent).reason);
+        if (type === 'library') onLibrary(JSON.parse(data) as LibraryEvent);
       },
       {
         headers: { ...LEVEL_HEADERS, ...client.authHeaders() },
         // Signed out from elsewhere: asking anything through the client brings the sign-in screen.
         onRefused: () => void client.me().catch(() => {}),
         // The library says so when the server can't be reached.
-        onLost: () => phone.catalog.refreshNow(),
+        onLost: (wasOpen) => {
+          phone.howSure.outdate();
+          if (wasOpen) phone.catalog.refreshNow();
+        },
         // After a reconnect, catch up on anything missed.
         onOpen: () => {
           // The server is there again: what waits on the phone can go, and downloads go on.
+          phone.howSure.outdate();
           phone.wake();
           invalidate('book');
+          invalidate('derived');
           invalidate('places');
           invalidate('me');
           // Pages that say the server can't be reached.

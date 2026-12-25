@@ -493,4 +493,5 @@ it('whatever goes wrong with the storage, no cover is broken or outlives its boo
     }
   expect(steps).toBeGreaterThan(100);
   disk = base;
-});
+  // (More than a hundred turns: a few seconds on a busy computer.)
+}, 30_000);

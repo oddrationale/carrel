@@ -1,7 +1,6 @@
-import type { CarrelClient, LibraryCatalog } from '@carrel/client';
+import type { CarrelClient, Heard, LibraryCatalog } from '@carrel/client';
 
 import type { About, CatalogStore } from './catalog-file';
-import type { Heard } from './heard';
 import { whyItFailed } from './why';
 
 /**
@@ -42,7 +41,7 @@ export interface CatalogState {
   library: LibraryCatalog | null;
   /** When the server last said that it is right. */
   at: number | null;
-  /** When that was asked for, if it was in this run of the app (heard.ts). */
+  /** When that was asked for, if it was in this run of the app (`createHowSure`). */
   heard: Heard | undefined;
   /** Whether the server answered when it was last asked. Null: not asked yet. */
   reachable: boolean | null;

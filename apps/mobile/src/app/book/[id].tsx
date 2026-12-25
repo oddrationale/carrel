@@ -27,6 +27,8 @@ import {
   type PreviewResponse,
   type SeenBy,
   type SharedDerivedItem,
+  inWords,
+  type Sure,
 } from '@carrel/client';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -79,7 +81,6 @@ import { authorLine, bytes, clock, hoursMinutes, minutesLeft, percent, plural } 
 import { openReader } from '@/lib/navigation';
 import { readEdition } from '@/lib/read-edition';
 import { downloadable, onPhone } from '@/offline';
-import { inWords, type Sure } from '@/offline/heard';
 import { useHowSure, useOffline, usePlacesHere } from '@/offline/hooks';
 import { whyItFailed } from '@/offline/why';
 import { useSession } from '@/session/SessionProvider';
@@ -1051,7 +1052,7 @@ export default function BookScreen() {
         <View className="mx-6 border-t border-border" />
         <SheetAction
           icon="library"
-          label="Shelves…"
+          label="Add to shelf"
           disabled={away}
           onPress={() => setSheet('shelves')}
         />

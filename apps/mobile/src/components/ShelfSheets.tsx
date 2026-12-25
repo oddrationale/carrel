@@ -165,7 +165,7 @@ export function BookShelvesSheet({
   const items = shelvesFor(shelves.data, [book]);
   return (
     <>
-      <Sheet visible={visible && !naming} onClose={onClose} title="Shelves" note={book.title}>
+      <Sheet visible={visible && !naming} onClose={onClose} title="Add to shelf" note={book.title}>
         <ScrollView style={{ maxHeight: height * 0.5 }}>
           {shelves.isLoading ? <ActivityIndicator className="py-4" /> : null}
           {items.map((s) => (

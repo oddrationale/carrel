@@ -337,7 +337,9 @@ describe.each([
   });
 
   it('finds, lists and reads', async () => {
-    expect(await ok(client, 'library_overview')).toContain('Persuasion');
+    const overview = await ok(client, 'library_overview');
+    expect(overview).toContain('Persuasion');
+    expect(overview).toContain('old list of Carrel’s tools');
     expect(await ok(client, 'search_library', { query: 'austen', books_only: true })).toContain(
       short(bookId),
     );

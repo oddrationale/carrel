@@ -1,6 +1,6 @@
 import '../global.css';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import {
   DarkTheme,
   DefaultTheme,
@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { queryClient } from '@/api/query-client';
 import { ServerEvents } from '@/api/ServerEvents';
 import { configureAudio } from '@/audio';
 import { setOnListenedElsewhere, setOnProgressSaved, stopStreaming } from '@/audio/nowPlaying';
@@ -27,9 +28,6 @@ import { SessionProvider, useSession } from '@/session/SessionProvider';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
-});
 configureAudio();
 // After a listening save on pause, refresh what shows listening progress.
 setOnProgressSaved(() => {
@@ -102,6 +100,7 @@ function RootStack() {
           <Stack.Screen name="audio-test" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="choose" options={{ animation: 'slide_from_bottom' }} />
           <Stack.Screen name="pick" options={{ animation: 'slide_from_bottom' }} />
           <Stack.Screen name="downloads" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="shelves" options={{ animation: 'slide_from_right' }} />

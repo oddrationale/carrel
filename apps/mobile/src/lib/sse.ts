@@ -16,8 +16,8 @@ export function openEventStream(
   onEvent: (type: string, data: string) => void,
   opts: {
     onOpen?: () => void;
-    /** It was open, and isn't any more. */
-    onLost?: () => void;
+    /** It ended, or couldn't be opened (`wasOpen`): until it opens again, what happens is missed. */
+    onLost?: (wasOpen: boolean) => void;
     /** The sign-in it was opened with doesn't work (any more). */
     onRefused?: () => void;
     headers?: Record<string, string>;
@@ -46,7 +46,7 @@ export function openEventStream(
         if (x !== xhr) return;
         schedule(0);
         x.abort();
-        opts.onLost?.();
+        opts.onLost?.(true);
       }, SILENT_MS);
     };
     const read = () => {
@@ -84,7 +84,9 @@ export function openEventStream(
     };
     x.onreadystatechange = () => {
       if (x !== xhr) return;
-      if (x.readyState >= 3 && x.status === 200) {
+      // (A page that answers for the server, as to sign in to a Wi-Fi, has another type.)
+      const type = x.readyState >= 3 ? x.getResponseHeader('Content-Type') : null;
+      if (x.status === 200 && type?.startsWith('text/event-stream')) {
         if (!opened) {
           opened = true;
           delay = 2000;
@@ -94,9 +96,8 @@ export function openEventStream(
         read();
       }
       if (x.readyState === 4) {
-        read();
         if (x.status === 401) opts.onRefused?.();
-        if (opened) opts.onLost?.();
+        opts.onLost?.(opened);
         schedule(x.status === 401 ? 60_000 : delay);
         delay = Math.min(delay * 2, 30_000);
       }

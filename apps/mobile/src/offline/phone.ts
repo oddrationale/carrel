@@ -1,10 +1,13 @@
 import {
   ApiError,
+  createHowSure,
   createPlaceKeeper,
   createServerClock,
+  type Answer,
   type BookDetail,
   type CarrelClient,
   type LibraryPlace,
+  type LibrarySearch,
   type Moment,
   type PlaceInBook,
   type Progress,
@@ -24,11 +27,11 @@ import {
 import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
 import type { Carrier } from './carrier';
 import { closable } from './disk';
-import { createHowSure, type Answer } from './heard';
 import {
   createLibraryView,
   folderOf,
   removeView,
+  viewBeside,
   viewsOnPhone,
   type LibraryView,
 } from './library-view';
@@ -219,6 +222,8 @@ export function openPhone({
     covers,
     howSure,
     view,
+    /** The same library once more, to choose books from. */
+    viewBeside: (search: LibrarySearch) => viewBeside(view, access.disk, search),
     /** Without a server when they have to sign in again: what is here still opens. */
     connect(next: { client: Asks; url: string; remote: Remote } | null) {
       if (access.closed || userId === null) return;

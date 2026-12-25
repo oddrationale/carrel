@@ -11,8 +11,12 @@ import {
   type BookLettersQuery,
   type BookLettersResponse,
   type BooksResponse,
+  type CatalogBook,
   type LibraryCatalog,
   type LibraryHome,
+  type SearchedPart,
+  type SearchResult,
+  type Series,
   type SeriesResponse,
   type ShelvesResponse,
 } from '@carrel/shared';
@@ -217,6 +221,98 @@ describe.each(Object.keys(PEOPLE) as (keyof typeof PEOPLE)[])('for %s', (name) =
     const { recentlyAdded, ...rest } = lists.home();
     expect(home).toMatchObject(rest);
     expect(recentlyAdded.map((b) => b.id)).toEqual(home.recentlyAdded.map((b) => b.id));
+  });
+});
+
+describe('a search without the server', () => {
+  const PARTS: SearchedPart[] = [
+    {},
+    { whose: 'mine' },
+    { whose: 'shared' },
+    { has: 'pdf' },
+    { lacks: 'audiobook' },
+    { audience: 'private' },
+  ];
+
+  it.each(Object.keys(PEOPLE) as (keyof typeof PEOPLE)[])(
+    'finds what the server finds by a name, in the same part of the library, for %s',
+    { timeout: 60_000 },
+    async (who) => {
+      const as = PEOPLE[who];
+      const { catalog, lists } = await listsOf(as);
+      const names = catalog.books.flatMap((b) => [
+        b.title,
+        ...b.authors.map((a) => a.name),
+        ...(b.series ? [b.series.name] : []),
+      ]);
+      const parts = [...PARTS, ...catalog.shelves.map((s) => ({ shelf: s.id }))];
+      let found = 0;
+      for (const q of new Set(names.map((n) => n.trim())))
+        for (const part of parts) {
+          const what = JSON.stringify({ q, ...part });
+          const theirs: SearchResult = await as('GET', `/search?${search({ q, ...part })}`);
+          const here = lists.search(q, part);
+          const has = (name: string) => name.toLowerCase().includes(q.toLowerCase());
+          // (The server also finds what only looks like it.)
+          const sure = theirs.books.filter((b) =>
+            [b.title, ...b.authors.map((a) => a.name), b.series?.name ?? ''].some(has),
+          );
+          const ids = here.books.map((b) => b.id);
+          expect(ids, what).toEqual(expect.arrayContaining(sure.map((b) => b.id)));
+          expect(
+            theirs.books.map((b) => b.id),
+            what,
+          ).toEqual(expect.arrayContaining(ids));
+          // (Two ways of writing one series can come out as either.)
+          const key = (s: Series) => [s.name.toLowerCase(), s.bookCount];
+          expect(here.series.map(key), what).toEqual(
+            (theirs.series ?? []).filter((s) => has(s.name)).map(key),
+          );
+          found += ids.length;
+        }
+      expect(found).toBeGreaterThan(20);
+    },
+  );
+
+  it('takes the words in any order, and as people type them', async () => {
+    const { lists } = await listsOf(asOwner);
+    const titles = (q: string, part?: SearchedPart) =>
+      lists.search(q, part).books.map((b) => b.title);
+    expect(titles('elan')).toEqual(['Élan']);
+    expect(titles('  ZEN adams ')).toEqual(['The Zenith']);
+    expect(titles('adams, bert')).toEqual(['The Zenith']);
+    // A word from its series, and one from its author.
+    expect(titles('harbour winter').sort()).toEqual(['Ebbtide', 'appendix']);
+    expect(titles('harbour winter', { audience: 'everyone' })).toEqual(['Ebbtide']);
+    expect(titles('zenith nobody')).toEqual([]);
+    for (const nothing of ['', '  ', ' . ']) expect(titles(nothing)).toEqual([]);
+  });
+
+  it('puts the titles that begin with it first, then the others that have it', () => {
+    const one = (title: string, more: Partial<CatalogBook> = {}) =>
+      ({ id: title, title, sortTitle: title.replace(/^The /, ''), authors: [], ...more }) as never;
+    const lists = libraryLists(
+      {
+        books: [
+          one('A dark sea'),
+          one('Harbour lights', { authors: [{ id: 'a', name: 'Sea Dark' }] }),
+          one('Sea-Dark'),
+          one('The Sea dark'),
+          one('Zebra', { series: { name: 'Dark Sea' } }),
+        ],
+        shelves: [],
+      } as never,
+      { id: 'me', name: 'Me' },
+    );
+    const found = lists.search('sea dark');
+    expect(found.books.map((b) => b.title)).toEqual([
+      'Sea-Dark',
+      'The Sea dark',
+      'A dark sea',
+      'Harbour lights',
+      'Zebra',
+    ]);
+    expect(found.series).toEqual([{ name: 'Dark Sea', bookCount: 1 }]);
   });
 });
 

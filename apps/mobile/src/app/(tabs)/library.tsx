@@ -61,15 +61,20 @@ import { ContinueLine } from '@/components/ContinueLine';
 import { HelpedNote } from '@/components/HelpedNote';
 import { Icon } from '@/components/Icon';
 import { LibrariesSheet, useLibraries } from '@/components/LibrariesSheet';
-import { LibraryFoot } from '@/components/LibraryNote';
-import { SearchResults, useLibrarySearch, type Narrow } from '@/components/LibrarySearch';
+import { LibraryFoot, useAwayLine } from '@/components/LibraryNote';
+import {
+  PhoneSearchResults,
+  SearchResults,
+  useLibrarySearch,
+  type Narrow,
+} from '@/components/LibrarySearch';
 import { PhoneBooks } from '@/components/PhoneBooks';
 import { SaveViewButton, useDeleteView, useKeepViews, ViewMenu } from '@/components/SavedViews';
 import { SearchField } from '@/components/SearchField';
 import { Segmented } from '@/components/Segmented';
 import { addBooksTo, ShelfMenu, ShelfSeenBy } from '@/components/ShelfMenu';
 import { Text } from '@/components/Text';
-import { useLibraryView, useOffline } from '@/offline/hooks';
+import { useLibraryView, useOffline, useViewKeeper } from '@/offline/hooks';
 import { hasPlaces, isTop, type Left } from '@/offline/library-view';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -145,7 +150,7 @@ function EmptyLibrary({ trash }: { trash: number | undefined }) {
         {trash ? (
           <Button label="Open the trash" onPress={() => router.push('/trash')} />
         ) : (
-          <Button label="Add books" onPress={() => router.push('/sources')} />
+          <Button label="Upload books" onPress={() => router.push('/sources')} />
         )}
       </View>
     </View>
@@ -213,17 +218,20 @@ export default function LibraryScreen() {
   return <Library key={phone.userId} />;
 }
 
-function Library() {
+/** `phone.view` says where in it one is, or, where books are chosen for a shelf, the view beside it. */
+export function Library() {
   const insets = useSafeAreaInsets();
   const { client, session, phone } = useSession();
   const qc = useQueryClient();
   const key = useQueryKey();
   const [view, set] = useLibraryView();
+  const keeper = useViewKeeper();
   const { search } = view;
   const home = useHome();
   const data = home.data;
   const { lists, state } = useLibraryLists();
   const away = useAway();
+  const awayLine = useAwayLine();
   const libraries = useLibraries();
   const { two } = libraries;
   const shelves = useShelfLists();
@@ -231,6 +239,8 @@ function Library() {
   const me = session?.user.id;
   const selection = useBookSelection();
   useBookSelectionBack();
+  /** The shelf that books are being chosen for: then this is only for that. (The library underneath stays as it is.) */
+  const target = keeper === phone.view ? undefined : selection?.destination?.shelf;
   const y = useRef(new Animated.Value(0)).current;
 
   // ----- Where one is
@@ -239,11 +249,11 @@ function Library() {
   /** Another place. The filters are of the one that is left. */
   const goTo = (to: LibrarySearch) => {
     if (sameView(search, to)) return;
-    const left = { search, at: phone.view.now.at };
+    const left = { search, at: keeper.now.at };
     setTrail((t) => [...t.slice(-9), left]);
-    phone.view.go(to);
+    keeper.go(to);
   };
-  const change = phone.view.narrow;
+  const change = keeper.narrow;
   const place = placeOf(search, libraries);
   useKeepViews();
   // (They are part of the library: not shown after the sign-in has ended either.)
@@ -256,8 +266,8 @@ function Library() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [filtering, setFiltering] = useState(false);
 
-  // Carrel doesn't open on a shelf that has been deleted since. Nor on a search that has nobody to ask: that is
-  // offered again when it can be answered.
+  // Carrel doesn't open on a shelf that has been deleted since. Nor on a search that nobody can answer, not even the
+  // copy of the library on this phone: that is offered again later.
   const [opened, setOpened] = useState<LibrarySearch | undefined>(() =>
     isFrontPage(search) && !view.at.inBooks ? undefined : search,
   );
@@ -266,14 +276,14 @@ function Library() {
   useEffect(() => {
     if (!opened) return;
     // (A saved view of it stays, and says that the shelf has gone.)
-    if (shelfGone && !opened.saved) phone.view.go({});
-    else if (opened.q && away) phone.view.postpone();
-  }, [opened, shelfGone, away, phone]);
+    if (shelfGone && !opened.saved) keeper.go({});
+    else if (opened.q && away && !lists) keeper.postpone();
+  }, [opened, shelfGone, away, lists, keeper]);
 
   const others = data?.hasOtherPeople;
   useEffect(() => {
-    if (others !== undefined && others !== phone.view.now.others) set({ others });
-  }, [others, phone, set]);
+    if (others !== undefined && others !== keeper.now.others) set({ others });
+  }, [others, keeper, set]);
 
   // ----- Searching
   const { text } = view;
@@ -302,19 +312,27 @@ function Library() {
   const narrow: Narrow = lists
     ? { ...searchedPlace, ...filterQuery(search, me, searchedPlace.whose) }
     : {};
-  const result = useLibrarySearch(q, narrow);
+  // Without the server, the copy on this phone is searched: it knows titles, authors and series.
+  const local = away && lists;
+  const scope = JSON.stringify(narrow);
+  const onlyHere = useMemo(
+    () => (local && q ? local.search(q, JSON.parse(scope) as Narrow) : undefined),
+    [local, q, scope],
+  );
+  const result = useLibrarySearch(local ? '' : q, narrow);
   const found = result.data?.pages[0];
   const everywhere = { ...narrow, q, transcripts: 'true' as const };
   const matching = useQuery({
     queryKey: [key, 'search', q, narrow, 'selection'],
     queryFn: () => client.searchBooks({ ...everywhere, limit: 1 }),
-    enabled: !!q && !!selection?.state.active && !!found && !result.isPlaceholderData,
+    enabled: !!q && !local && !!selection?.state.active && !!found && !result.isPlaceholderData,
     retry: (count, error) =>
       count < 1 && !(error instanceof ApiError && error.code === 'server_too_old'),
   });
   const older = matching.error instanceof ApiError && matching.error.code === 'server_too_old';
   const legacyIds = older && found ? searchResultIds(found) : undefined;
-  const count = result.isPlaceholderData ? 0 : (matching.data?.total ?? legacyIds?.size ?? 0);
+  const asked = result.isPlaceholderData ? 0 : (matching.data?.total ?? legacyIds?.size ?? 0);
+  const count = local ? (onlyHere?.books.length ?? 0) : asked;
 
   // ----- The books
   const filtered = !!lists && isFiltered(search);
@@ -342,8 +360,8 @@ function Library() {
     const frame = requestAnimationFrame(() => setTopFirst(false));
     return () => cancelAnimationFrame(frame);
   }, []);
-  const asked = useBookList(query, !!data && !topFirst);
-  const { list: books, setMoving } = useStill(asked);
+  const listed = useBookList(query, !!data && !topFirst);
+  const { list: books, setMoving } = useStill(listed);
 
   const authors = useMemo(() => (author ? lists?.authors().items : undefined), [author, lists]);
   const allSeries = useSeriesList();
@@ -360,7 +378,7 @@ function Library() {
       : undefined;
   const askDeleteView = useDeleteView(({ id }) => {
     setTrail((t) => t.filter((left) => left.search.saved !== id));
-    if (phone.view.now.search.saved === id) phone.view.go({});
+    if (keeper.now.search.saved === id) keeper.go({});
   });
   /** Where a view, or what is left of one, looks for its books. */
   const parts = [
@@ -372,18 +390,18 @@ function Library() {
   ].filter((part) => part !== undefined);
 
   const back = () => {
-    if (text) return phone.view.type('');
+    if (text) return keeper.type('');
     const last = trail.at(-1);
     if (!last) return;
     setTrail(trail.slice(0, -1));
-    phone.view.go(last.search, last.at);
+    keeper.go(last.search, last.at);
   };
   const goesBack = !!text || trail.length > 0;
   const latest = useRef(back);
   useEffect(() => {
     latest.current = back;
   });
-  const selecting = !!selection?.state.active;
+  const selecting = !!selection?.state.active && !target;
   useFocusEffect(
     useCallback(() => {
       if (!goesBack || selecting) return;
@@ -407,8 +425,14 @@ function Library() {
         showsHorizontalScrollIndicator={false}
         contentContainerClassName="gap-2 px-4 pb-2"
       >
-        {onPhone ? <Chip label="On this phone" onPress={() => router.push('/downloads')} /> : null}
-        <Chip label="Shelves" onPress={() => router.push('/shelves')} />
+        {target ? null : (
+          <>
+            {onPhone ? (
+              <Chip label="On this phone" onPress={() => router.push('/downloads')} />
+            ) : null}
+            <Chip label="Shelves" onPress={() => router.push('/shelves')} />
+          </>
+        )}
         {lists && data?.hasSeries ? (
           <Chip label="Series" onPress={() => router.push('/series')} />
         ) : null}
@@ -423,14 +447,27 @@ function Library() {
         <Chip
           icon="search"
           label={`Search for “${unanswered.q}”`}
-          onPress={() => phone.view.go({ ...search, ...unanswered })}
+          onPress={() => keeper.go({ ...search, ...unanswered })}
         />
       </View>
     ) : null;
 
+  const choosing = target ? (
+    <View className="gap-1 px-4 pb-3 pt-1">
+      <Text variant="heading" accessibilityRole="header">
+        {`Choose books for ${target.name}`}
+      </Text>
+      {target.shared ? (
+        <Text variant="caption" muted>
+          Everyone here sees this shelf. You’ll be asked before anything of yours is shared.
+        </Text>
+      ) : null}
+    </View>
+  ) : null;
+
   let header: ReactElement;
   let shows = false;
-  if (text.trim() && away)
+  if (text.trim() && away && !local)
     header = (
       <View className="gap-1 px-4 pt-4">
         <Text variant="heading">Search needs a connection</Text>
@@ -450,8 +487,12 @@ function Library() {
           />
         ) : null}
         {lists ? <FilterChips search={search} onChange={change} /> : null}
-        {q ? <SearchResults q={q} result={result} count={count} search={search} /> : null}
-        {matching.isError && !older ? (
+        {onlyHere ? (
+          <PhoneSearchResults key={`${q} ${scope}`} q={q} found={onlyHere} search={search} />
+        ) : q && !local ? (
+          <SearchResults q={q} result={result} count={count} search={search} />
+        ) : null}
+        {matching.isError && !older && !local ? (
           <Button
             size="sm"
             variant="text"
@@ -516,7 +557,7 @@ function Library() {
     const front = !search.saved && !parts.length && !shelf && (place.kind === 'all' || !two);
     header = (
       <>
-        <HelpedNote />
+        {choosing ?? <HelpedNote />}
         {again}
         {chips}
         {home.isError && !lists && onPhone ? (
@@ -524,7 +565,7 @@ function Library() {
             Your server can’t be reached now. What is under “On this phone” still opens.
           </Text>
         ) : null}
-        {front && !filtered ? (
+        {front && !filtered && !target ? (
           <>
             {data.continue.length ? (
               <>
@@ -541,7 +582,7 @@ function Library() {
             {data.ownCount === 0 ? (
               <Text variant="caption" muted className="px-4 pt-6">
                 Books that people here share show up in your library. You can add your own too,
-                under Settings → Add books. Only you see those, until you share them.
+                under Settings → Upload books. Only you see those, until you share them.
               </Text>
             ) : null}
             <View className="h-4" />
@@ -606,7 +647,7 @@ function Library() {
   }
 
   const offer =
-    opened && !text && !selecting && data?.continue[0] ? (
+    opened && !text && !selecting && !target && data?.continue[0] ? (
       <ContinueLine book={data.continue[0]} onDismiss={() => setOpened(undefined)} />
     ) : null;
   const pinned = insets.top + TITLE + SEARCH;
@@ -617,7 +658,7 @@ function Library() {
         <BookGrid
           key={view.visit}
           books={shows ? books : null}
-          onShown={asked.onShown}
+          onShown={listed.onShown}
           setMoving={setMoving}
           layout={view.layout}
           header={header}
@@ -635,9 +676,9 @@ function Library() {
                         ? 'No books on this shelf yet.'
                         : 'No books here yet.'}
                 </Text>
-                {thisShelf || whose === 'mine' ? (
+                {(thisShelf || whose === 'mine') && !target ? (
                   <Button
-                    label="Add books"
+                    label={thisShelf ? 'Choose from library' : 'Upload books'}
                     icon="plus"
                     disabled={away}
                     onPress={() => (thisShelf ? addBooksTo(thisShelf) : router.push('/sources'))}
@@ -650,7 +691,7 @@ function Library() {
           top={pinned}
           pinned={pinned}
           opensAt={view.at}
-          onAt={phone.view.scrolled}
+          onAt={keeper.scrolled}
           onRefresh={refresh}
         />
         <LibraryTop
@@ -663,14 +704,14 @@ function Library() {
           }
           y={y}
           actions={
-            saved ? (
+            target ? undefined : saved ? (
               <ViewMenu view={saved} onDelete={() => askDeleteView(saved)} />
             ) : thisShelf ? (
               <ShelfMenu
                 shelf={thisShelf}
                 onDeleted={() => {
                   setTrail((t) => t.filter((left) => left.search.shelf !== shelf));
-                  phone.view.go({});
+                  keeper.go({});
                 }}
               />
             ) : undefined
@@ -678,20 +719,24 @@ function Library() {
         >
           <SearchField
             value={text}
-            onChange={phone.view.type}
-            placeholder="Search books, authors and text"
+            onChange={keeper.type}
+            placeholder={
+              local ? 'Search titles, authors and series' : 'Search books, authors and text'
+            }
           />
         </LibraryTop>
       </View>
       {shows ? <BooksMissing books={books} /> : null}
       {offer}
-      <LibraryFoot inTab />
+      <LibraryFoot inTab={!target} />
       <BookSelectionBar
         total={text.trim() ? count : shows && !books.waiting ? books.total : 0}
         shelf={text.trim() ? undefined : thisShelf}
-        allNote={text.trim() ? SEARCH_SELECT_ALL_NOTE : undefined}
+        bottom={target && !awayLine ? insets.bottom : 0}
+        allNote={text.trim() && !local ? SEARCH_SELECT_ALL_NOTE : undefined}
         all={async (current) => {
           if (!text.trim()) return books.all(current);
+          if (local) return onlyHere?.books ?? [];
           if (legacyIds)
             return (
               await loadBookPages((offset, limit) => client.books({ offset, limit }), current)

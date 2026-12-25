@@ -1,4 +1,5 @@
 import { bookListLetter } from './book-letter.js';
+import { fold, wordsOf } from './format.js';
 import {
   BookFormat,
   type AuthorsResponse,
@@ -7,6 +8,7 @@ import {
   type CatalogBook,
   type LibraryCatalog,
   type LibraryHome,
+  type SearchQuery,
   type Series,
   type ShelvesResponse,
 } from './schemas.js';
@@ -19,6 +21,12 @@ import {
 export interface ListedBooks extends BookLettersResponse {
   items: CatalogBook[];
 }
+
+/** What a search is kept to, like the server's. */
+export type SearchedPart = Pick<
+  SearchQuery,
+  'shelf' | 'whose' | 'sharedBy' | 'has' | 'lacks' | 'audience'
+>;
 
 /** When a book was last opened, as a number that grows. Nothing for one that never was. */
 export type OpenedAt = (bookId: string) => number | undefined;
@@ -67,6 +75,18 @@ export function libraryLists(catalog: LibraryCatalog, me: { id: string; name: st
   const addedOrder = () =>
     (byAdded ??= sortBy(books, (b) => Date.parse(b.addedAt), { down: true }));
 
+  /** The names a book is found by. */
+  let folded: { title: string; from: string[]; all: string }[] | undefined;
+  const names = () =>
+    (folded ??= books.map((b) => {
+      const title = fold(b.title);
+      return {
+        title,
+        from: [title, fold(b.sortTitle)],
+        all: [title, ...b.authors.map((a) => fold(a.name)), fold(b.series?.name ?? '')].join(' '),
+      };
+    }));
+
   function ordered(query: BookLettersQuery, openedAt: OpenedAt | undefined): CatalogBook[] {
     // (A series is read in its own order, unless another is asked for.)
     if (!query.sort && query.series !== undefined) return sortBy(books, (b) => b.series?.index);
@@ -96,8 +116,25 @@ export function libraryLists(catalog: LibraryCatalog, me: { id: string; name: st
       !lacks.some((f) => b.formats?.includes(f));
   }
 
+  /** By name, without a leading "The". */
+  function series(): Series[] {
+    const found = new Map<string, Series>();
+    for (const { series } of books) {
+      if (!series) continue;
+      const name = series.name.trim();
+      const one = found.get(seriesKey(name));
+      if (!one) found.set(seriesKey(name), { name, bookCount: 1 });
+      else {
+        one.bookCount++;
+        // (However it is written: always the same one of the ways.)
+        if (inOrder(name, one.name) < 0) one.name = name;
+      }
+    }
+    return sortBy([...found.values()], (s) => plain(s.name).replace(/^(the|a|an) /, ''));
+  }
+
   return {
-    /** The books a list shows, all of them. (`q` isn't looked at: searching is the server's.) */
+    /** The books a list shows, all of them. (`q` isn't looked at: that is what `search` is for.) */
     list(query: Omit<BookLettersQuery, 'q'>, openedAt?: OpenedAt): ListedBooks {
       const items = ordered(query, openedAt).filter(matches(query));
       const sort = query.sort ?? (query.series === undefined ? 'title' : undefined);
@@ -117,6 +154,31 @@ export function libraryLists(catalog: LibraryCatalog, me: { id: string; name: st
       };
     },
 
+    /**
+     * The books with every word in their title, authors or series, and the series with every word in their name that
+     * have a book where one searches. (Only the server can look inside books, and past a typing mistake.) First the
+     * titles that begin with what was typed, then those that have all of it, then the rest; each by title.
+     */
+    search(q: string, only: SearchedPart = {}): { books: CatalogBook[]; series: Series[] } {
+      const words = wordsOf(q);
+      if (!words.length) return { books: [], series: [] };
+      const typed = words.join(' ');
+      const has = (text: string) => words.every((w) => text.includes(w));
+      const inPart = matches(only);
+      const found: [CatalogBook[], CatalogBook[], CatalogBook[]] = [[], [], []];
+      const inSeries = new Set<string>();
+      names().forEach(({ title, from, all }, i) => {
+        const b = books[i]!;
+        if (!has(all) || !inPart(b)) return;
+        found[from.some((t) => t.startsWith(typed)) ? 0 : has(title) ? 1 : 2].push(b);
+        if (b.series && has(fold(b.series.name))) inSeries.add(seriesKey(b.series.name));
+      });
+      return {
+        books: found.flat(),
+        series: series().filter((s) => inSeries.has(seriesKey(s.name))),
+      };
+    },
+
     /** By last name. */
     authors(): AuthorsResponse {
       const found = new Map<string, AuthorsResponse['items'][number]>();
@@ -129,22 +191,7 @@ export function libraryLists(catalog: LibraryCatalog, me: { id: string; name: st
       return { items: sortBy([...found.values()], (a) => lastNameFirst(a.name)) };
     },
 
-    /** By name, without a leading "The". */
-    series(): Series[] {
-      const found = new Map<string, Series>();
-      for (const { series } of books) {
-        if (!series) continue;
-        const name = series.name.trim();
-        const one = found.get(seriesKey(name));
-        if (!one) found.set(seriesKey(name), { name, bookCount: 1 });
-        else {
-          one.bookCount++;
-          // (However it is written: always the same one of the ways.)
-          if (inOrder(name, one.name) < 0) one.name = name;
-        }
-      }
-      return sortBy([...found.values()], (s) => plain(s.name).replace(/^(the|a|an) /, ''));
-    },
+    series,
 
     shelves(): ShelvesResponse {
       return {

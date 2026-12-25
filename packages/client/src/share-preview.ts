@@ -3,10 +3,7 @@
  * and what is done carries that answer's mark. The same in the web app and the Android app.
  */
 import {
-  DerivedItemDetail,
-  Edition,
   SHARE_AT_ONCE,
-  ShareBooksResponse,
   type EditionSharing,
   type PreviewRequest,
   type PreviewResponse,
@@ -17,44 +14,12 @@ import { ApiError, type CarrelClient } from './index.js';
 /** What the server says others would see of one book, if it were shared. */
 export type SharingBook = SetBookSharingEffects['books'][number];
 
-/**
- * How Carrel refuses to change who sees something. Something between the app and Carrel can answer with the same
- * numbers, and with JSON of its own.
- */
-const REFUSALS: Readonly<Record<string, number>> = {
-  bad_request: 400,
-  invalid_request: 400,
-  invalid_json: 400,
-  unauthorized: 401,
-  forbidden: 403,
-  not_found: 404,
-  server_too_old: 404,
-  last_shared: 409,
-  not_agreed: 409,
-  changed: 409,
-  conflict: 409,
-  app_too_old: 426,
-};
-/** Whether Carrel itself refused it, so nothing was changed. After anything else it can have been done. */
+/** Whether the server refused it, so nothing was changed. After anything else it can have been done. */
 export const wasRefused = (e: unknown): e is ApiError =>
-  e instanceof ApiError && REFUSALS[e.code] === e.status;
-/** Whether Carrel says that one of these isn't there for this person. */
+  e instanceof ApiError && e.status >= 400 && e.status < 500;
+/** Whether the server says that one of these isn't there for this person. */
 export const isGone = (e: unknown): boolean =>
   wasRefused(e) && (e.code === 'not_found' || e.code === 'forbidden');
-
-/** What came back isn't what Carrel answers, so it didn't come from there: the same as no answer. */
-const notCarrel = () =>
-  new ApiError(
-    0,
-    'network_error',
-    'Your server didn’t answer. Check the connection, then try again.',
-  );
-/** The answer to sharing books, or to stopping. Fails when it isn't Carrel's. */
-export function booksAnswer(answer: unknown, bookIds: readonly string[]): ShareBooksResponse {
-  const { data } = ShareBooksResponse.safeParse(answer);
-  if (!data?.failed.every((id) => bookIds.includes(id))) throw notCarrel();
-  return data;
-}
 
 async function preview(client: Pick<CarrelClient, 'previewChange'>, bookIds: string[]) {
   const { mark, effects } = await client.previewChange({
@@ -132,6 +97,8 @@ export async function shareAsShown(
   bookIds: string[],
   shown: ReadonlyMap<string, SharingBook>,
   givenUp: () => boolean = () => false,
+  /** These were shared by now, from somewhere else. */
+  onAlready: (ids: string[]) => void = () => {},
 ) {
   const now = await preview(client, bookIds);
   // (These were reported as left while the answer was on its way: nothing of theirs is written any more.)
@@ -140,7 +107,9 @@ export async function shareAsShown(
     // (One that is shared by now has nothing left to show.)
     if (!book.already && !sameAsSeen(book, shown.get(book.id)))
       throw new ChangedSince(CHANGED_SINCE);
-  return booksAnswer(await client.shareBooks(bookIds, true, now.mark), bookIds);
+  const answer = await client.shareBooks(bookIds, true, now.mark);
+  onAlready(now.books.filter((b) => b.already).map((b) => b.id));
+  return answer;
 }
 
 /** One file of a book, or a summary or notes about it. */
@@ -186,15 +155,9 @@ export const nobodyElseSees = ({ effects }: PreviewResponse): boolean =>
   (effects.operation === 'setEditionHidden' && (effects.seenBy === 'you' || effects.already)) ||
   (effects.operation === 'setEditionSharing' && effects.already);
 
-/** What of the answer says that it was done. (Newer servers can say more, or other things, in the rest.) */
-const SAID = {
-  file: Edition.pick({ id: true, shared: true, hidden: true, hiddenByOwner: true }),
-  item: DerivedItemDetail.pick({ id: true, shared: true, hidden: true, hiddenByOwner: true }),
-};
-
 /**
- * Does it. `mark`: of the answer that was agreed to. Whoever shares or shows something has asked first. Fails unless
- * Carrel says that it is so now (`wasRefused` tells whether it may have been done all the same).
+ * Does it. `mark`: of the answer that was agreed to. Whoever shares or shows something has asked first. When it
+ * fails, `wasRefused` tells whether it may have been done all the same.
  */
 export async function changeWhoSees(
   client: Pick<CarrelClient, 'shareEdition' | 'hideEdition' | 'shareDerived' | 'hideDerived'>,
@@ -204,16 +167,9 @@ export async function changeWhoSees(
 ): Promise<{ hiddenByOwner?: boolean | undefined }> {
   const own = what === 'share' || what === 'keep';
   const on = what === 'share' || what === 'hide';
-  const answer: unknown = await (type === 'file'
-    ? own
-      ? client.shareEdition(id, on, mark)
-      : client.hideEdition(id, on, mark)
-    : own
-      ? client.shareDerived(id, on, mark)
-      : client.hideDerived(id, on, mark));
-  const { data } = SAID[type].safeParse(answer);
-  if (data?.id !== id || !!(own ? data.shared : data.hidden) !== on) throw notCarrel();
-  return { hiddenByOwner: data.hiddenByOwner };
+  if (type === 'file')
+    return own ? client.shareEdition(id, on, mark) : client.hideEdition(id, on, mark);
+  return own ? client.shareDerived(id, on, mark) : client.hideDerived(id, on, mark);
 }
 
 /** The refusal to take the only file that others can open out of a shared book. */

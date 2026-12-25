@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import type { BookSummary } from '@carrel/shared';
 import { authorLine, plural } from '../lib/format';
+import { useListSays } from '../lib/how-sure';
 import { Dialog } from './Dialog';
 
 /** What is selected, by title, also what a search or a filter has put out of sight. */
@@ -16,6 +17,7 @@ export function SelectedBooks({
   onRemove: (id: string) => void;
   onClose: () => void;
 }) {
+  const says = useListSays();
   return (
     <Dialog
       open
@@ -41,7 +43,7 @@ export function SelectedBooks({
             <span className="grow">
               <span className="truncate text-body">{b.title}</span>
               <span className="truncate text-caption text-text-muted">
-                {[authorLine(b.authors), onlyMine && !b.shared && 'Only you see it']
+                {[authorLine(b.authors), onlyMine && !b.shared && says(b) && 'Only you see it']
                   .filter(Boolean)
                   .join(' · ')}
               </span>

@@ -1,8 +1,15 @@
-import { editionAddedLine, type BookSummary, type Edition, type SeenBy } from '@carrel/client';
+import {
+  editionAddedLine,
+  inWords,
+  type Answer,
+  type BookSummary,
+  type Edition,
+  type SeenBy,
+  type Sure,
+} from '@carrel/client';
 import { View } from 'react-native';
 
 import { useHome } from '@/api/library';
-import { inWords, type Answer, type Sure } from '@/offline/heard';
 import { useHowSure, useLibraryView } from '@/offline/hooks';
 import { useTheme } from '@/theme/ThemeProvider';
 

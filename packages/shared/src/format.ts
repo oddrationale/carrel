@@ -174,17 +174,26 @@ export function isReadableDerived(item: { kind: string; format: string }): boole
   );
 }
 
-const fold = (s: string) =>
-  s.normalize('NFD').replace(/\p{M}/gu, '').replace(/[’']/g, '').toLowerCase();
+/** As people type it: without accents and apostrophes, and with "Moby-Dick" and "Austen, Jane" as two words. */
+export const fold = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[’']/g, '')
+    .replace(/[-‐-―.,:;\s]+/g, ' ')
+    .toLowerCase()
+    .trim();
+
+/** The words typed, to look for in what `fold` made of a text. */
+export const wordsOf = (typed: string) => fold(typed).split(' ').filter(Boolean);
 
 /** Whether every word typed is in the book's title or authors (for picking a book from a list). */
 export function matchesBook(
   book: { title: string; authors: { name: string }[] },
   typed: string,
 ): boolean {
-  const words = fold(typed).split(/\s+/).filter(Boolean);
   const text = fold([book.title, ...book.authors.map((a) => a.name)].join(' '));
-  return words.every((w) => text.includes(w));
+  return wordsOf(typed).every((w) => text.includes(w));
 }
 
 /**
@@ -232,3 +241,8 @@ export const onlyTheirsLine = (
     ? `${name} also has 1 file (${size}) that only they can open, in a book that stays. It’s deleted for good too.`
     : `${name} also has ${only.files} files (${size}) that only they can open, in books that stay. Those are deleted for good too.`;
 };
+
+/** The line both apps end their settings with. The version is shown as it is, "0.16.0" in full. */
+export function aboutLine(version: string | undefined): string {
+  return `${version ? `Carrel ${version}` : 'Carrel'} · open source, MIT licence`;
+}

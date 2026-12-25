@@ -38,6 +38,50 @@ describe('createClient', () => {
     }
   });
 
+  it('takes nothing for an answer that isn’t Carrel’s, once it knows that its server says its level', async () => {
+    const error = (code: string) => JSON.stringify({ error: { code, message: 'No.' } });
+    // A proxy, the page of a hotel's Wi-Fi, and what looks like Carrel's own.
+    const foreign: [number, string][] = [
+      [200, '<html>Sign in to this Wi-Fi</html>'],
+      [200, '{"ok":true}'],
+      [204, ''],
+      [404, '404 page not found'],
+      [401, error('unauthorized')],
+      [404, error('not_found')],
+      [426, error('app_too_old')],
+      [502, 'Bad Gateway'],
+    ];
+    for (const [status, body] of foreign) {
+      const heard: string[] = [];
+      let level: number | undefined = API_LEVEL;
+      const opts = {
+        baseUrl: '',
+        fetch: async () =>
+          level === undefined
+            ? new Response(body || null, { status, headers: { Date: new Date(0).toUTCString() } })
+            : new Response('{}', { headers: { [API_LEVEL_HEADER]: String(level) } }),
+        onUnauthorized: () => void heard.push('signed out'),
+        onTooOld: () => void heard.push('too old'),
+        onServerTime: () => void heard.push('time'),
+      };
+      const none = { status: 0, code: 'network_error' };
+      const what = `${status} ${body}`;
+      const api = createClient(opts);
+      await api.me();
+      level = undefined;
+      await expect(api.me(), what).rejects.toMatchObject(none);
+      // Also the first one, when that is known already.
+      await expect(createClient({ ...opts, saysLevel: true }).me(), what).rejects.toMatchObject(
+        none,
+      );
+      expect(heard, what).toEqual([]);
+    }
+    // A server from before 0.4.0 never says it.
+    const old = createClient({ baseUrl: '', fetch: server(200, { ok: true }).fetch });
+    expect(await old.me()).toEqual({ ok: true });
+    expect(await old.me()).toEqual({ ok: true });
+  });
+
   it('sends the preview’s mark with a change that was agreed to', async () => {
     const s = server(200, {});
     const api = createClient({ baseUrl: 'http://carrel.test', fetch: s.fetch });

@@ -23,7 +23,9 @@ export function MenuButton({
   useEffect(() => {
     if (!open) return;
     const items = () =>
-      Array.from(wrap.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+      Array.from(
+        wrap.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [],
+      );
     items()[0]?.focus();
     const onDoc = (e: MouseEvent) => {
       if (!wrap.current?.contains(e.target as Node)) setOpen(false);

@@ -25,6 +25,7 @@ import {
 } from '@carrel/shared';
 import { useShareChoice } from '../lib/share-choice';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { howSure } from '../lib/how-sure';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
@@ -385,7 +386,10 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
     e instanceof ApiError && (e.code === 'settled' || e.status === 404);
   const act = useMutation({
     mutationFn: (action: 'merge' | 'dismiss') =>
-      api.resolveNeedsALook(item.id, action, action === 'merge' && share),
+      howSure.change(
+        action === 'merge' ? [item.bookId ?? '', item.candidateBookId ?? ''] : [],
+        () => api.resolveNeedsALook(item.id, action, action === 'merge' && share),
+      ),
     onSuccess: (_r, action) => {
       setAsking(null);
       refresh();

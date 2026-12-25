@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useRouter } from '@tanstack/react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   Check,
@@ -27,12 +27,16 @@ import {
   X,
 } from 'lucide-react';
 import {
+  changedSince,
   changeWhoSees,
+  inWords,
   isLastShared,
   LAST_SHARED,
   LAST_SHARED_LEAVES,
   nobodyElseSees,
+  NOT_KNOWN,
   showingOne,
+  wasRefused,
 } from '@carrel/client';
 import {
   allShelves,
@@ -67,6 +71,7 @@ import {
 } from '@carrel/shared';
 import { ShelfChoices } from '../components/ShelfChoices';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
+import { howSure, useHowSure } from '../lib/how-sure';
 import { useShareChoice } from '../lib/share-choice';
 import { Cover } from '../components/Cover';
 import { AddFileDialog } from '../components/AddFileDialog';
@@ -171,10 +176,20 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf' | 'move' | 'share'>(null);
   const mine = canChangeBook(book);
   const home = useQuery(libraryHomeOptions);
-  const onlyYou = !book.shared && !!home.data?.hasOtherPeople;
-  const shared = book.sharedBy
+  const sure = useHowSure()(book.id, [book]);
+  /** Who sees the book: someone else's is theirs to change, and one's own is as sure as the last answer. */
+  const seenBy = book.sharedBy
     ? sharedLine(book)
-    : book.shared && 'You share this with everyone here';
+    : !book.shared && !home.data?.hasOtherPeople
+      ? undefined
+      : sure === 'now'
+        ? book.shared
+          ? 'You share this with everyone here'
+          : 'Only you see this book'
+        : sure === 'kept'
+          ? inWords(book.shared ? 'Shared with everyone here' : 'Only you', sure)
+          : 'Who sees this isn’t known until your server answers';
+  const SeenBy = book.sharedBy || book.shared || sure === 'unknown' ? Users : Lock;
   const description = useMemo(
     () => (book.description ? stripHtml(book.description) : ''),
     [book.description],
@@ -197,6 +212,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
                   <button
                     role="menuitem"
                     type="button"
+                    disabled={sure !== 'now'}
                     onClick={() => (close(), setDialog('share'))}
                     data-testid="share-book"
                   >
@@ -269,15 +285,9 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
             )}
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-muted">
-            {shared && (
+            {seenBy && (
               <span className="inline-flex items-center gap-1.5" data-testid="book-sharing">
-                <Users size={17} strokeWidth={1.75} className="flex-none" /> {shared}
-              </span>
-            )}
-            {onlyYou && (
-              <span className="inline-flex items-center gap-1.5" data-testid="book-sharing">
-                <Lock size={17} strokeWidth={1.75} className="flex-none" aria-hidden /> Only you see
-                this book
+                <SeenBy size={17} strokeWidth={1.75} className="flex-none" aria-hidden /> {seenBy}
               </span>
             )}
             {book.readAlong && (
@@ -616,7 +626,7 @@ function NotesRow({ book }: { book: BookDetail }) {
         </span>
         <span className="grow !flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <span className="text-body">Notes and highlights</span>
-          <WhoSees book={book} seen={ONLY_YOU} />
+          <WhoSees book={book} seen={ONLY_YOU} always />
         </span>
         <span className="trail">
           None yet
@@ -676,6 +686,9 @@ function FormatsSection({
     </section>
   );
 }
+
+/** Asking who would see a file, and changing it. */
+const WHO_SEES = ['who-sees'];
 
 function EditionFormat({
   book,
@@ -753,7 +766,13 @@ function EditionFormat({
   });
   const companion = !own.includes(edition);
   const can = canChangeEdition(book, edition);
-  const added = editionAddedLine(book, edition);
+  const sure = useHowSure()(book.id, [book]) === 'now';
+  // (That someone hid it is only said when it is sure how it is now.)
+  const added = sure
+    ? editionAddedLine(book, edition)
+    : edition.addedBy
+      ? `Added by ${edition.addedBy.name}`
+      : edition.yours && 'You added this';
   const sharing = editionSharing(book, edition);
   /** What came with a shared book, or was shared on one */
   const seenByOthers = edition.yours
@@ -764,7 +783,10 @@ function EditionFormat({
   /** Before others get to see the file, they are asked, with what the others will see. */
   const [showing, setShowing] = useState<'share' | 'show' | null>(null);
   const [changed, setChanged] = useState(false);
+  /** One change at a time: so nothing about one file comes over the question about another. */
+  const busy = useIsMutating({ mutationKey: WHO_SEES }) > 0;
   const changeSharing = useMutation({
+    mutationKey: WHO_SEES,
     mutationFn: ({
       what,
       agreed,
@@ -772,7 +794,10 @@ function EditionFormat({
       what: EditionSharing;
       /** What the server said it would do, when it was looked at first */
       agreed?: PreviewResponse;
-    }) => changeWhoSees(api, { type: 'file', id: edition.id }, what, agreed?.mark),
+    }) =>
+      howSure.change([book.id], () =>
+        changeWhoSees(api, { type: 'file', id: edition.id }, what, agreed?.mark),
+      ),
     onSuccess: (now, { what, agreed }) => {
       setShowing(null);
       const effects = agreed?.effects;
@@ -787,7 +812,7 @@ function EditionFormat({
     },
     onError: (e, { what }) => {
       // It's something else by now: it's asked, as things are.
-      if (e instanceof ApiError && e.code === 'changed') {
+      if (changedSince(e)) {
         setChanged(true);
         if (what === 'share' || what === 'show') setShowing(what);
         return void qc.invalidateQueries({ queryKey: ['preview'] });
@@ -795,12 +820,13 @@ function EditionFormat({
       // (Closed first: a snackbar isn't drawn over a dialog.)
       setShowing(null);
       if (isLastShared(e)) setOnlyOne(LAST_SHARED);
-      else say(errorMessage(e));
+      else say(wasRefused(e) ? errorMessage(e) : NOT_KNOWN);
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
   });
   // This page may be an old one, so whether anyone else gets to see the file is asked of the server each time.
   const lookFirst = useMutation({
+    mutationKey: WHO_SEES,
     mutationFn: (what: 'share' | 'show') =>
       api.previewChange(showingOne({ type: 'file', id: edition.id }, what)),
     onSuccess: (agreed, what) => {
@@ -833,11 +859,10 @@ function EditionFormat({
   });
   const [asking, setAsking] = useState(false);
   const separate = useMutation({
-    mutationFn: () => api.separateEdition(edition.id),
+    mutationFn: () => howSure.change([book.id], () => api.separateEdition(edition.id)),
     onSuccess: (made) => {
       setAsking(false);
       if (audio.getSnapshot().editionId === edition.id) audio.close();
-      void qc.invalidateQueries({ queryKey: ['library'] });
       say(
         `“${made.title}” is a book of its own now.${seenByOthers ? ' Only you see it.' : ''}`,
         'Open',
@@ -852,6 +877,7 @@ function EditionFormat({
       if (isLastShared(e)) setOnlyOne(LAST_SHARED_LEAVES);
       else say(errorMessage(e));
     },
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
   });
   const openIt = () => {
     if (edition.kind === 'ebook')
@@ -993,6 +1019,7 @@ function EditionFormat({
                 <button
                   role="menuitem"
                   type="button"
+                  disabled={busy || !sure}
                   onClick={() => (close(), chooseWhoSees(sharing))}
                   data-testid="change-who-sees"
                 >
@@ -1235,12 +1262,13 @@ function StudySection({ book }: { book: BookDetail }) {
     mutationFn: (picked: BookSummary[]) => {
       const bookIds = picked.map((b) => b.id);
       const share = !!book.shared && tick.isFor(bookIds, book.id);
-      return api.moveIntoBook(book.id, { bookIds, ...(share ? { share } : {}) });
+      return howSure.change([book.id, ...bookIds], () =>
+        api.moveIntoBook(book.id, { bookIds, ...(share ? { share } : {}) }),
+      );
     },
     onSuccess: (_b, picked) => {
       if (picked.some((b) => b.id === audio.getSnapshot().book?.id)) audio.close();
       closeAdding();
-      void qc.invalidateQueries({ queryKey: ['library'] });
       say(
         picked.length === 1
           ? `“${picked[0].title}” is under Study now.`
@@ -1248,6 +1276,7 @@ function StudySection({ book }: { book: BookDetail }) {
       );
     },
     onError: (e) => say(errorMessage(e)),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
   });
   return (
     <section aria-labelledby="study-h" className="flex flex-col gap-2">
@@ -1282,7 +1311,7 @@ function StudySection({ book }: { book: BookDetail }) {
           </span>
           <span className="grow !flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <span className="text-body">Flashcards</span>
-            <WhoSees book={book} seen={ONLY_YOU} />
+            <WhoSees book={book} seen={ONLY_YOU} always />
           </span>
           <span className="trail">
             {book.deck.total === 0
@@ -1371,21 +1400,23 @@ function MoveIntoDialog({
   const close = () => (setInto(null), tick.clear(), onClose());
   const move = useMutation({
     mutationFn: (target: BookSummary) =>
-      api.moveIntoBook(target.id, {
-        bookIds: [book.id],
-        as,
-        ...(target.shared && tick.isFor([book.id], target.id) ? { share: true } : {}),
-      }),
+      howSure.change([target.id, book.id], () =>
+        api.moveIntoBook(target.id, {
+          bookIds: [book.id],
+          as,
+          ...(target.shared && tick.isFor([book.id], target.id) ? { share: true } : {}),
+        }),
+      ),
     onSuccess: async (_b, target) => {
       if (audio.getSnapshot().book?.id === book.id) audio.close();
       close();
       // This page is of a book that isn't one any more.
       await navigate({ to: '/books/$bookId', params: { bookId: target.id }, replace: true });
       qc.removeQueries({ queryKey: qk.book(book.id) });
-      void qc.invalidateQueries({ queryKey: ['library'] });
       say(`Moved into “${target.title}”.`);
     },
     onError: (e) => say(errorMessage(e)),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['library'] }),
   });
   return (
     <>

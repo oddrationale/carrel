@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import type { AudioResponse, BookDetail, CarrelClient } from '@carrel/client';
+import {
+  API_LEVEL,
+  API_LEVEL_HEADER,
+  type AudioResponse,
+  type BookDetail,
+  type CarrelClient,
+} from '@carrel/client';
 import { later } from '../../mobile/src/lib/later';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk, type FolderDisk } from './folder-disk';
@@ -233,9 +239,12 @@ function deferred<T>() {
 
 let connected = true;
 let status = 200;
+/** What the server itself says. Without this header it is from something in between. */
+const carrels = { headers: { [API_LEVEL_HEADER]: String(API_LEVEL) } };
+let between: ResponseInit | undefined;
 const head = vi.fn(async (_url: string, _init: RequestInit) => {
   if (!connected) throw new TypeError('offline');
-  return new Response(null, { status });
+  return new Response(null, between ?? { status, ...carrels });
 });
 
 beforeEach(() => {
@@ -247,6 +256,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-06-01T08:00:00Z'));
   connected = true;
   status = 200;
+  between = undefined;
   head.mockClear();
   vi.stubGlobal('fetch', head);
 });
@@ -1183,7 +1193,7 @@ describe('a dropped connection', () => {
           if (stage.endsWith('progress')) reconcile.mockImplementationOnce(() => place.promise);
           if (stage === 'file probe') head.mockImplementationOnce(() => response.promise);
           if (stage === 'link renewal')
-            head.mockResolvedValueOnce(new Response(null, { status: 401 }));
+            head.mockResolvedValueOnce(new Response(null, { status: 401, ...carrels }));
           const t = await listening({ autoplay: action !== 'play', beforeReconnect: reconcile });
           if (stage === 'link renewal') t.server('waits');
           if (stage === 'native progress') {
@@ -1203,7 +1213,7 @@ describe('a dropped connection', () => {
           if (action === 'close') t.player.unload();
           // A seek makes the old answer obsolete, even if it carries a server place.
           place.resolve(action === 'seek' ? 100_000 : undefined);
-          response.resolve(new Response(null, { status: 200 }));
+          response.resolve(new Response(null, { status: 200, ...carrels }));
           await t.arrive();
           if (action === 'close') expect(t.player.getState().idle).toBe(true);
           else if (action === 'seek') expect(t.player.getState().positionMs).toBe(200_000);
@@ -1407,6 +1417,26 @@ describe('a dropped connection', () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(head).toHaveBeenCalledTimes(2);
     expect(u.player.getState().error).toBe('Sign in again to keep listening.');
+  });
+
+  it.each([
+    ['a proxy’s 404', { status: 404 }],
+    ['a proxy’s 401', { status: 401 }],
+    ['the sign-in page of a Wi-Fi', { headers: { 'Content-Type': 'text/html' } }],
+  ])('keeps trying after %s, and goes on when the server answers', async (_, answer) => {
+    const t = await listening({ renew: false });
+    const place = t.player.getState().positionMs;
+    between = answer;
+    t.first.disconnect();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(head.mock.calls.length).toBeGreaterThan(1);
+    expect(t.player.getState()).toMatchObject({ error: null, reconnecting: true });
+    between = undefined;
+    await vi.advanceTimersByTimeAsync(20_000);
+    await t.arrive();
+    expect(t.latest()).not.toBe(t.first);
+    expect(t.latest().playing).toBe(true);
+    expect(t.player.getState().positionMs).toBe(place);
   });
 
   it('plays an on-device file without asking the server', async () => {

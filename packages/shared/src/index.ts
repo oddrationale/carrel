@@ -4,6 +4,7 @@ export {
   formatInterval,
   pct,
   formatDurationLabel,
+  aboutLine,
   hasRetention,
   isAiMade,
   provenanceLine,
@@ -37,6 +38,7 @@ export {
   type LibraryLists,
   type ListedBooks,
   type OpenedAt,
+  type SearchedPart,
 } from './library-lists.js';
 export * from './book-line.js';
 export * from './libraries.js';

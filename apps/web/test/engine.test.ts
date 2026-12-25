@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { API_LEVEL, API_LEVEL_HEADER } from '@carrel/client';
 import type { Progress, PutProgressRequest } from '@carrel/shared';
 
 /** Enough of an <audio> element for the engine: the test moves its clock. */
@@ -104,9 +105,14 @@ let online: boolean;
 let reachable: boolean;
 let head: number;
 let remote: Progress | null;
+/** What the server itself says. Without this header it is from something in between. */
+const carrels = { headers: { [API_LEVEL_HEADER]: String(API_LEVEL) } };
+/** Answers in the server's place */
+let between: (() => Response) | undefined;
 const request = vi.fn(async (_url: string, init: RequestInit = {}) => {
   if (!reachable) throw new TypeError('offline');
-  if (init.method === 'HEAD') return new Response(null, { status: head });
+  if (between) return between();
+  if (init.method === 'HEAD') return new Response(null, { status: head, ...carrels });
   if (init.method === 'PUT') {
     const body = JSON.parse(init.body as string) as PutProgressRequest;
     if (!remote || body.clientUpdatedAt >= remote.updatedAt) {
@@ -120,7 +126,7 @@ const request = vi.fn(async (_url: string, init: RequestInit = {}) => {
       };
     }
   }
-  return Response.json(remote);
+  return Response.json(remote, carrels);
 });
 const puts = () => request.mock.calls.filter(([, init]) => init?.method === 'PUT');
 const probes = () => request.mock.calls.filter(([, init]) => init?.method === 'HEAD');
@@ -135,6 +141,7 @@ async function start(userAgent: string) {
   remote = null;
   reachable = online = true;
   head = 200;
+  between = undefined;
   const store = new Map<string, string>();
   doc = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' });
   handlers = new Map();
@@ -477,9 +484,29 @@ describe('the place', () => {
       expect(puts()[1][1]?.keepalive).toBe(true);
       expect(remote?.locator.audioMs).toBe(25_000);
     } finally {
-      finish(Response.json(null));
+      finish(Response.json(null, carrels));
       await old;
     }
+  });
+
+  const foreign: [string, () => Response][] = [
+    ['a proxy’s 404', () => new Response('404 page not found', { status: 404 })],
+    ['a proxy’s 401', () => new Response(null, { status: 401 })],
+    ['the sign-in page of a Wi-Fi', () => new Response('<html>', { status: 200 })],
+    ['an answer that looks like a place', () => Response.json(null)],
+  ];
+  it.each(foreign)('keeps the place waiting after %s', async (_, answer) => {
+    vi.useFakeTimers();
+    const audio = await start(ANDROID);
+    current(audio).at(20);
+    between = answer;
+    await audio.save(true);
+    expect(puts()).toHaveLength(1);
+    expect(remote).toBeNull();
+    expect(audio.getSnapshot().error).toBeFalsy();
+    between = undefined;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(remote?.locator.audioMs).toBe(20_000);
   });
 
   it('retries the next account’s save without carrying an offline seek through sign-out', async () => {
@@ -667,6 +694,23 @@ describe('a dropped stream', () => {
           ? 'Sign in again to keep listening.'
           : 'This part of the audiobook couldn’t be played.',
     });
+  });
+
+  it.each([401, 404])('keeps retrying when a proxy says %i', async (status) => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(24);
+    between = () => new Response(null, { status });
+    el.fail(4);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(probes().length).toBeGreaterThan(1);
+    expect(audio.getSnapshot()).toMatchObject({ waiting: true, reconnecting: true });
+    between = undefined;
+    reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.currentTime).toBe(24);
+    expect(el.paused).toBe(false);
+    expect(remote?.locator.audioMs).toBe(24_000);
   });
 
   it('lets Play try again after the wait runs out', async () => {

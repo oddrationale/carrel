@@ -27,8 +27,8 @@ data class Next(val entry: Entry, val item: Item)
  * and every change here exclude each other. So once `remove`, `clear` or `end` has returned, nothing of what was
  * going on before is written any more.
  *
- * What was cancelled is in a second file, and the phone can go off between the two. A book that is in both is
- * cancelled. So a cancel is written before the list, and leaves only once the list on the phone is without the book.
+ * What was cancelled is written down apart from the list, and the phone can go off between the two. A book that is
+ * in both is cancelled. So a cancel is written before the list, and leaves only once the list is without the book.
  * Only when someone asks for that book again it leaves first. `onStored`: one of the two was changed (for tests).
  */
 class Queue(private val file: File, private val onStored: () -> Unit = {}) {
@@ -42,8 +42,6 @@ class Queue(private val file: File, private val onStored: () -> Unit = {}) {
   /** Which run of the job is at work, and whether one is. An older one may not write. */
   private var run = 0
   private var running = false
-  /** Whether nothing is in the list on the phone that isn't here any more. */
-  private var isSaved = true
 
   init {
     read()
@@ -70,14 +68,13 @@ class Queue(private val file: File, private val onStored: () -> Unit = {}) {
     val old = results.remove(entry.id)
     try {
       // (They want it after all. First this: with both on the phone, the cancel is what counts.)
-      if (owner?.let { cancelled.remove(it, entry.id) } == false) throw IOException("It can't be written.")
+      owner?.let { cancelled.remove(it, entry.id) }
       write()
       return true
     } catch (_: IOException) {
       entries.clear()
       entries.addAll(before)
       if (old != null) results[entry.id] = old
-      saveList()
       return false
     }
   }
@@ -86,7 +83,7 @@ class Queue(private val file: File, private val onStored: () -> Unit = {}) {
   fun remove(id: String) {
     val had = entries.removeAll { it.id == id }
     if (results.remove(id) != null || had) writeAnyhow()
-    uncancel(id)
+    owner?.let { cancelled.remove(it, id) }
   }
 
   /** Someone tapped Cancel in the notification. The app can be closed, so what has come goes here. */
@@ -96,18 +93,12 @@ class Queue(private val file: File, private val onStored: () -> Unit = {}) {
     entries.remove(entry)
     owner?.let { cancelled.add(it, id) }
     for (item in entry.items) File(item.part).delete()
-    // (On a full phone there can be room for it only now.)
-    cancelled.save()
     writeAnyhow()
     return true
   }
 
   /** They have signed out, and nothing of theirs stays. */
-  @Synchronized
-  fun forget(person: String) {
-    saveList()
-    cancelled.forget(person)
-  }
+  @Synchronized fun forget(person: String) = cancelled.forget(person)
 
   /** (What was cancelled stays until the app has heard it, also when the sign-in has ended by then.) */
   @Synchronized
@@ -118,26 +109,17 @@ class Queue(private val file: File, private val onStored: () -> Unit = {}) {
     server = null
     run++
     running = false
-    isSaved = false
-    if (!deleteList()) writeAnyhow()
+    if (file.exists() && !file.delete()) writeAnyhow() else onStored()
   }
 
   /** Why these stopped. Told until `heard`. */
   @Synchronized
-  fun results(): Map<String, String> {
-    cancelled.save()
-    return results + cancelled.of(owner).associateWith { "cancelled" }
-  }
+  fun results(): Map<String, String> = results + cancelled.of(owner).associateWith { "cancelled" }
 
   @Synchronized
   fun heard(id: String) {
     if (results.remove(id) != null) writeAnyhow()
-    uncancel(id)
-  }
-
-  /** (If the list can't be put right, the cancel stays, and is told again.) */
-  private fun uncancel(id: String) {
-    if (saveList()) owner?.let { cancelled.remove(it, id) }
+    owner?.let { cancelled.remove(it, id) }
   }
 
   @Synchronized fun ids(): List<String> = entries.map { it.id }
@@ -266,7 +248,6 @@ class Queue(private val file: File, private val onStored: () -> Unit = {}) {
         .put("entries", JSONArray(entries.map(::jsonOf)))
         .put("results", JSONObject(results.toMap()))
     writeWhole(file, all.toString())
-    isSaved = true
     onStored()
   }
 
@@ -275,26 +256,12 @@ class Queue(private val file: File, private val onStored: () -> Unit = {}) {
    * fetched until the app is opened, which knows what is missing.
    */
   private fun writeAnyhow() {
-    isSaved = false
     try {
       write()
     } catch (_: IOException) {
-      deleteList()
+      file.delete()
+      onStored()
     }
-  }
-
-  private fun deleteList(): Boolean {
-    val was = file.exists()
-    if (was && !file.delete()) return false
-    isSaved = true
-    if (was) onStored()
-    return true
-  }
-
-  /** Again, if it couldn't be done before. */
-  private fun saveList(): Boolean {
-    if (!isSaved) writeAnyhow()
-    return isSaved
   }
 
   companion object {

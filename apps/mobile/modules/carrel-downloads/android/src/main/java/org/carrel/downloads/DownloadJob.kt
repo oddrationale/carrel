@@ -332,7 +332,7 @@ class DownloadJob : JobService() {
     const val CHANNEL = "downloads"
     const val NOTIFICATION = 286
     const val TELL_MS = 500L
-    const val SHOW_MS = 3_000L
+    const val SHOW_MS = 10_000L
     const val RETRY_MS = 5_000L
     const val RETRY_MAX_MS = 60_000L
     /** Without a byte for this long, the phone may rest. Android starts the job again after a while. */

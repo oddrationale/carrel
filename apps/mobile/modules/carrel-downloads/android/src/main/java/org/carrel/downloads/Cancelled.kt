@@ -3,72 +3,34 @@ package org.carrel.downloads
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * What people cancelled in the notification, until the app has written that down. By person, with nothing else about
  * them, so it can stay when their sign-in goes: without it the app would ask for the book again. (Not by server. The
  * same one can have another address by now, and a person's number is only theirs.)
+ *
+ * Each is an empty file with both numbers as its name. A full phone still takes that, but nothing with something in
+ * it: the room of the partial file that a cancel deletes isn't there at once.
  */
-class Cancelled(private val file: File, private val onStored: () -> Unit = {}) {
-  private val all = mutableMapOf<String, MutableSet<String>>()
-  private var isSaved = true
-
-  init {
-    try {
-      val told = JSONObject(file.readText())
-      for (person in told.keys()) {
-        val list = told.getJSONArray(person)
-        all[person] = (0 until list.length()).mapTo(mutableSetOf()) { list.getString(it) }
-      }
-    } catch (_: Exception) {
-      // Nothing yet.
-      all.clear()
-    }
-  }
-
-  fun of(person: String?): Set<String> = all[person]?.toSet().orEmpty()
+class Cancelled(private val folder: File, private val onStored: () -> Unit = {}) {
+  fun of(person: String?): Set<String> =
+    folder.list().orEmpty().filter { it.startsWith("$person ") }.mapTo(mutableSetOf()) { it.substringAfter(' ') }
 
   fun add(person: String, id: String) {
-    if (all.getOrPut(person) { mutableSetOf() }.add(id)) isSaved = false
-    save()
-  }
-
-  /** Returns whether it is gone from the phone as well. */
-  fun remove(person: String, id: String): Boolean {
-    val theirs = all[person]
-    if (theirs != null && theirs.remove(id)) {
-      if (theirs.isEmpty()) all.remove(person)
-      isSaved = false
-    }
-    save()
-    return isSaved
-  }
-
-  fun forget(person: String) {
-    if (all.remove(person) == null) return
-    isSaved = false
-    save()
-  }
-
-  /** Again, if it couldn't be written before: the phone was full. */
-  fun save() {
-    if (isSaved) return
-    if (all.isEmpty()) {
-      val was = file.exists()
-      isSaved = !was || file.delete()
-      if (was && isSaved) onStored()
-      return
-    }
     try {
-      writeWhole(file, JSONObject(all.mapValues { JSONArray(it.value) }).toString())
-      isSaved = true
+      folder.mkdirs()
+      FileOutputStream(File(folder, "$person $id")).use { it.fd.sync() }
+      onStored()
     } catch (_: IOException) {
-      return // Later.
+      // Then the app asks for it again.
     }
-    onStored()
   }
+
+  fun remove(person: String, id: String) {
+    if (File(folder, "$person $id").delete()) onStored()
+  }
+
+  fun forget(person: String) = of(person).forEach { remove(person, it) }
 }
 
 /** All of it, or what was there before. */

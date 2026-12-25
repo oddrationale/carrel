@@ -1,13 +1,18 @@
 package org.carrel.downloads
 
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONObject
 
-/** For src/offline/carrier.ts. Before Android 14 `isAvailable` is false, and nothing else may be called. */
+/**
+ * For src/offline/carrier.ts. Before Android 14 `isAvailable` is false, and then only `network` may be called. `stay`
+ * and `leave` are for sending files (#116) and not used yet.
+ */
 class DownloadsModule : Module() {
   @get:RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
   private val carrier
@@ -15,10 +20,20 @@ class DownloadsModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("CarrelDownloads")
-    Events("change")
+    Events("change", "stopped")
 
     Constant("isAvailable") {
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    }
+
+    /** What the app uses now. Null: nothing. Metered: it can cost something, as mobile data does and some Wi-Fi. */
+    Function("network") {
+      appContext.reactContext?.let(Wifi::ofApp)?.let {
+        mapOf(
+          "isOnlyWifi" to Wifi.isOnly(it),
+          "isMetered" to !it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+        )
+      }
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -49,9 +64,18 @@ class DownloadsModule : Module() {
           "results" to carrier.queue.results(),
         )
       }
-      Function("isOnWifi") { appContext.reactContext?.let { Carrier.isOnWifi(it) } ?: false }
-      Function("isMixed") { appContext.reactContext?.let { Carrier.isMixed(it) } ?: false }
+      Function("isOnWifi") { appContext.reactContext?.let(Wifi::ofApp)?.let(Wifi::isOnly) ?: false }
+      Function("isMixed") { appContext.reactContext?.let(Wifi::ofApp)?.let(Wifi::isMixed) ?: false }
       Property("wifiOnly").get { carrier.wifiOnly }.set { value: Boolean -> carrier.wifiOnly = value }
+
+      OnStartObserving("stopped") { Stay.onStop = { sendEvent("stopped") } }
+      OnStopObserving("stopped") { Stay.onStop = null }
+      /** Again to say something else. `percent` below 0: nobody knows. */
+      AsyncFunction("stay") { title: String, text: String, percent: Int, link: String ->
+          Stay.stay(requireNotNull(appContext.reactContext), Says(title, text, percent, link))
+        }
+        .runOnQueue(Queues.MAIN)
+      AsyncFunction("leave") { appContext.reactContext?.let { Stay.leave(it) } }.runOnQueue(Queues.MAIN)
     }
   }
 

@@ -1,5 +1,7 @@
 package org.carrel.downloads
 
+import android.content.Context
+import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkCapabilities.TRANSPORT_CELLULAR
 import android.net.NetworkCapabilities.TRANSPORT_ETHERNET
@@ -20,4 +22,10 @@ object Wifi {
   fun isOnly(network: NetworkCapabilities) = isOnly(network::hasTransport)
 
   fun isMixed(network: NetworkCapabilities) = isMixed(network::hasTransport)
+
+  /** What the app itself uses now. */
+  fun ofApp(context: Context): NetworkCapabilities? {
+    val networks = context.getSystemService(ConnectivityManager::class.java)
+    return networks.getNetworkCapabilities(networks.activeNetwork)
+  }
 }

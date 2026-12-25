@@ -11,6 +11,10 @@ On older phones, and in an app without this module, `src/offline/downloads.ts` f
 - `Vault.kt` keeps the sign-in while there is something to fetch, sealed with a key that stays in the phone's keystore.
 - `DownloadJob.kt` is the job with its notification, `Carrier.kt` schedules it, `DownloadsModule.kt` is for JavaScript.
 
+Not used yet, and there so that the app can bring the rest over the air: `network()` says on every Android whether
+the app is on Wi-Fi only and whether that is metered; `stay` and `leave` (`StayJob.kt`) keep the app going in the
+background, with a notification, while it sends a file (#116).
+
 `Fetcher` and `Queue` need no Android. Their tests run on the computer, after `expo prebuild`:
 
     cd apps/mobile/android && ../scripts/gradle.sh :carrel-downloads:testDebugUnitTest

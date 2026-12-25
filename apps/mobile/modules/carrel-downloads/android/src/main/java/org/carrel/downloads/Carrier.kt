@@ -182,16 +182,6 @@ class Carrier private constructor(private val context: Context) {
     private const val WIFI_ONLY = "wifiOnly"
     @Volatile private var only: Carrier? = null
 
-    /** Whether the app itself is on Wi-Fi now, and nothing else. */
-    fun isOnWifi(context: Context) = ofApp(context)?.let(Wifi::isOnly) ?: false
-
-    fun isMixed(context: Context) = ofApp(context)?.let(Wifi::isMixed) ?: false
-
-    private fun ofApp(context: Context): NetworkCapabilities? {
-      val networks = context.getSystemService(ConnectivityManager::class.java)
-      return networks.getNetworkCapabilities(networks.activeNetwork)
-    }
-
     fun of(context: Context): Carrier =
       only
         ?: synchronized(this) {

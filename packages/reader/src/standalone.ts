@@ -53,6 +53,7 @@ type Command = { v?: number } & (
   | { type: 'setFontSize'; size?: number; fontSize?: number }
   | { type: 'setFlow'; flow: ReaderFlow }
   | { type: 'clearSelection' }
+  | { type: 'flush' }
   | { type: 'goToFirstMatch'; href: string; phrase?: string; q?: string }
   | { type: 'highlightPhrase'; text: string }
   | { type: 'nextSection' }
@@ -80,6 +81,7 @@ const COMMANDS = new Set([
   'setFontSize',
   'setFlow',
   'clearSelection',
+  'flush',
   'goToFirstMatch',
   'highlightPhrase',
   'nextSection',
@@ -285,6 +287,9 @@ if (srcParam && !src) {
         break;
       case 'clearSelection':
         reader.clearSelection();
+        break;
+      case 'flush':
+        reader.flush();
         break;
       case 'goToFirstMatch': {
         const href = cmd.href;

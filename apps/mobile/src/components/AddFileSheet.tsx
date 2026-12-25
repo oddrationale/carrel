@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { useInvalidateLibrary } from '@/api/queries';
+import { useAwake } from '@/lib/awake';
 import { bytes } from '@/lib/format';
 import { CANT_OPEN, pickFiles, sendFromPhone, uploadsTo, type PhoneFile } from '@/lib/uploads';
 import { useSession } from '@/session/SessionProvider';
@@ -40,6 +41,7 @@ export function AddFileSheet({ book, onClose }: { book: BookDetail; onClose: () 
   );
   useEffect(() => adder.cancel, [adder]);
   const busy = fraction !== undefined;
+  useAwake(busy);
   const choose = () =>
     void pickFiles().then(adder.choose, () => {
       onClose();

@@ -10,7 +10,6 @@ import {
   usePathname,
 } from 'expo-router';
 import { sawPage } from '@carrel/client';
-import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef } from 'react';
@@ -23,12 +22,12 @@ import { setOnListenedElsewhere, setOnProgressSaved, stopStreaming } from '@/aud
 import { BookSelectionProvider } from '@/components/BookSelection';
 import { UpdateNeeded } from '@/components/UpdateNeeded';
 import { WhoSeesProvider } from '@/components/WhoSeesSheet';
-import { sender, useSending } from '@/lib/uploads';
+import { sender, useSending, useUploadsTo } from '@/lib/uploads';
 import { setOnPhoneFull } from '@/offline';
 import { useOffline } from '@/offline/hooks';
 import { useAppTooOld } from '@/session/appVersion';
 import { SnackbarProvider, useSnackbar } from '@/ui/Snackbar';
-import { useUploadsTo } from '@/lib/uploads';
+import { useAwake } from '@/lib/awake';
 import { SessionProvider, useSession } from '@/session/SessionProvider';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
@@ -137,16 +136,10 @@ function SawPage() {
   return null;
 }
 
-/** Android stops the app soon after the screen goes off, and with it a download or an upload. */
 function AwakeWhileBusy() {
   const downloads = useOffline();
   useSending();
-  const busy = downloads.busy || sender.busy();
-  useEffect(() => {
-    if (!busy) return;
-    void activateKeepAwakeAsync('downloads').catch(() => {});
-    return () => void deactivateKeepAwake('downloads').catch(() => {});
-  }, [busy]);
+  useAwake(downloads.busy || sender.busy());
   return null;
 }
 

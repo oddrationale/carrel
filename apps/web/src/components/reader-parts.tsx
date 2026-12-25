@@ -47,8 +47,15 @@ export function Drawer({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const first = ref.current?.querySelector<HTMLElement>('input, [aria-current="true"], button');
+    const panel = ref.current;
+    const opener = document.activeElement as HTMLElement | null;
+    const first = panel?.querySelector<HTMLElement>('input, [aria-current="true"], button');
     first?.focus();
+    // Closing gives the focus back to what opened the panel, unless they have gone elsewhere.
+    return () => {
+      const at = document.activeElement;
+      if (at === document.body || panel?.contains(at)) opener?.focus();
+    };
   }, []);
   return (
     <>
@@ -62,7 +69,7 @@ export function Drawer({
         aria-label={title}
       >
         <div className="flex h-14 flex-none items-center justify-between pr-2 pl-5">
-          <h2 className="text-heading">{title}</h2>
+          <h2 className="truncate text-heading">{title}</h2>
           <button
             type="button"
             className="iconbtn"

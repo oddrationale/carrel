@@ -36,6 +36,7 @@ import { lookUpPlace } from '../lib/places';
 import { useSavePlace } from '../lib/save-place';
 import { useReadingAwake } from '../lib/awake';
 import { barButton, Drawer, PALETTE, ThemeChoice, type Pal } from '../components/reader-parts';
+import { ContentsTabs, useBookmarks } from '../components/Bookmarks';
 
 /** Only fetched when a PDF is opened. */
 const PdfReaderView = lazy(() => import('./pdf-reader'));
@@ -261,6 +262,11 @@ function ReaderView({
     readerRef.current?.flush(),
   );
 
+  const marks = useBookmarks(editionId, false);
+  const places = useRef(marks.places);
+  places.current = marks.places;
+  useEffect(() => readerRef.current?.setBookmarks(marks.places), [marks.places]);
+
   // ---- open the book ------------------------------------------------------------------------
   useEffect(() => {
     const el = host.current;
@@ -302,6 +308,7 @@ function ReaderView({
         placed(e);
       },
       onToc: (items) => setToc(items),
+      onBookmarks: marks.setHere,
       onReadAlongSeek: ({ spanIndex }) => seekRef.current(spanIndex),
       onReady: ({ layout }) => {
         setFixed(layout === 'fixed');
@@ -309,6 +316,7 @@ function ReaderView({
       },
       onError: (err) => setError(err.message || 'Can’t open this book.'),
     });
+    r.setBookmarks(places.current);
     readerRef.current = r;
     (window as unknown as { __carrelReader: ReaderHandle }).__carrelReader = r;
     r.ready
@@ -335,6 +343,7 @@ function ReaderView({
     const onKey = (e: KeyboardEvent) => {
       const r = readerRef.current;
       if (!r) return;
+      if (e.defaultPrevented) return; // the panel's tabs took it
       const t = e.target as HTMLElement;
       const typing =
         t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable;
@@ -464,6 +473,12 @@ function ReaderView({
             <Headphones size={22} />
           </button>
         )}
+        {marks.button(
+          pal,
+          ready && loc
+            ? { locator: loc.locator, fraction: loc.fraction, label: loc.chapterLabel }
+            : null,
+        )}
         <button
           type="button"
           className={`iconbtn ${readAlong ? 'max-sm:!hidden' : ''}`}
@@ -553,16 +568,26 @@ function ReaderView({
           />
         )}
         {panel === 'toc' && (
-          <Drawer pal={pal} title="Chapters" onClose={() => setPanel(null)}>
-            <TocList
-              toc={toc}
+          <Drawer pal={pal} title={bookTitle} onClose={() => setPanel(null)}>
+            <ContentsTabs
+              marks={marks}
               pal={pal}
-              current={loc}
-              onPick={(href) => {
+              label="Chapters"
+              onGo={(locator) => {
                 setPanel(null);
-                void readerRef.current?.goTo(href);
+                void readerRef.current?.goTo(locator);
               }}
-            />
+            >
+              <TocList
+                toc={toc}
+                pal={pal}
+                current={loc}
+                onPick={(href) => {
+                  setPanel(null);
+                  void readerRef.current?.goTo(href);
+                }}
+              />
+            </ContentsTabs>
           </Drawer>
         )}
         {panel === 'search' && (
@@ -584,7 +609,9 @@ function ReaderView({
         )}
       </div>
 
-      {along.state.on && <style>{`:root{--snack-bottom:calc(88px + var(--safe-bottom))}`}</style>}
+      {marks.dialog}
+      {/* (Messages stay clear of the line at the foot, and of the read-along bar.) */}
+      <style>{`:root{--snack-bottom:calc(${along.state.on ? 88 : 48}px + var(--safe-bottom))}`}</style>
       {along.state.on ? (
         <ReadAlongBar
           pal={pal}

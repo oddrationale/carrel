@@ -103,6 +103,7 @@ const ICONS = {
   ],
   plus: [{ d: 'M12 5v14M5 12h14' }],
   bookmark: [{ d: 'M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z' }],
+  bookmarkFilled: [{ d: 'M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z', fill: true }],
   pencil: [{ d: 'M4 20h4L18.6 9.4a2.1 2.1 0 0 0-3-3L5 17v3z' }, { d: 'M14 8l3 3' }],
   trash: [{ d: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3' }],
   folder: [

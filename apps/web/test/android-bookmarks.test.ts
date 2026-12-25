@@ -1,0 +1,385 @@
+import type { Bookmark, CarrelClient, PutBookmarkRequest } from '@carrel/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
+import { newBookmark, whereIs } from '../../mobile/src/lib/bookmark';
+import { openPhone, type Phone } from '../../mobile/src/offline/phone';
+import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
+
+// Bookmarks on Android: kept on the phone first, and sent until the server has them.
+
+let disk: FolderDisk;
+let phone: Phone;
+let time: number;
+/** What the server has. Null: it was deleted there. */
+let server: Map<string, Bookmark | null>;
+let asked: string[];
+/** The book can't be opened by them now. */
+let hidden: boolean;
+/** What happens to the next request: it never arrives, or its answer gets lost. */
+let trouble: null | 'offline' | 'lost';
+/** Called while a request is on its way. */
+let meanwhile: (() => void) | null;
+
+const fail = (status: number, code: string) => Object.assign(new Error(code), { status, code });
+async function request<T>(name: string, act: () => T): Promise<T> {
+  asked.push(name);
+  if (trouble === 'offline') throw fail(0, 'network_error');
+  const answer = act();
+  const now = meanwhile;
+  meanwhile = null;
+  now?.();
+  await Promise.resolve();
+  if (trouble === 'lost') throw fail(0, 'network_error');
+  return answer;
+}
+const client = {
+  libraryCatalog: () =>
+    request('library', () => {
+      throw fail(500, 'internal');
+    }),
+  bookmarks: (tag?: string) =>
+    request('all', () => {
+      const bookmarks = hidden ? [] : [...server.values()].filter((b) => b !== null);
+      const now = JSON.stringify(bookmarks);
+      return now === tag ? null : { tag: now, bookmarks };
+    }),
+  putBookmark: (id: string, { userId, ...body }: PutBookmarkRequest) =>
+    request(`put ${id} ${body.name}`, () => {
+      expect(userId).toBe(phone.userId);
+      const old = server.get(id);
+      if (old === null) throw fail(410, 'deleted');
+      if (hidden) throw fail(404, 'not_found');
+      if (!old) server.set(id, { id, ...body });
+      else if (old.changedAt < body.changedAt)
+        server.set(id, { ...old, name: body.name, changedAt: body.changedAt });
+      return server.get(id)!;
+    }),
+  deleteBookmark: (id: string) =>
+    request(`delete ${id}`, () => {
+      if (server.has(id)) server.set(id, null);
+    }),
+} as unknown as CarrelClient;
+
+function start(userId = 'ishmael') {
+  phone = openPhone({ disk, userId, now: () => time });
+  return phone;
+}
+const connect = () =>
+  phone.connect({ client, url: 'http://carrel.test', remote: { url: '', headers: {} } as never });
+const sync = () => phone.bookmarks.sync();
+const save = (id: string, name: string | null = null) =>
+  phone.bookmarks.save({
+    id,
+    name,
+    editionId: 'moby',
+    locator: { editionId: 'moby', href: 'c1' },
+    fraction: 0.1,
+    label: 'Chapter 1',
+    createdAt: '2026-12-25T10:00:00.000Z',
+  });
+const here = () => phone.bookmarks.all.map((b) => `${b.id} ${b.name}`);
+const there = () => [...server.values()].flatMap((b) => (b ? [`${b.id} ${b.name}`] : []));
+const puts = () => asked.filter((a) => /^(put|delete)/.test(a));
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: Date.parse('2026-12-25T10:00:00Z') });
+  time = Date.now();
+  disk = folderDisk();
+  server = new Map();
+  asked = [];
+  hidden = false;
+  trouble = null;
+  meanwhile = null;
+  start();
+});
+afterEach(() => {
+  phone.close();
+  vi.useRealTimers();
+  disk.end();
+});
+
+it('keeps one made offline over a restart, and sends it once', async () => {
+  trouble = 'offline';
+  connect();
+  save('a');
+  await sync();
+  phone.close();
+  start();
+  expect([here(), phone.bookmarks.unsent]).toEqual([['a null'], 1]);
+  trouble = null;
+  asked = [];
+  connect();
+  await sync();
+  expect([there(), phone.bookmarks.unsent]).toEqual([['a null'], 0]);
+  await sync();
+  expect(puts()).toEqual(['put a null']);
+});
+
+it('goes when the library can be reached again', async () => {
+  save('a');
+  const reachable = {
+    ...client,
+    libraryCatalog: async () => ({ tag: 'a', catalog: { books: [], shelves: [] } }) as never,
+  } as CarrelClient;
+  phone.connect({ client: reachable, url: 'http://carrel.test', remote: {} as never });
+  await vi.waitFor(() => expect(there()).toEqual(['a null']));
+});
+
+it('tries again by itself when only sending it failed', async () => {
+  connect();
+  await sync();
+  trouble = 'offline';
+  save('a');
+  await vi.advanceTimersByTimeAsync(40_000);
+  trouble = null;
+  expect(there()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect([there(), phone.bookmarks.unsent]).toEqual([['a null'], 0]);
+  asked = [];
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(asked.filter((a) => a !== 'library')).toEqual([]);
+});
+
+it('shows what was added, renamed and deleted elsewhere', async () => {
+  connect();
+  save('a');
+  save('b');
+  await sync();
+  server.set('a', { ...server.get('a')!, name: 'Web', changedAt: '2026-12-26T10:00:00.000Z' });
+  server.set('b', null);
+  server.set('c', { ...server.get('a')!, id: 'c', fraction: 0.05 });
+  await sync();
+  expect(here()).toEqual(['c Web', 'a Web']);
+});
+
+it('counts once when the answer got lost, and a later name from elsewhere stays', async () => {
+  save('a', 'Here');
+  trouble = 'lost';
+  connect();
+  await sync();
+  expect([there(), phone.bookmarks.unsent]).toEqual([['a Here'], 1]);
+  server.set('a', { ...server.get('a')!, name: 'Web', changedAt: '2026-12-26T10:00:00.000Z' });
+  trouble = null;
+  await sync();
+  expect([here(), there(), phone.bookmarks.unsent]).toEqual([['a Web'], ['a Web'], 0]);
+});
+
+it('a name counts after the one before, also when the clock went back', async () => {
+  connect();
+  save('a', 'One');
+  await sync();
+  vi.setSystemTime(Date.parse('2026-12-20T10:00:00Z'));
+  save('a', 'Two');
+  await sync();
+  expect([here(), there()]).toEqual([['a Two'], ['a Two']]);
+});
+
+it.each(['add', 'rename'])('changes made while an %s is sent go right after it', async (first) => {
+  connect();
+  if (first === 'rename') {
+    save('a');
+    await sync();
+  }
+  asked = [];
+  meanwhile = () => {
+    save('a', 'Later');
+    save('b');
+  };
+  save('a', 'First');
+  // (Once: nothing else has to happen for them to go.)
+  await sync();
+  expect(puts()).toEqual(['put a First', 'put a Later', 'put b null']);
+  expect([there(), phone.bookmarks.unsent]).toEqual([['a Later', 'b null'], 0]);
+});
+
+it.each(['add', 'rename'])('one deleted while its %s is sent stays deleted', async (first) => {
+  connect();
+  if (first === 'rename') {
+    save('a');
+    await sync();
+  }
+  asked = [];
+  meanwhile = () => phone.bookmarks.remove('a');
+  save('a', 'First');
+  await sync();
+  expect(puts()).toEqual(['put a First', 'delete a']);
+  expect([here(), there(), phone.bookmarks.unsent]).toEqual([[], [], 0]);
+});
+
+it('one deleted while the list is on its way stays deleted', async () => {
+  connect();
+  save('a');
+  await sync();
+  save('b');
+  meanwhile = () => (meanwhile = () => phone.bookmarks.remove('a'));
+  await sync();
+  expect([here(), there()]).toEqual([['b null'], ['b null']]);
+});
+
+it.each([null, 'lost'] as const)('added and deleted offline: gone (add: %s)', async (add) => {
+  if (add) {
+    trouble = add;
+    connect();
+  }
+  save('a');
+  await sync();
+  trouble = 'offline';
+  phone.bookmarks.remove('a');
+  await sync();
+  expect([here(), phone.bookmarks.unsent]).toEqual([[], 1]);
+  phone.close();
+  start();
+  expect(here()).toEqual([]);
+  trouble = 'lost'; // The answer to the deletion too.
+  connect();
+  await sync();
+  expect(phone.bookmarks.unsent).toBe(1);
+  trouble = null;
+  await sync();
+  expect([here(), there(), phone.bookmarks.unsent]).toEqual([[], [], 0]);
+});
+
+it('a deletion beats a name, on either side', async () => {
+  connect();
+  save('a');
+  save('b');
+  await sync();
+  trouble = 'offline';
+  phone.bookmarks.remove('a');
+  save('a', 'Too late');
+  save('b', 'Mine');
+  await sync();
+  server.set('a', { ...server.get('a')!, name: 'Web', changedAt: '2026-12-26T10:00:00.000Z' });
+  server.set('b', null);
+  trouble = null;
+  await sync();
+  expect([here(), there(), phone.bookmarks.unsent]).toEqual([[], [], 0]);
+});
+
+it('waits while the book isn’t shared, but not a deletion', async () => {
+  connect();
+  save('old');
+  await sync();
+  hidden = true;
+  save('new');
+  phone.bookmarks.remove('old');
+  await sync();
+  expect([here(), phone.bookmarks.unsent]).toEqual([['new null'], 1]);
+  hidden = false;
+  await sync();
+  expect([here(), there(), phone.bookmarks.unsent]).toEqual([['new null'], ['new null'], 0]);
+});
+
+it('one that the server won’t have doesn’t hold up the others', async () => {
+  const put = client.putBookmark;
+  const picky = {
+    ...client,
+    putBookmark: (id: string, body: PutBookmarkRequest) =>
+      id === 'bad' ? Promise.reject(fail(400, 'bad_request')) : put(id, body),
+  } as CarrelClient;
+  save('bad');
+  save('good');
+  phone.connect({ client: picky, url: 'http://carrel.test', remote: {} as never });
+  await sync();
+  expect([there(), phone.bookmarks.unsent]).toEqual([['good null'], 1]);
+});
+
+it('stays with whoever made it, and goes when they sign out', async () => {
+  save('a');
+  save('b');
+  phone.bookmarks.remove('b');
+  phone.close();
+  expect(() => save('c')).toThrow();
+  start('ahab');
+  connect();
+  await sync();
+  expect([here(), there(), puts()]).toEqual([[], [], []]);
+  expect(phone.leftByOthers()).toBeGreaterThan(0);
+  phone.close();
+  start();
+  expect([here(), phone.bookmarks.unsent]).toEqual([['a null'], 2]);
+  expect(phone.signOut()).toBe(true);
+  expect(disk.list('own')).toEqual([]);
+  start('ahab');
+  expect(phone.leftByOthers()).toBe(null);
+});
+
+it('an answer for someone who has left changes nothing', async () => {
+  save('a');
+  connect();
+  meanwhile = () => phone.close();
+  await sync();
+  start();
+  expect(phone.bookmarks.unsent).toBe(1);
+});
+
+it('goes on in a new database when the old one is broken', () => {
+  disk.put('own/ishmael.db', 'This is no database.'.repeat(100));
+  expect(here()).toEqual([]);
+  save('a');
+  expect(here()).toEqual(['a null']);
+  expect(phone.signOut()).toBe(true);
+  expect(disk.list('own')).toEqual([]);
+});
+
+it('a full phone, or an app that ends, takes nothing away and brings nothing back', async () => {
+  const kinds: Trouble[] = ['fails', 'ends', 'full'];
+  for (const kind of kinds)
+    for (let n = 1; ; n++) {
+      phone.close();
+      disk.end();
+      disk = folderDisk();
+      server.clear();
+      trouble = 'offline';
+      start();
+      save('a');
+      save('b');
+      phone.close();
+      start();
+      trouble = null;
+      connect();
+      disk.troubleAt(kind, n);
+      const done = { add: true, remove: true };
+      try {
+        save('c');
+      } catch {
+        done.add = false;
+      }
+      try {
+        phone.bookmarks.remove('b');
+      } catch {
+        done.remove = false;
+      }
+      await sync();
+      const { hit } = disk;
+      phone.close();
+      disk.restart();
+      disk.heal();
+      start();
+      const at = `${kind} at ${n} (${hit})`;
+      expect(here(), at).toContain('a null');
+      if (done.add) expect(here(), at).toContain('c null');
+      if (done.remove) expect(here(), at).not.toContain('b null');
+      connect();
+      await sync();
+      const last = ['a', ...(done.remove ? [] : ['b']), ...(done.add ? ['c'] : [])];
+      expect([here().sort(), there().sort()], at).toEqual([
+        last.map((id) => `${id} null`),
+        last.map((id) => `${id} null`),
+      ]);
+      expect(phone.bookmarks.unsent, at).toBe(0);
+      if (!hit) break;
+    }
+});
+
+it('is saved and named as on the web', () => {
+  const at = (href: string, more: { chapterLabel?: string; page?: number }) => {
+    const place = { locator: { href, cfi: 'cfi' }, fraction: 0.5, chapterLabel: '', ...more };
+    const made = newBookmark('moby', place, 'a', time);
+    return [made.locator.href, whereIs({ ...made, changedAt: '' }).join(' · ')];
+  };
+  expect(at('c1', { chapterLabel: 'Chapter 1' })).toEqual(['c1', 'Chapter 1 · 50%']);
+  expect(at('c1', {})).toEqual(['c1', '50%']);
+  expect(at('c1', { chapterLabel: 'x'.repeat(600) })[1]).toBe(`${'x'.repeat(500)} · 50%`);
+  expect(at('#page=12&y=0.25', { page: 12 })).toEqual(['#page=12&y=0.25', 'Page 12']);
+  expect(at('#page=11&y=0.9', { page: 12 })).toEqual(['#page=12', 'Page 12']);
+});

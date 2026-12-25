@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { goOnWith } from '../../mobile/src/offline/library';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk, type FolderDisk } from './folder-disk';
-import { makeServer, offline } from './phone-server';
+import { makeServer, noBookmarks, offline } from './phone-server';
 
 const START = Date.parse('2026-12-24T10:00:00Z');
 let disk: FolderDisk;
@@ -34,6 +34,7 @@ const start = (connected = true) => {
   if (!connected) return;
   const client = {
     book: (id: string) => server.remote.book(id),
+    ...noBookmarks,
     progress: async (id: string) => {
       hear();
       return saved.get(id) ?? null;

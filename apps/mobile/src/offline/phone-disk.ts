@@ -1,6 +1,7 @@
 import { Directory, File, FileMode, Paths, type FileDigestAlgorithm } from 'expo-file-system';
 
 import { withSureLists } from './disk';
+import { openDb } from './phone-db';
 
 /** (Not the cache folder: Android empties that when room gets short.) */
 const root = new Directory(Paths.document, 'carrel');
@@ -44,4 +45,5 @@ export const phoneDisk = withSureLists({
   sha256: (path) => file(path).digest('SHA-256' as FileDigestAlgorithm),
   free: () => Paths.availableDiskSpace,
   uri: (path) => file(path).uri,
+  openDb,
 });

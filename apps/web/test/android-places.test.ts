@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { Remote } from '../../mobile/src/offline/downloads';
 import { openPhone, type PhoneOptions } from '../../mobile/src/offline/phone';
 import { folderDisk, type FolderDisk } from './folder-disk';
-import { offline } from './phone-server';
+import { noBookmarks, offline } from './phone-server';
 
 const START = Date.parse('2026-12-24T10:00:00Z');
 const MINUTE = 60_000;
@@ -23,6 +23,7 @@ function start(person = 'ishmael', options: Partial<PhoneOptions> = {}) {
   const phone = openPhone({ disk, userId: person, ...options });
   const client = {
     book: async () => Promise.reject(offline()),
+    ...noBookmarks,
     libraryCatalog: async () => Promise.reject(offline()),
     progress: async (editionId: string) => {
       hear();

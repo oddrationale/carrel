@@ -8,6 +8,7 @@ import {
 } from '@carrel/client';
 import { dark, light, type Palette } from '@carrel/ui-tokens';
 import { useQueryClient } from '@tanstack/react-query';
+import { uuid } from 'expo';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import type React from 'react';
@@ -36,10 +37,12 @@ import { usePlayerState } from '@/audio';
 import { setRate } from '@/audio/nowPlaying';
 import { useBook, useProgress, useQueryKey, useSearch } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
+import { BookmarkList, BookmarkSheet, useBookmarks, useKeepBookmark } from '@/components/Bookmarks';
 import { Icon } from '@/components/Icon';
+import { Segmented } from '@/components/Segmented';
 import {
   DarkenPictures,
-  PdfContentsSheet,
+  PdfContents,
   PdfSizeControls,
   type PdfFit,
   type PdfTocItem,
@@ -48,7 +51,8 @@ import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { useReadingAwake } from '@/lib/awake';
-import { percent, plural } from '@/lib/format';
+import { newBookmark } from '@/lib/bookmark';
+import { percent } from '@/lib/format';
 import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
 import {
@@ -200,7 +204,17 @@ export default function ReaderScreen() {
   const [error, setError] = useState<string | null>(null);
   /** What can be done about the error. */
   const [remedy, setRemedy] = useState<null | 'download' | 'again'>(null);
-  const [sheet, setSheet] = useState<null | 'chapters' | 'text' | 'search' | 'speed'>(null);
+  const [sheet, setSheet] = useState<null | 'chapters' | 'bookmark' | 'text' | 'search' | 'speed'>(
+    null,
+  );
+  const [list, setList] = useState<'chapters' | 'bookmarks'>('chapters');
+  const bookmarks = useBookmarks(editionId);
+  const keepBookmark = useKeepBookmark();
+  /** The ones that are on the page, as the reader says. */
+  const [here, setHere] = useState<string[]>([]);
+  const marked = bookmarks.find((b) => here.includes(b.id));
+  /** The bookmark that is named or deleted. */
+  const [editing, setEditing] = useState('');
   const [searchText, setSearchText] = useState(params.q ? '' : '');
   const [searchQ, setSearchQ] = useState('');
   const search = useSearch(searchQ, params.bookId, 50);
@@ -327,6 +341,12 @@ export default function ReaderScreen() {
       `window.carrel && window.carrel.handle(${JSON.stringify({ v: READER_MESSAGES, ...cmd })}); true;`,
     );
   }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const places = bookmarks.map(({ id, locator: { cfi, href } }) => ({ id, cfi, href }));
+    send({ type: 'setBookmarks', bookmarks: places });
+  }, [ready, bookmarks, send]);
 
   const ra = useReadAlong({ book: book.data, ebookEditionId: editionId, send, ready });
   const playerState = usePlayerState();
@@ -501,6 +521,9 @@ export default function ReaderScreen() {
         setReady(true);
         setFixed(msg.layout === 'fixed');
         break;
+      case 'bookmarks':
+        setHere(msg.here as string[]);
+        break;
       case 'toc':
         setToc((msg.items as PdfTocItem[]) ?? []);
         break;
@@ -559,6 +582,20 @@ export default function ReaderScreen() {
           );
         break;
     }
+  };
+
+  const editBookmark = (id: string) => {
+    setEditing(id);
+    setSheet('bookmark');
+  };
+  const addBookmark = () => {
+    if (!loc) return;
+    const id = uuid.v4();
+    const kept = keepBookmark(() =>
+      phone.bookmarks.save(newBookmark(editionId, loc, id, phone.clock.now().at)),
+    );
+    if (kept)
+      snack.show('Bookmark added.', { action: 'Add name', onAction: () => editBookmark(id) });
   };
 
   const title = book.data?.title ?? edition?.title ?? '';
@@ -621,6 +658,22 @@ export default function ReaderScreen() {
                 )}
               </Pressable>
             ) : null}
+            {openingError ? null : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={marked ? 'Edit bookmark' : 'Add bookmark'}
+                disabled={!loc}
+                onPress={() => (marked ? editBookmark(marked.id) : addBookmark())}
+                className="h-12 w-12 items-center justify-center rounded-full"
+                style={{ backgroundColor: marked ? pal.tonal : 'transparent' }}
+              >
+                <Icon
+                  name={marked ? 'bookmarkFilled' : 'bookmark'}
+                  size={24}
+                  color={marked ? pal.primary : pal.text}
+                />
+              </Pressable>
+            )}
             {openingError ? null : pdf ? (
               <IconButton
                 icon="zoom"
@@ -804,63 +857,84 @@ export default function ReaderScreen() {
       )}
       {overlay ? <View style={{ height: insets.bottom }} /> : null}
 
-      <PdfContentsSheet
-        visible={pdf && sheet === 'chapters'}
-        onClose={() => setSheet(null)}
-        toc={toc}
-        page={loc?.page}
-        pageCount={loc?.pageCount}
-        onPage={(page) => {
-          setSheet(null);
-          send({ type: 'goToPage', page });
-        }}
-        onPick={(href) => {
-          setSheet(null);
-          send({ type: 'goTo', href });
-        }}
-      />
-      <Sheet
-        visible={!pdf && sheet === 'chapters'}
-        onClose={() => setSheet(null)}
-        title="Chapters"
-        note={toc?.length ? plural(toc.length, 'chapter') : undefined}
-      >
-        <ScrollView style={{ maxHeight: height * 0.6 }}>
-          {toc?.length ? (
-            toc.map((t, i) => {
-              const on =
-                !!currentHref &&
-                t.href.split('#')[0] === currentHref &&
-                (t.label === loc?.chapterTitle || !toc.some((o) => o.label === loc?.chapterTitle));
-              return (
-                <Pressable
-                  key={`${t.href}-${i}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                  onPress={() => {
-                    setSheet(null);
-                    send({ type: 'goTo', href: t.href });
-                  }}
-                  className="min-h-12 justify-center py-2 pr-6"
-                  style={{ paddingLeft: 24 + Math.min(t.level, 3) * 16 }}
-                >
-                  <Text
-                    variant={on ? 'body-strong' : 'body'}
-                    tone={on ? 'primary' : 'default'}
-                    numberOfLines={2}
+      <Sheet visible={sheet === 'chapters'} onClose={() => setSheet(null)} title={title}>
+        <Segmented
+          className="mx-6 mb-3"
+          label="Show"
+          value={list}
+          onChange={setList}
+          items={[
+            { value: 'chapters', label: pdf ? 'Contents' : 'Chapters' },
+            { value: 'bookmarks', label: 'Bookmarks', count: bookmarks.length },
+          ]}
+        />
+        {list === 'bookmarks' ? (
+          <BookmarkList
+            bookmarks={bookmarks}
+            onPick={({ locator: { editionId: _e, ...locator } }) => {
+              setSheet(null);
+              send({ type: 'goTo', locator });
+            }}
+            onEdit={(b) => editBookmark(b.id)}
+          />
+        ) : pdf ? (
+          <PdfContents
+            toc={toc}
+            page={loc?.page}
+            pageCount={loc?.pageCount}
+            onPage={(page) => {
+              setSheet(null);
+              send({ type: 'goToPage', page });
+            }}
+            onPick={(href) => {
+              setSheet(null);
+              send({ type: 'goTo', href });
+            }}
+          />
+        ) : (
+          <ScrollView style={{ maxHeight: height * 0.6 }}>
+            {toc?.length ? (
+              toc.map((t, i) => {
+                const on =
+                  !!currentHref &&
+                  t.href.split('#')[0] === currentHref &&
+                  (t.label === loc?.chapterTitle ||
+                    !toc.some((o) => o.label === loc?.chapterTitle));
+                return (
+                  <Pressable
+                    key={`${t.href}-${i}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    onPress={() => {
+                      setSheet(null);
+                      send({ type: 'goTo', href: t.href });
+                    }}
+                    className="min-h-12 justify-center py-2 pr-6"
+                    style={{ paddingLeft: 24 + Math.min(t.level, 3) * 16 }}
                   >
-                    {t.label}
-                  </Text>
-                </Pressable>
-              );
-            })
-          ) : (
-            <Text muted className="px-6 py-2">
-              No chapters.
-            </Text>
-          )}
-        </ScrollView>
+                    <Text
+                      variant={on ? 'body-strong' : 'body'}
+                      tone={on ? 'primary' : 'default'}
+                      numberOfLines={2}
+                    >
+                      {t.label}
+                    </Text>
+                  </Pressable>
+                );
+              })
+            ) : (
+              <Text muted className="px-6 py-2">
+                No chapters.
+              </Text>
+            )}
+          </ScrollView>
+        )}
       </Sheet>
+      <BookmarkSheet
+        visible={sheet === 'bookmark'}
+        bookmark={bookmarks.find((b) => b.id === editing)}
+        onClose={() => setSheet(null)}
+      />
 
       <Sheet
         visible={sheet === 'text'}

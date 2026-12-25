@@ -14,6 +14,7 @@ import {
   type PutProgressRequest,
 } from '@carrel/client';
 
+import { createBookmarks, type BookmarkAsks } from './bookmarks';
 import type { Disk } from './disk';
 import { createCatalog } from './catalog';
 import { catalogsOnPhone, createCatalogFile, finishCatalogs, removeCatalog } from './catalog-file';
@@ -35,6 +36,7 @@ import {
   viewsOnPhone,
   type LibraryView,
 } from './library-view';
+import { ownOnPhone, removeOwn } from './own-db';
 import {
   createPlaceFile,
   placesOnPhone,
@@ -126,6 +128,12 @@ export function openPhone({
     for (const book of downloads.books()) placeFile.know(book);
   };
   knowDownloads();
+  const bookmarks = createBookmarks({
+    disk: access.disk,
+    person: userId ?? '',
+    now: () => clock.now().at,
+    isClosed: () => access.closed,
+  });
   const howSure = createHowSure({ isReached: () => catalog.reachable === true });
   const catalog = createCatalog({
     store: createCatalogFile(access.disk, userId ?? ''),
@@ -133,7 +141,10 @@ export function openPhone({
     downloaded: () => downloads.books().map((b) => b.id),
     check: (id) => downloads.check(id),
     onNew: (next, gone) => covers.follow(next, gone),
-    onAnswer: () => covers.answered(),
+    onAnswer() {
+      covers.answered();
+      void bookmarks.sync();
+    },
     onAsk: howSure.ask,
     ...(now ? { now } : {}),
   });
@@ -195,6 +206,7 @@ export function openPhone({
     if (access.closed) return;
     // (An open book has its last move kept now.)
     places.signedOut();
+    bookmarks.close();
     downloads.close();
     catalog.close();
     covers.close();
@@ -212,6 +224,7 @@ export function openPhone({
     clock,
     downloads,
     places,
+    bookmarks,
     catalog,
     covers,
     howSure,
@@ -219,13 +232,14 @@ export function openPhone({
     /** The same library once more, to choose books from. */
     viewBeside: (search: LibrarySearch) => viewBeside(view, access.disk, search),
     /** Without a server when they have to sign in again: what is here still opens. */
-    connect(next: { client: Asks; url: string; remote: Remote } | null) {
+    connect(next: { client: Asks & BookmarkAsks; url: string; remote: Remote } | null) {
       if (access.closed || userId === null) return;
       // (Another server can have another time.)
       if (next && server && server.url !== next.url) clock.reset();
       if (next) server = next;
       else if (server) server = { ...server, client: NOBODY };
       downloads.connect(next?.remote ?? null);
+      bookmarks.connect(next?.client ?? null);
       catalog.connect(next?.client ?? null);
       covers.connect(next?.remote ?? null);
       if (places.person === userId) places.wake();
@@ -396,12 +410,13 @@ const othersThan = (disk: Disk, userId: string | null) =>
   [
     ...booksOnPhone(disk),
     ...placesOnPhone(disk),
+    ...ownOnPhone(disk),
     ...catalogsOnPhone(disk),
     ...coversOnPhone(disk, userId),
     ...viewsOnPhone(disk),
   ].filter((o) => o.person !== userId);
 
-/** The places first: those could be sent. */
+/** The places and bookmarks first: those could be sent. */
 function removeAll(
   disk: Disk,
   person: string,
@@ -411,13 +426,14 @@ function removeAll(
   let shared = false;
   safely(() => void (shared = shareOut(disk, before)));
   const placesGone = removePlaces(disk, person, shared);
+  const ownGone = done(() => removeOwn(disk, person));
   safely(() => carrier?.forget(person));
   // (What was reached of these is marked, and goes at the next start.)
   const booksGone = done(() => removeBooks(disk, person));
   const catalogGone = done(() => removeCatalog(disk, person));
   const coversGone = done(() => removeCovers(disk, person));
   const viewGone = done(() => removeView(disk, person));
-  return placesGone && booksGone && catalogGone && coversGone && viewGone;
+  return placesGone && ownGone && booksGone && catalogGone && coversGone && viewGone;
 }
 
 /** (A second time: a phone can be busy for a moment.) */

@@ -20,12 +20,13 @@ export interface ReaderLocator {
   href?: string;
   /** 0..1 through the whole book (by text size). */
   fraction?: number;
-  /** Paragraph index in `href`, numbered as the server's `text_segments.para`. Only `readAlong.spanAt` reads it. */
+  /** Paragraph index in `href`, numbered as the server's `text_segments.para`. It counts when there is no `cfi`. */
   para?: number;
 }
 
 export interface RelocateEvent {
-  locator: { cfi: string; href: string; fraction: number };
+  /** (`para`: not in a fixed layout, which has no text to count.) */
+  locator: { cfi: string; href: string; fraction: number; para?: number };
   /** 0..1 through the whole book. */
   fraction: number;
   /** Calm, display-ready label, e.g. "Chapter 1 · Loomings". */

@@ -53,8 +53,8 @@ function progressOptions(editionId: string) {
   };
 }
 
-function linkedPlace({ cfi, href, fraction }: ReaderSearch) {
-  return cfi || href || fraction != null ? { cfi, href, fraction } : undefined;
+function linkedPlace({ cfi, href, fraction, para }: ReaderSearch) {
+  return cfi || href || fraction != null ? { cfi, href, fraction, para } : undefined;
 }
 
 const isPdf = (mime: string, name: string) =>
@@ -324,7 +324,7 @@ function ReaderView({
       readerRef.current = null;
     };
     // Only re-open for a different book/target; theme and size are applied live below.
-  }, [fileUrl, search.href, search.q, search.cfi, search.fraction]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fileUrl, search.href, search.q, search.cfi, search.fraction, search.para]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => readerRef.current?.setTheme(theme), [theme]);
   useEffect(() => readerRef.current?.setFontSize(fontSize), [fontSize]);

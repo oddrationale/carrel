@@ -6,7 +6,7 @@ import { places } from './places';
 
 /** What a reader (of EPUBs or PDFs) says about where it is. */
 export interface PlaceNow {
-  locator: { cfi?: string; href: string; fraction: number };
+  locator: { cfi?: string; href: string; fraction: number; para?: number };
   fraction: number;
   chapterLabel: string;
   /** The person moved there. False when it was only opened there, or laid out again. */
@@ -33,10 +33,10 @@ export function useSavePlace(editionId: string, bookId: string | undefined, flus
     if (!latest.current) return;
     const { place, at } = latest.current;
     latest.current = null;
-    const { cfi, href, fraction } = place.locator;
+    const { cfi, href, fraction, para } = place.locator;
     places.keep(
       {
-        locator: { editionId, ...(cfi ? { cfi } : {}), href, fraction },
+        locator: { editionId, ...(cfi ? { cfi } : {}), href, fraction, para },
         fraction: Math.max(0, Math.min(1, place.fraction)),
         label: place.chapterLabel || '',
         device: 'Web',

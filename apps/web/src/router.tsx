@@ -237,6 +237,7 @@ export type ReaderSearch = {
   q?: string;
   cfi?: string;
   fraction?: number;
+  para?: number;
   along?: 1;
 };
 export const readerRoute = createRoute({
@@ -247,6 +248,7 @@ export const readerRoute = createRoute({
     q: str(s.q),
     cfi: str(s.cfi),
     fraction: num(s.fraction),
+    para: num(s.para),
     along: s.along === 1 || s.along === '1' ? 1 : undefined,
   }),
   component: ReaderPage,

@@ -53,7 +53,13 @@ import {
 } from './access.js';
 import { notFound } from '../lib/http.js';
 import { isHere } from './people.js';
-import { computeJump, type SpineEntry, type AudioChapter } from '../lib/progress.js';
+import {
+  computeJump,
+  paragraphAt,
+  textBefore,
+  type SpineEntry,
+  type AudioChapter,
+} from '../lib/progress.js';
 import { activeJobsForBook } from './sources.js';
 import { deckCounts, ownDeckOf } from './study.js';
 import { apartShared, derivedForBook, readAlongsForBook } from './derived.js';
@@ -826,8 +832,20 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
   const audioRow = eds.find((e) => e.id === listening?.editionId);
   // Places only line up between two editions of the full book.
   if (reading && listening && ebookRow?.extent === 'full' && audioRow?.extent === 'full') {
+    const lengths = async (href: string) =>
+      (
+        await ctx.sql<{ n: number }[]>`
+          select length(text) as n from text_segments
+          where edition_id = ${ebookRow.id}::uuid and spine_href = ${href} order by para`
+      ).map((r) => r.n);
+    const { href, para } = reading.locator;
     const jump = computeJump({
-      reading: { ...reading, updatedAt: new Date(reading.updatedAt) },
+      reading: {
+        ...reading,
+        updatedAt: new Date(reading.updatedAt),
+        // (Older apps don't say the paragraph.)
+        ...(href && para !== undefined && { within: textBefore(await lengths(href), para) }),
+      },
       listening: { ...listening, updatedAt: new Date(listening.updatedAt) },
       ebook: { id: ebookRow.id, spine: ebookRow.spine ?? [] },
       audiobook: {
@@ -836,7 +854,16 @@ export async function bookDetail(ctx: PersonCtx, id: string): Promise<BookDetail
         chapters: audioRow.chapters ?? [],
       },
     });
-    if (jump) detail.jump = jump;
+    if (jump) {
+      const { at, ...hint } = jump;
+      detail.jump = hint;
+      if (at)
+        detail.jump.place = {
+          editionId: ebookRow.id,
+          href: at.href,
+          para: paragraphAt(await lengths(at.href), at.within),
+        };
+    }
   }
   return detail;
 }

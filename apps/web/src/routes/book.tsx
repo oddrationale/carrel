@@ -500,10 +500,11 @@ function JumpPrompt({
   const go = async () => {
     dismiss();
     if (jump.to === 'ebook' && ebook) {
+      const { href, fraction, cfi, para } = jump.place ?? jump.locator;
       await navigate({
         to: '/read/$editionId',
         params: { editionId: ebook.id },
-        search: { href: jump.locator.href, fraction: jump.locator.fraction, cfi: jump.locator.cfi },
+        search: { href, fraction, cfi, para },
       });
     } else if (jump.to === 'audiobook' && audiobook) {
       try {

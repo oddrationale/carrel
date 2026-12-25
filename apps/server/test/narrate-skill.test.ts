@@ -3,7 +3,15 @@
  * text-to-speech service, and the chapters it makes are added over the API. No paid calls.
  */
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -642,5 +650,31 @@ describe('narrate.py, with what real books do', () => {
 
     expect((await book.plan('--leave-out=')).out).not.toContain('Leaving out');
     expect((await book.plan('--leave-out two')).out).toContain('--leave-out takes numbers');
+  });
+
+  it('drops a chapter made earlier and now left out whole, unless Carrel has it', async () => {
+    const book = workFile('dropped', [
+      ['a.xhtml', 'One', 'The morning was grey.'],
+      ['b.xhtml', 'Two', 'The afternoon was no different.'],
+    ]);
+    expect((await book.record()).code).toBe(0);
+    const recordings = () => readdirSync(path.join(book.dir, 'recordings')).length;
+    const paid = recordings();
+    const covered = () => readAlong(book.dir).spans.map((x: any) => x.para);
+    sent.length = 0;
+
+    // In Carrel already: it stays, so that the read-along still fits the audiobook there.
+    const uploaded = path.join(book.dir, 'uploaded.json');
+    writeFileSync(uploaded, JSON.stringify({ 1: { added: true } }));
+    const held = await book.record('--leave-out 1');
+    expect(held.out).toContain('1. One is left out now, but it');
+    expect(covered()).toEqual([0, 1]);
+
+    rmSync(uploaded);
+    expect((await book.record()).code).toBe(0);
+    expect(covered()).toEqual([1]);
+    expect(existsSync(path.join(book.dir, 'chapters/001.m4a'))).toBe(true);
+    expect(recordings()).toBe(paid);
+    expect(sent).toHaveLength(0);
   });
 });

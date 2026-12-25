@@ -932,6 +932,24 @@ def sample(a):
         say(f"{recorder.voice_name}: {out}")
 
 
+def drop_left_out(sections, work):
+    """A chapter made earlier that --leave-out now takes all of leaves the narration. Only its list of times
+    goes: the recordings and the audio stay."""
+    sent_file = work / "uploaded.json"
+    sent = read_json(sent_file) if sent_file.exists() else {}
+    for s in sections:
+        made = work / "chapters" / f"{s['number']:03d}.json"
+        if s["chars"] or not s["left"].get("asked") or not made.exists():
+            continue
+        entry = sent.get(str(s["number"])) or {}
+        if entry.get("added") or entry.get("replaces"):
+            # The read-along has to fit the audiobook in Carrel, which still has it.
+            say(f"{s['number']}. {s['title']} is left out now, but it's in Carrel, so it still counts here. "
+                f"If you remove it there, delete {made} too.")
+        else:
+            made.unlink()
+
+
 def run(a):
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
         raise Stop("ffmpeg isn't installed.")
@@ -941,6 +959,7 @@ def run(a):
     if a.untimed:
         service.timed = False
     sections = sections_of(book, include, says, leave_out)
+    drop_left_out(sections, work)
     picked = pick(sections, a.chapters)
     recorder = Recorder(service, a.voice, work, a.max_cost, a.workers)
     pieces = {s["number"]: pieces_of(s, service.limit, service.timed) for s in picked}

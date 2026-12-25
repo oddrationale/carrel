@@ -259,6 +259,8 @@ export function createShelving(
       set({
         ticked: new Map([...asked.ticked, ...seen]),
         tookOff: new Set([...asked.tookOff].filter((id) => !seen.some(([x]) => x === id))),
+        // (They have looked again.)
+        problem: undefined,
       });
     },
     /** (Whatever is on screen by now: to share less is always right.) */

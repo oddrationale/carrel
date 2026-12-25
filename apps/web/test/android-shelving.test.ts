@@ -159,7 +159,7 @@ describe('a shared shelf', () => {
     await t.shelving.review();
     expect(t.ids(t.shelving.now.chosen)).toEqual(['currents']);
     t.tick('anchors');
-    expect(t.shelving.now.unticked).toBe(false);
+    expect(t.shelving.now).toMatchObject({ unticked: false, problem: undefined });
     await t.shelving.shareAndAdd();
     expect(t.sent.map((s) => s.to)).toEqual(['sharing', 'ours']);
   });

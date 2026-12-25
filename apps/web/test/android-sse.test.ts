@@ -7,10 +7,12 @@ class Request {
   readyState = 0;
   status = 0;
   responseText = '';
+  type = 'text/event-stream';
   onreadystatechange: (() => void) | null = null;
   aborted = false;
   open() {}
   setRequestHeader() {}
+  getResponseHeader = () => this.type;
   send() {
     Request.all.push(this);
   }
@@ -91,4 +93,19 @@ it('is lost when it ends or is refused, but not when it is closed', () => {
   wait(300_000);
   expect(on.lost.mock.calls).toEqual([[true], [false]]);
   expect(Request.all).toHaveLength(3);
+});
+
+it('isn’t open when a page answers for the server, and tries less and less often', () => {
+  for (const pause of [2_000, 4_000, 8_000, 16_000, 30_000, 30_000]) {
+    last().type = 'text/html; charset=utf-8';
+    last().hears('<p>Sign in to this Wi-Fi</p>\n\n');
+    last().end();
+    const asked = Request.all.length;
+    wait(pause - 1);
+    expect(Request.all).toHaveLength(asked);
+    wait(1);
+    expect(Request.all).toHaveLength(asked + 1);
+  }
+  expect(on.open).not.toHaveBeenCalled();
+  expect(on.lost.mock.calls.every(([wasOpen]) => !wasOpen)).toBe(true);
 });

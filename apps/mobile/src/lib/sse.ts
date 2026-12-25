@@ -84,7 +84,9 @@ export function openEventStream(
     };
     x.onreadystatechange = () => {
       if (x !== xhr) return;
-      if (x.readyState >= 3 && x.status === 200) {
+      // (A page that answers for the server, as to sign in to a Wi-Fi, has another type.)
+      const type = x.readyState >= 3 ? x.getResponseHeader('Content-Type') : null;
+      if (x.status === 200 && type?.startsWith('text/event-stream')) {
         if (!opened) {
           opened = true;
           delay = 2000;
@@ -94,7 +96,6 @@ export function openEventStream(
         read();
       }
       if (x.readyState === 4) {
-        read();
         if (x.status === 401) opts.onRefused?.();
         opts.onLost?.(opened);
         schedule(x.status === 401 ? 60_000 : delay);

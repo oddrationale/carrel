@@ -34,7 +34,7 @@ export default function ReportScreen() {
   const status = useServerStatus();
   const snack = useSnackbar();
   const [text, setText] = useState('');
-  const [picture, setPicture] = useState<{ uri: string; name: string } | null>(null);
+  const [picture, setPicture] = useState<string | null>(null);
   const [wrong, setWrong] = useState<string | null>(null);
   const [page] = useState(lastPage);
   const appVersion = Constants.expoConfig?.version ?? '';
@@ -46,7 +46,7 @@ export default function ReportScreen() {
     networkMode: 'always',
     mutationFn: async () => {
       const screenshot = picture
-        ? (await client.upload(picture.name, await new File(picture.uri).bytes())).id
+        ? (await client.upload('screenshot', await new File(picture).bytes())).id
         : undefined;
       await client.reportProblem({ text, page, system, appVersion, screenshot });
     },
@@ -71,7 +71,7 @@ export default function ReportScreen() {
     if (!file) return;
     if ((file.size ?? 0) > MAX_SCREENSHOT_BYTES) return setWrong(WORDS.tooLarge);
     setWrong(null);
-    setPicture({ uri: file.uri, name: file.name });
+    setPicture(file.uri);
   }
 
   return (
@@ -96,7 +96,7 @@ export default function ReportScreen() {
           {picture ? (
             <View className="gap-2">
               <Image
-                source={{ uri: picture.uri }}
+                source={{ uri: picture }}
                 accessibilityLabel="Your screenshot"
                 contentFit="contain"
                 contentPosition="left"

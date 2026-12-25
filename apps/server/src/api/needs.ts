@@ -46,8 +46,11 @@ export const IN_APP: Needs = { who: 'person', token: 'never' };
 export const OWNER: Needs = { who: 'owner', token: 'never' };
 /** The person who runs the server, also through an agent. */
 export const OWNER_WRITE: Needs = { who: 'owner', token: 'write' };
-/** The same for what only reads: any of their tokens. */
-export const OWNER_READ: Needs = { who: 'owner', token: 'read' };
+/**
+ * Reading what other people wrote to whoever runs the server. Through a token only with Full access, like the trash:
+ * Read only was approved for one's own books. The one read that `connectedAgent` runs beyond a person's own.
+ */
+export const OWNER_READS_OTHERS: Needs = { who: 'owner', token: 'write' };
 
 const declared = new WeakMap<object, Needs>();
 

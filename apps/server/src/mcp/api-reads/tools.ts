@@ -46,6 +46,9 @@ const described = ([name, o]: [string, Runs]) => {
   return `- ${name}: ${o.gives}. ${takes.length ? `Arguments: ${takes.join('; ')}.${one}` : 'No arguments.'}`;
 };
 
+/** What a connection is offered to run. */
+const offered = (scope: 'read' | 'write') => RUN.filter(([, o]) => scope === 'write' || !o.full);
+
 /** All the words that something here can be found with */
 const KNOWN = new Set(
   Object.values(OPERATIONS).flatMap((o) =>
@@ -68,7 +71,9 @@ function found(about: string, scope: 'read' | 'write') {
     if (toolNeeds.get(o.tool)?.token === 'write' && scope !== 'write') needsMore ||= n > 0;
     else tools.set(o.tool, Math.max(tools.get(o.tool) ?? 0, n));
   }
-  const operations = RUN.map((e) => ({ e, n: fits(`${e[1].gives} ${e[1].words}`) }));
+  const match = (e: (typeof RUN)[number]) => ({ e, n: fits(`${e[1].gives} ${e[1].words}`) });
+  const operations = offered(scope).map(match);
+  needsMore ||= scope !== 'write' && RUN.some((e) => e[1].full && match(e).n > 0);
   const best = Math.max(1, ...tools.values(), ...operations.map((o) => o.n));
   return {
     specific: words.length > 0,
@@ -241,11 +246,12 @@ export function registerApiReads(env: ToolEnv) {
     },
     async (a) => {
       const f = found(a.about, env.who.scope);
-      if (!f.specific) return `run_read_operation can run:\n${RUN.map(described).join('\n')}`;
+      const all = offered(env.who.scope);
+      if (!f.specific) return `run_read_operation can run:\n${all.map(described).join('\n')}`;
       if (!f.tools.length && !f.operations.length) {
         if (f.needsMore) return 'This needs Full access. This connection is Read only.';
         await countMissed(env.ctx, f.unknown);
-        return `Nothing found. Besides the other tools, there is:\n${RUN.map(([name, o]) => `- ${name}: ${o.gives}`).join('\n')}\nIf nothing here helps, tell the user that you can’t look this up in Carrel.`;
+        return `Nothing found. Besides the other tools, there is:\n${all.map(([name, o]) => `- ${name}: ${o.gives}`).join('\n')}\nIf nothing here helps, tell the user that you can’t look this up in Carrel.`;
       }
       if (f.unknown.length) await countMissed(env.ctx, f.unknown);
       return [

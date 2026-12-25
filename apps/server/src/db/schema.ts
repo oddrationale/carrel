@@ -22,6 +22,12 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+const bytea = customType<{ data: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
+
 const tsvector = customType<{ data: string }>({
   dataType() {
     return 'tsvector';
@@ -922,8 +928,8 @@ export const problemReports = pgTable('problem_reports', {
   serverVersion: text('server_version').notNull(),
   /** The MIME type of its screenshot; null without one */
   screenshotType: text('screenshot_type'),
-  /** Where its screenshot is in the bucket. Without it, the file is on disk (`reportShotPath`). */
-  screenshotKey: text('screenshot_key'),
+  /** The picture itself, so that it goes with the row. The list never loads it. */
+  screenshot: bytea('screenshot'),
   createdAt: ts('created_at').notNull().defaultNow(),
   doneAt: ts('done_at'),
 });

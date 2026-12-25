@@ -272,11 +272,11 @@ export async function fillLibrary(
   const backup = await one(sql`
     insert into backups (kind, status, file_name, size_bytes) values ('daily', 'done', ${dump}, 13) returning id`);
   const report = await one(sql`
-    insert into problem_reports (user_id, text, page, system, app_version, server_version, screenshot_type)
-    values (${me}::uuid, ${`${mark} stopped`}, 'Reader', ${`${mark} browser`}, '1.0.0', 'dev', 'image/png')
+    insert into problem_reports
+      (user_id, text, page, system, app_version, server_version, screenshot_type, screenshot)
+    values (${me}::uuid, ${`${mark} stopped`}, 'Reader', ${`${mark} browser`}, '1.0.0', 'dev', 'image/png',
+      ${Buffer.from(`${mark} picture`)})
     returning id`);
-  mkdirSync(path.join(config.libraryDir, '.carrel-reports'), { recursive: true });
-  writeFileSync(path.join(config.libraryDir, '.carrel-reports', report), `${mark} picture`);
   const device = await one(sql`
     insert into sessions (user_id, token_hash, kind, device_name)
     values (${me}::uuid, ${`${mark} token`}, 'device', ${`${mark} phone`}) returning id`);

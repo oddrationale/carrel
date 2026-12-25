@@ -170,6 +170,15 @@ describe('routes', () => {
     ]);
   });
 
+  it('let a token do what only the admin may only when listed here', () => {
+    const byToken = routes.filter((r) => r.needs?.who === 'owner' && r.needs.token !== 'never');
+    expect(byToken.map((r) => `${r.key} ${r.needs!.token}`).sort()).toEqual([
+      'GET /reports write',
+      'POST /backups write',
+      'POST /sources/scan write',
+    ]);
+  });
+
   it('take the sign-in from the address, or a link, only when listed here', () => {
     const inUrl = routes.filter((r) => r.needs?.sessionInUrl).map((r) => r.key);
     expect(inUrl.sort()).toEqual([

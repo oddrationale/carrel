@@ -88,8 +88,8 @@ describe('the list', () => {
     for (const [name, listed] of RUN) {
       const o = all.get(name)!;
       expect(o.method, name).toBe('get');
-      // Read only is enough for each. (One that takes more would have to be left out for Read only.)
-      expect(o['x-carrel'].access.token, name).toBe('read');
+      // Read only is enough for each that isn't marked as taking Full access.
+      expect(o['x-carrel'].access.token, name).toBe(listed.full ? 'write' : 'read');
       const takes = (o.parameters ?? []).map((p: any) => p.name);
       const sent = Object.keys(listed.takes).map((k) => listed.names?.[k] ?? k);
       for (const k of sent) expect(takes, `${name} ${k}`).toContain(k);
@@ -190,7 +190,12 @@ describe('running', () => {
         expect([200, 403], `${name} ${path}`).toContain(res.status);
         if (res.status === 200) ran.push(name);
       }
-      expect(ran).toEqual(expect.arrayContaining(RUN.map(([name]) => name)));
+      const readOnly = token === owner.readToken;
+      const open = RUN.map(([name]) => name).filter(
+        (n) => !(readOnly && n === 'listProblemReports'),
+      );
+      expect(ran).toEqual(expect.arrayContaining(open));
+      expect(ran.includes('listProblemReports')).toBe(!readOnly);
       const marked = ran.filter((n) => OPERATIONS[n] === 'people' || OPERATIONS[n] === 'changes');
       expect(marked).toEqual([]);
       // Without a declaration of what it needs, a route is for people.
@@ -242,7 +247,11 @@ describe('running', () => {
         }
       expect(await none('getStudyStats')).toMatch(/reviewsToday: 0\nreviews30d: 0\n/);
       expect(await none('getStudySummary')).not.toContain('“');
-      expect(await none('listProblemReports')).toBe('Only the admin can do this.');
+      expect(await none('listProblemReports')).toBe(
+        token === other.readToken
+          ? 'This access token is Read only. Create one with Full access.'
+          : 'Only the admin can do this.',
+      );
     }
   });
 

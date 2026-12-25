@@ -2643,9 +2643,9 @@
           "primaryKey": false,
           "notNull": false
         },
-        "screenshot_key": {
-          "name": "screenshot_key",
-          "type": "text",
+        "screenshot": {
+          "name": "screenshot",
+          "type": "bytea",
           "primaryKey": false,
           "notNull": false
         },

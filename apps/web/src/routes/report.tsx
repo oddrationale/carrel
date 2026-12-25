@@ -14,12 +14,28 @@ import { useSnack } from '../components/Snackbar';
 import { deviceName } from './auth';
 
 const PICTURES = ['image/png', 'image/jpeg', 'image/webp'];
+/** Wide enough to read a whole desktop screen. */
+const WIDEST = 1600;
+
+/** The picture drawn again, no wider than needed: less is sent and kept, and nothing else that was in the file. */
+async function redrawn(file: File): Promise<Blob> {
+  const from = await createImageBitmap(file);
+  const scale = Math.min(1, WIDEST / from.width);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(from.width * scale);
+  canvas.height = Math.round(from.height * scale);
+  canvas.getContext('2d')!.drawImage(from, 0, 0, canvas.width, canvas.height);
+  return new Promise((done, failed) =>
+    // (A browser that can't write WebP writes PNG.)
+    canvas.toBlob((b) => (b ? done(b) : failed(new Error('Not drawn'))), 'image/webp', 0.9),
+  );
+}
 
 /** "Report a problem": what went wrong, a screenshot if they like, and everything else that goes along. */
 export function ReportProblemPage() {
   const status = useQuery({ queryKey: qk.status, queryFn: api.status });
   const [text, setText] = useState('');
-  const [picture, setPicture] = useState<File | null>(null);
+  const [picture, setPicture] = useState<Blob | null>(null);
   const [wrong, setWrong] = useState<string | null>(null);
   const [page] = useState(lastPage);
   const input = useRef<HTMLInputElement>(null);
@@ -39,7 +55,7 @@ export function ReportProblemPage() {
     // Offline it says so at once, and the text stays: nothing waits to be sent later.
     networkMode: 'always',
     mutationFn: async () => {
-      const screenshot = picture ? (await api.upload(picture.name, picture)).id : undefined;
+      const screenshot = picture ? (await api.upload('screenshot', picture)).id : undefined;
       await api.reportProblem({ text, page, system, appVersion: APP_VERSION, screenshot });
     },
     onSuccess: async () => {
@@ -49,12 +65,13 @@ export function ReportProblemPage() {
     onError: (e) => setWrong(errorMessage(e)),
   });
 
-  const choose = (file: File | undefined) => {
+  const choose = async (file: File | undefined) => {
     if (!file) return;
-    if (!PICTURES.includes(file.type)) return setWrong(WORDS.notAPicture);
-    if (file.size > MAX_SCREENSHOT_BYTES) return setWrong(WORDS.tooLarge);
+    const small = PICTURES.includes(file.type) ? await redrawn(file).catch(() => null) : null;
+    if (!small) return setWrong(WORDS.notAPicture);
+    if (small.size > MAX_SCREENSHOT_BYTES) return setWrong(WORDS.tooLarge);
     setWrong(null);
-    setPicture(file);
+    setPicture(small);
   };
 
   return (
@@ -93,7 +110,7 @@ export function ReportProblemPage() {
           className="hidden"
           data-testid="report-file"
           onChange={(e) => {
-            choose(e.target.files?.[0]);
+            void choose(e.target.files?.[0]);
             e.target.value = '';
           }}
         />

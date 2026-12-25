@@ -81,7 +81,10 @@ test('sends what the screen shows, and keeps the text when it can’t', async ()
     await page.getByTestId('report-file').setInputFiles({
       name: 'x.png',
       mimeType: 'image/png',
-      buffer: Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==',
+        'base64',
+      ),
     });
     await page.getByRole('button', { name: 'Remove screenshot' }).waitFor();
     await page.getByTestId('also-sent').getByText('9.9.9').waitFor();

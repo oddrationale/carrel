@@ -344,9 +344,7 @@ describe('0019', () => {
     await db.sql`insert into shelf_books (shelf_id, book_id) values (${s!.id}, ${OLD.whale})`;
     await db.sql`insert into shelves (user_id, name) values (${pip!.id}, 'Pip’s own')`;
     await undo('0019.sql');
-    // The older version then finishes: ten days later it deletes what is left of them. (That code is as it was,
-    // but for problem reports, which this database has none of.)
-    await db.sql`create table problem_reports (id uuid, user_id uuid, screenshot_type text, screenshot_key text)`;
+    // The older version then finishes: ten days later it deletes what is left of them. (That code is as it was.)
     await db.sql`update users set removed_at = now() - interval '31 days' where id = ${pip!.id}`;
     const old = { sql: db.sql, config: { ...config, libraryDir: path.join(root, 'library') } };
     expect(await deleteLeftPeople(asSystem(old, 'repairs'))).toBe(1);

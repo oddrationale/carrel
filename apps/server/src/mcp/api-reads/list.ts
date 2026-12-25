@@ -15,6 +15,8 @@ export type Shown = 'text' | 'long' | 'value' | 'job' | IdKind;
 /** An operation that agents can run. It has to read, and to take an access token: the test checks that too. */
 export interface Runs {
   gives: string;
+  /** Its route takes Full access: a Read only connection isn't offered it. */
+  full?: true;
   /** Other words somebody might look for it with */
   words: string;
   /** The arguments that agents can send, and what they are. An id has the name that it has in the tools. */
@@ -138,6 +140,7 @@ export const OPERATIONS: Record<string, Listed> = {
   listProblemReports: {
     gives:
       'For the admin only: the problems that people reported with the apps, the open ones first, and who sent each',
+    full: true,
     words: 'problem report reports bug issue feedback complaint tester broken wrong',
     takes: {},
     shows: {

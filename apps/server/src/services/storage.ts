@@ -7,17 +7,7 @@
  */
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  stat,
-  statfs,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, stat, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -29,7 +19,7 @@ import { canSeeEdition, checkRunsServer, showsFile } from './access.js';
 import { FileMoves } from './file-moves.js';
 import { absInLibrary, holdBookOf, lockBooks } from './library.js';
 import { Bucket } from '../lib/s3.js';
-import { HttpError, notFound } from '../lib/http.js';
+import { HttpError } from '../lib/http.js';
 import { log } from '../lib/log.js';
 import { stripDiacritics } from '../lib/normalize.js';
 
@@ -162,48 +152,6 @@ async function hashObject(bucket: Bucket, key: string): Promise<string> {
   return h.digest('hex');
 }
 
-// ---------------------------------------------------------------- screenshots of problem reports (reports.ts)
-
-/** Where a screenshot is on disk, when it isn't in the bucket. */
-export const shotPath = (ctx: Ctx, id: string) =>
-  path.join(ctx.config.libraryDir, '.carrel-reports', id);
-
-/** Keep a report's screenshot. Returns its key in the bucket, or null when it's on disk. */
-export async function keepShot(ctx: Ctx, id: string, from: string): Promise<string | null> {
-  const bucket = libraryBucket(ctx);
-  if (!bucket) {
-    await mkdir(path.dirname(shotPath(ctx, id)), { recursive: true });
-    await copyFile(from, shotPath(ctx, id));
-    return null;
-  }
-  const key = bucket.key(`reports/${id}`);
-  await bucket.upload(key, from).catch((e: unknown) => {
-    log.warn('the storage bucket did not take a screenshot', { error: String(e) });
-    throw new HttpError(
-      502,
-      'storage_error',
-      'Can’t save the screenshot. Try again, or remove it and send.',
-    );
-  });
-  return key;
-}
-
-export async function readShot(
-  ctx: Ctx,
-  id: string,
-  key: string | null,
-): Promise<Uint8Array<ArrayBuffer>> {
-  if (key) return new Uint8Array(await (await needBucket(ctx).get(key)).arrayBuffer());
-  return new Uint8Array(
-    await readFile(shotPath(ctx, id)).catch(() => {
-      throw notFound('Screenshot not found.');
-    }),
-  );
-}
-
-/** One on disk. (One in the bucket is noted in removed_objects instead.) */
-export const removeShot = (ctx: Ctx, id: string) => rm(shotPath(ctx, id), { force: true });
-
 /** Delete the objects of files that are no longer in the library. */
 export async function sweepBucket(ctx: SystemCtx, bucket: Bucket): Promise<number> {
   const rows = await ctx.sql<{ key: string }[]>`
@@ -321,26 +269,8 @@ export async function moveToDisk(ctx: SystemCtx): Promise<MoveResult> {
   const rows = await sql<
     { id: string }[]
   >`select id from files where object_key is not null order by created_at, id`;
-  const shots = await sql<{ id: string; screenshot_key: string }[]>`
-    select id, screenshot_key from problem_reports where screenshot_key is not null`;
-  if (!rows.length && !shots.length) return out;
+  if (!rows.length) return out;
   const bucket = needBucket(ctx);
-  for (const { id, screenshot_key: key } of shots) {
-    try {
-      const bytes = await readShot(ctx, id, key);
-      await mkdir(path.dirname(shotPath(ctx, id)), { recursive: true });
-      await writeFile(shotPath(ctx, id), bytes);
-      await sql.begin(async (tx) => {
-        await tx`update problem_reports set screenshot_key = null where id = ${id}::uuid`;
-        await tx`insert into removed_objects (key) values (${key}) on conflict do nothing`;
-      });
-      out.moved++;
-      out.bytes += bytes.length;
-    } catch (e) {
-      out.failed++;
-      log.warn('could not bring a screenshot back from the bucket', { error: String(e) });
-    }
-  }
   for (const { id } of rows) {
     const r = await placeOf(sql, id);
     const f = await storedFile(ctx, id);

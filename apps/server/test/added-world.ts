@@ -323,9 +323,7 @@ export async function filesAreRight({
       join derived_items i on i.id = v.item_id join books b on b.id = i.book_id where v.rel_path is not null
     union select folder || '/' || c, 'cover' from books, unnest(array[cover_path, cover_sm_path]) c where c is not null
     union select b.folder || '/' || c, 'an old cover' from editions e join books b on b.id = e.book_id,
-      unnest(array[e.was_book->'cover'->>'lg', e.was_book->'cover'->>'sm']) c where c is not null
-    union select '.carrel-reports/' || id, 'a screenshot' from problem_reports
-      where screenshot_type is not null and screenshot_key is null`;
+      unnest(array[e.was_book->'cover'->>'lg', e.was_book->'cover'->>'sm']) c where c is not null`;
   for (const { rel, what } of others) {
     expect(existsSync(path.join(root, rel)), `${what}: ${rel}`).toBe(true);
     named.add(rel);

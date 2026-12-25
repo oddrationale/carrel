@@ -7,7 +7,7 @@ CREATE TABLE "problem_reports" (
 	"app_version" text NOT NULL,
 	"server_version" text NOT NULL,
 	"screenshot_type" text,
-	"screenshot_key" text,
+	"screenshot" bytea,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"done_at" timestamp with time zone
 );

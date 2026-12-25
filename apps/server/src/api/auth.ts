@@ -20,7 +20,7 @@ import {
 } from '@carrel/shared';
 import { timingSafeEqual } from 'node:crypto';
 import { forPerson, type AppCtx, type PersonCtx } from '../services/context.js';
-import { ANYONE, IN_APP, neededFor, route, type Needs } from './needs.js';
+import { ANYONE, IN_APP, neededFor, route, type Needs, OWNER_READS_OTHERS } from './needs.js';
 import { okAfter, thin } from './thin.js';
 import { hashPassword, hashToken, RateLimiter, verifyPassword } from '../lib/auth.js';
 import { addressKey, clientAddress } from '../lib/client-address.js';
@@ -119,7 +119,8 @@ export const connectedAgent: MiddlewareHandler<
   const { ctx, who } = c.env.agent;
   const { needs } = neededFor(c);
   // (Whatever the list of operations says. The others have tools that ask first, or are for people.)
-  if (c.req.method !== 'GET' || needs.who === 'anyone' || needs.token !== 'read')
+  const reads = (needs.who === 'person' && needs.token === 'read') || needs === OWNER_READS_OTHERS;
+  if (c.req.method !== 'GET' || !reads)
     throw forbidden('Agents can only run what reads the library.');
   checkToken(needs, who);
   checkRole(needs, who.user);

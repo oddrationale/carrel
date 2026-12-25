@@ -135,7 +135,7 @@ export async function bookPage(
   await page.getByTestId('read-btn').or(page.getByTestId('listen-btn')).first().waitFor();
   if (!whoSees) return 'title and buttons show';
   const files = page.getByTestId('edition-row');
-  // (Before 0.21 they were on the page itself.)
+  // (In 0.20 and before they were on the page itself.)
   const door = page.getByTestId('open-files').first();
   await door.or(files.first()).first().waitFor();
   if (await door.count()) await door.click();

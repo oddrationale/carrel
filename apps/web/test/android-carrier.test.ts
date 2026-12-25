@@ -205,6 +205,30 @@ describe('a cancel in the notification', () => {
     expect(carrier.entries()).toEqual([]);
   });
 
+  it('still counts when the sign-in has ended by the time the app is opened', async () => {
+    await cancelled();
+    phone.connect(null);
+    await ended(() => {});
+    phone.connect(null);
+    carrier.log = [];
+    phone.connect(server.remote);
+    await awhile();
+    expect(phone.state('moby-e')).toBeNull();
+    expect(carrier.log).not.toContain('add moby-e');
+    expect(carrier.state().results).toEqual({});
+  });
+
+  it('is only told to whoever it was', async () => {
+    await cancelled();
+    carrier.appEnds();
+    const other = starts('ahab');
+    other.connect(server.remote);
+    expect(carrier.state().results).toEqual({});
+    other.close();
+    phone.connect(server.remote);
+    expect(phone.state('moby-e')).toBeNull();
+  });
+
   it('doesn’t count any more when they ask for the book again', async () => {
     disk.full = true;
     carrier.fail('moby-e', 'cancelled');
@@ -344,6 +368,20 @@ describe('when it can’t', () => {
     carrier.onWifi = true;
     phone.wake();
     await vi.waitFor(() => expect(phone.state('dagg-e')?.ready).toBe(true));
+  });
+
+  it('says so when it waits on Wi-Fi because the VPN uses mobile data too', async () => {
+    phone.download(server.ebook('moby', 'Call me Ishmael.'), 'moby-e');
+    await handed('moby-e');
+    phone.wifiOnly = true;
+    [carrier.isRunning, carrier.isWaiting, carrier.mixed] = [true, true, true];
+    phone.wake();
+    expect(phone.state('moby-e')?.coming).toMatchObject({ step: 'waiting', forWifi: true });
+    expect(phone.vpnInTheWay).toBe(true);
+    phone.wifiOnly = false;
+    phone.wake();
+    expect(phone.state('moby-e')?.coming?.forWifi).toBeUndefined();
+    expect(phone.vpnInTheWay).toBe(false);
   });
 
   it('has no question left on its way when it tries again', async () => {

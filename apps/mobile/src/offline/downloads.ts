@@ -1145,7 +1145,7 @@ export function createDownloads({
             : 'queued';
     const forWifi =
       turn >= 0
-        ? !carried.isRunning && carrier!.wifiOnly
+        ? carrier!.wifiOnly && (!carried.isRunning || (step === 'waiting' && needsWifi()))
         : step === 'waiting' && !!link && needsWifi();
     const total = files?.reduce((n, f) => n + f.size, 0) || edition?.sizeBytes || 0;
     state.coming = {
@@ -1339,6 +1339,10 @@ export function createDownloads({
     },
     get wifiOnly() {
       return carrier?.wifiOnly ?? false;
+    },
+    /** It waits for Wi-Fi on Wi-Fi: the VPN uses mobile data too. */
+    get vpnInTheWay() {
+      return !!carrier?.wifiOnly && carrier.isMixed();
     },
     set wifiOnly(only: boolean) {
       if (!carrier) return;

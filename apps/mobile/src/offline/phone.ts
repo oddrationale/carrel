@@ -380,7 +380,9 @@ export function openPhone({
         // (What older apps kept for everyone together can have more of theirs.)
         const all = shareOut(disk, before);
         const others = new Set(othersThan(disk, userId).map((o) => o.person));
-        const gone = [...others].map((person) => removeAll(disk, person, before)).every(Boolean);
+        const gone = [...others]
+          .map((person) => removeAll(disk, person, before, carrier))
+          .every(Boolean);
         othersStay = !all || !gone;
         void emptyImages().catch(() => {});
       } catch {
@@ -395,7 +397,7 @@ export function openPhone({
       places.forget();
       close();
       void emptyImages().catch(() => {});
-      return userId === null || removeAll(disk, userId, before);
+      return userId === null || removeAll(disk, userId, before, carrier);
     },
   };
 }
@@ -424,10 +426,16 @@ const othersThan = (disk: Disk, userId: string | null) =>
   ].filter((o) => o.person !== userId);
 
 /** The places first: those could be sent. */
-function removeAll(disk: Disk, person: string, before?: PlacesBefore): boolean {
+function removeAll(
+  disk: Disk,
+  person: string,
+  before?: PlacesBefore,
+  carrier?: Carrier | null,
+): boolean {
   let shared = false;
   safely(() => void (shared = shareOut(disk, before)));
   const placesGone = removePlaces(disk, person, shared);
+  safely(() => carrier?.forget(person));
   // (What was reached of these is marked, and goes at the next start.)
   const booksGone = done(() => removeBooks(disk, person));
   const catalogGone = done(() => removeCatalog(disk, person));

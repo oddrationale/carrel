@@ -1,7 +1,6 @@
 package org.carrel.downloads
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,8 +26,13 @@ data class Next(val entry: Entry, val item: Item)
  * It is also the one that says who may write. Everything that touches a book's file runs in `ifMine`, and that
  * and every change here exclude each other. So once `remove`, `clear` or `end` has returned, nothing of what was
  * going on before is written any more.
+ *
+ * What was cancelled is written down apart from the list, and the phone can go off between the two. A book that is
+ * in both is cancelled. So a cancel is written before the list, and leaves only once the list is without the book.
+ * Only when someone asks for that book again it leaves first. `onStored`: one of the two was changed (for tests).
  */
-class Queue(private val file: File) {
+class Queue(private val file: File, private val onStored: () -> Unit = {}) {
+  private val cancelled = Cancelled(File("${file.path}.cancelled"), onStored)
   /** Whose books these are, and which server they come from. */
   private var owner: String? = null
   private var server: String? = null
@@ -63,6 +67,8 @@ class Queue(private val file: File) {
     if (at >= 0) entries[at] = entry else entries.add(entry)
     val old = results.remove(entry.id)
     try {
+      // (They want it after all. First this: with both on the phone, the cancel is what counts.)
+      owner?.let { cancelled.remove(it, entry.id) }
       write()
       return true
     } catch (_: IOException) {
@@ -77,6 +83,7 @@ class Queue(private val file: File) {
   fun remove(id: String) {
     val had = entries.removeAll { it.id == id }
     if (results.remove(id) != null || had) writeAnyhow()
+    owner?.let { cancelled.remove(it, id) }
   }
 
   /** Someone tapped Cancel in the notification. The app can be closed, so what has come goes here. */
@@ -84,12 +91,16 @@ class Queue(private val file: File) {
   fun cancel(id: String): Boolean {
     val entry = entries.find { it.id == id } ?: return false
     entries.remove(entry)
-    results[id] = "cancelled"
-    writeAnyhow()
+    owner?.let { cancelled.add(it, id) }
     for (item in entry.items) File(item.part).delete()
+    writeAnyhow()
     return true
   }
 
+  /** They have signed out, and nothing of theirs stays. */
+  @Synchronized fun forget(person: String) = cancelled.forget(person)
+
+  /** (What was cancelled stays until the app has heard it, also when the sign-in has ended by then.) */
   @Synchronized
   fun clear() {
     entries.clear()
@@ -98,15 +109,17 @@ class Queue(private val file: File) {
     server = null
     run++
     running = false
-    if (file.exists() && !file.delete()) writeAnyhow()
+    if (file.exists() && !file.delete()) writeAnyhow() else onStored()
   }
 
   /** Why these stopped. Told until `heard`. */
-  @Synchronized fun results(): Map<String, String> = results.toMap()
+  @Synchronized
+  fun results(): Map<String, String> = results + cancelled.of(owner).associateWith { "cancelled" }
 
   @Synchronized
   fun heard(id: String) {
     if (results.remove(id) != null) writeAnyhow()
+    owner?.let { cancelled.remove(it, id) }
   }
 
   @Synchronized fun ids(): List<String> = entries.map { it.id }
@@ -220,6 +233,11 @@ class Queue(private val file: File) {
     for (i in 0 until list.length()) entryOf(list.getJSONObject(i))?.let { entries.add(it) }
     val told = all.optJSONObject("results") ?: JSONObject()
     for (id in told.keys()) results[id] = told.getString(id)
+    // (Cancelled, and the phone went off before this list could say so.)
+    val gone = cancelled.of(owner)
+    for (e in entries.filter { it.id in gone }) e.items.forEach { File(it.part).delete() }
+    // (Written now: once the app has heard of the cancel, only this list still knows.)
+    if (entries.removeAll { it.id in gone }) writeAnyhow()
   }
 
   private fun write() {
@@ -229,12 +247,8 @@ class Queue(private val file: File) {
         .put("server", server)
         .put("entries", JSONArray(entries.map(::jsonOf)))
         .put("results", JSONObject(results.toMap()))
-    val next = File("${file.path}.new")
-    FileOutputStream(next).use {
-      it.write(all.toString().toByteArray())
-      it.fd.sync()
-    }
-    if (!next.renameTo(file)) throw IOException("The list of downloads can't be written.")
+    writeWhole(file, all.toString())
+    onStored()
   }
 
   /**
@@ -246,6 +260,7 @@ class Queue(private val file: File) {
       write()
     } catch (_: IOException) {
       file.delete()
+      onStored()
     }
   }
 

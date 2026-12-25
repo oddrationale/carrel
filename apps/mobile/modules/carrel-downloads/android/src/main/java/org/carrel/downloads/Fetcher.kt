@@ -164,6 +164,9 @@ class Fetcher(
     part.inputStream().use { input ->
       val buffer = ByteArray(256 * 1024)
       while (true) {
+        // (A large one takes a while, and Android can have stopped this by now.)
+        if (gate.ifMine {} == null) return Outcome.STOPPED
+        if (isClosed) return Outcome.LATER
         val n = input.read(buffer)
         if (n < 0) break
         sum.update(buffer, 0, n)

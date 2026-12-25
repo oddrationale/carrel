@@ -102,12 +102,15 @@ class DownloadJob : JobService() {
     var isWaiting = false
       private set
 
-    private var network: Network? = params.network
+    @Volatile private var network: Network? = params.network
     @Volatile private var fetcher = fetcherOn(network)
     private val pause = ReentrantLock()
     private val goOn = pause.newCondition()
     private var hurried = false
+    @Volatile private var waitsForWifi = false
     private var shown = ""
+    private var shownPercent = 0
+    private var shownAt = 0L
     private var toldAt = 0L
 
     fun start() {
@@ -132,8 +135,11 @@ class DownloadJob : JobService() {
     }
 
     fun useNetwork(next: Network?) {
-      // (Android also says so when the same one only got faster, or slower.)
-      if (next == network) return
+      // (Android also says so when the same one only got faster or slower, or a VPN has something else under it.)
+      if (next == network) {
+        if (!carrier.mayUse(next)) fetcher?.stop() else if (waitsForWifi) hurry()
+        return
+      }
       network = next
       val old = fetcher
       fetcher = fetcherOn(next)
@@ -174,13 +180,16 @@ class DownloadJob : JobService() {
           return true
         }
         at = entry
-        show(entry, waiting = tries > 0)
+        waitsForWifi = !carrier.mayUse(network)
+        show(entry, waiting = tries > 0 || waitsForWifi)
         val outcome =
-          fetcher?.get(item, headers, queue.gate(run, entry)) {
-            tries = 0
-            quietSince = SystemClock.elapsedRealtime()
-            tell(entry)
-          } ?: Outcome.LATER
+          if (waitsForWifi) Outcome.LATER
+          else
+            fetcher?.get(item, headers, queue.gate(run, entry)) {
+              tries = 0
+              quietSince = SystemClock.elapsedRealtime()
+              tell(entry)
+            } ?: Outcome.LATER
         if (!queue.isCurrent(run)) return true
         when (outcome) {
           Outcome.DONE -> tries = 0
@@ -195,7 +204,9 @@ class DownloadJob : JobService() {
           Outcome.FULL -> queue.fail(run, entry, "full")
           Outcome.ENDED -> carrier.refused(run, headers)
           Outcome.LATER -> {
-            if (SystemClock.elapsedRealtime() - quietSince > PATIENCE_MS) {
+            waitsForWifi = !carrier.mayUse(network)
+            val patience = if (waitsForWifi) WIFI_PATIENCE_MS else PATIENCE_MS
+            if (SystemClock.elapsedRealtime() - quietSince > patience) {
               queue.rest(run)
               return false
             }
@@ -227,24 +238,37 @@ class DownloadJob : JobService() {
       val now = SystemClock.elapsedRealtime()
       if (now - toldAt < TELL_MS) return
       toldAt = now
+      if (!carrier.mayUse(network)) fetcher?.stop()
       show(entry, waiting = false)
       carrier.onChange?.invoke()
     }
 
-    /** Only when it says something else than before: Android ignores an app that changes it all the time. */
+    /**
+     * Only when it says something else than before, and not every percent of a fast one: Android makes its buttons
+     * anew each time, and a finger that is just on Cancel would have touched nothing.
+     */
     fun show(entry: Entry?, waiting: Boolean) {
       if (work !== this) return
       val percent = entry?.let { queue.percent(it.id) } ?: 0
       val more = (queue.ids().size - 1).coerceAtLeast(0)
-      val now = "${entry?.id} $percent $more $waiting ${carrier.isAppOpen}"
-      if (now == shown) return
+      val now = "${entry?.id} $more $waiting $waitsForWifi ${carrier.isAppOpen}"
+      val time = SystemClock.elapsedRealtime()
+      if (now == shown && (percent == shownPercent || time - shownAt < SHOW_MS)) return
       shown = now
-      val notification = notificationOf(entry, percent, more, waiting)
+      shownPercent = percent
+      shownAt = time
+      val says =
+        when {
+          !waiting -> R.string.carrel_downloads_running
+          waitsForWifi -> R.string.carrel_downloads_waiting_wifi
+          else -> R.string.carrel_downloads_waiting
+        }
+      val notification = notificationOf(entry, percent, more, says)
       setNotification(params, NOTIFICATION, notification, JOB_END_NOTIFICATION_POLICY_REMOVE)
     }
   }
 
-  private fun notificationOf(entry: Entry?, percent: Int, more: Int, waiting: Boolean): Notification {
+  private fun notificationOf(entry: Entry?, percent: Int, more: Int, says: Int): Notification {
     val channel =
       NotificationChannel(
         CHANNEL,
@@ -279,8 +303,6 @@ class DownloadJob : JobService() {
       return b.setContentTitle(getString(R.string.carrel_downloads_getting_ready))
         .setProgress(0, 0, true)
         .build()
-    val says =
-      if (waiting) R.string.carrel_downloads_waiting else R.string.carrel_downloads_running
     // (By its address each book has a Cancel of its own.)
     val cancel =
       PendingIntent.getBroadcast(
@@ -310,9 +332,12 @@ class DownloadJob : JobService() {
     const val CHANNEL = "downloads"
     const val NOTIFICATION = 286
     const val TELL_MS = 500L
+    const val SHOW_MS = 10_000L
     const val RETRY_MS = 5_000L
     const val RETRY_MAX_MS = 60_000L
     /** Without a byte for this long, the phone may rest. Android starts the job again after a while. */
     const val PATIENCE_MS = 10 * 60_000L
+    /** (A VPN can be like this for good.) */
+    const val WIFI_PATIENCE_MS = 60_000L
   }
 }

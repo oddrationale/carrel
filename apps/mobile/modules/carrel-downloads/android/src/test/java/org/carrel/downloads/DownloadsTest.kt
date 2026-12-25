@@ -219,6 +219,173 @@ class DownloadsTest {
     assertEquals(emptyMap<String, String>(), Queue(listFile()).results())
   }
 
+  private fun cancels() = folder.root.list()!!.filter { "cancelled" in it }
+
+  @Test
+  fun `a cancel is told once they are back, also after the sign-in ended and at another address`() {
+    add("moby", item("moby"))
+    queue.cancel("moby")
+    queue.end(queue.begin())
+    queue.clear()
+    queue = Queue(listFile())
+    assertEquals(emptyMap<String, String>(), queue.results())
+    queue.open("ahab", "https://a")
+    assertEquals(emptyMap<String, String>(), queue.results())
+    queue.open("ishmael", "https://b")
+    assertEquals(mapOf("moby" to "cancelled"), queue.results())
+    queue.heard("moby")
+    assertEquals(emptyList<String>(), cancels())
+  }
+
+  @Test
+  fun `a cancel counts when the phone goes off before the list is written`() {
+    val moby = add("moby", item("moby"))
+    add("pip", item("pip"))
+    part(moby.items[0], 1000)
+    val list = listFile().readText()
+    queue.cancel("moby")
+    part(moby.items[0], 1000)
+    listFile().writeText(list)
+    queue = Queue(listFile())
+    assertEquals(listOf("pip"), queue.ids())
+    assertEquals("pip", queue.next(queue.begin())!!.entry.id)
+    assertFalse(File(moby.items[0].part).exists())
+    assertEquals(mapOf("moby" to "cancelled"), queue.results())
+    // Also once the app has heard it, and the phone goes off again.
+    queue.heard("moby")
+    queue = Queue(listFile())
+    assertEquals(listOf("pip"), queue.ids())
+    assertEquals(emptyMap<String, String>(), queue.results())
+  }
+
+  @Test
+  fun `a book that was cancelled and is asked for again is fetched, also after a restart`() {
+    add("moby", item("moby"))
+    queue.cancel("moby")
+    add("moby", item("moby"))
+    queue = Queue(listFile())
+    queue.open("ishmael", "https://a")
+    assertEquals(emptyMap<String, String>(), queue.results())
+    assertEquals("moby", queue.next(queue.begin())!!.entry.id)
+  }
+
+  private class PhoneOff : Error()
+
+  /**
+   * The list and the cancels are apart, and the phone can go off after any change to either, or have no room
+   * for the list. Whatever it is: Moby was cancelled, and comes back only when someone asks for it.
+   */
+  @Test
+  fun `wherever the phone goes off, only a book that is asked for again comes back`() {
+    val moby = Entry("moby", "moby", listOf(item("moby")))
+    val pip = Entry("pip", "pip", listOf(item("pip")))
+    val noList = File("${listFile().path}.new")
+    // What they asked for last. (A cancel counts from the first change on the phone.)
+    var asked = false
+    fun want(queue: Queue) {
+      asked = true
+      queue.add(moby)
+    }
+    fun cancel(queue: Queue) {
+      asked = false
+      queue.cancel("moby")
+    }
+    val steps =
+      mapOf<String, (Queue) -> Unit>(
+        "nothing" to {},
+        "cancel" to { cancel(it) },
+        "heard" to { it.heard("moby") },
+        "remove" to { it.remove("moby") },
+        "clear" to { it.clear() },
+        "forget" to { it.forget("ishmael") },
+        "forget, clear" to { it.forget("ishmael"); it.clear() },
+        "clear, forget" to { it.clear(); it.forget("ishmael") },
+        "add" to { want(it) },
+        "add, cancel" to { want(it); cancel(it) },
+        "add, cancel, heard" to { want(it); cancel(it); it.heard("moby") },
+      )
+    var stops = 0
+    // Before it: still in the list as well (the phone went off in the middle of the cancel), or not any more.
+    for (torn in listOf(true, false)) {
+      for (full in listOf(true, false)) {
+        for ((name, step) in steps) {
+          var at = 0
+          do {
+            at++
+            folder.root.listFiles()!!.forEach { it.deleteRecursively() }
+            queue = Queue(listFile()).apply { open("ishmael", "https://a") }
+            assertTrue(queue.add(moby) && queue.add(pip))
+            val list = listFile().readText()
+            queue.cancel("moby")
+            if (torn) listFile().writeText(list)
+            if (full) noList.mkdir()
+
+            var left = at
+            asked = false
+            val wentOff =
+              try {
+                val now = Queue(listFile()) { if (--left == 0) throw PhoneOff() }
+                now.open("ishmael", "https://a")
+                step(now)
+                false
+              } catch (_: PhoneOff) {
+                true
+              }
+            if (wentOff) stops++
+            val case = "$name, torn: $torn, full: $full, off after change $at: $wentOff"
+
+            noList.delete()
+            repeat(3) {
+              queue = Queue(listFile()).apply { open("ishmael", "https://a") }
+              if (!asked) assertFalse(case, "moby" in queue.ids())
+              // (The app adds it again when it is neither coming nor cancelled.)
+              if (asked) assertFalse(case, "moby" in queue.results())
+              if (asked && !wentOff && !full) assertTrue(case, "moby" in queue.ids())
+              if (!full && "clear" !in name) assertTrue(case, "pip" in queue.ids())
+              // The app hears of it, and the phone is started again.
+              queue.results().keys.forEach(queue::heard)
+            }
+            assertEquals(case, emptyMap<String, String>(), queue.results())
+          } while (wentOff)
+        }
+      }
+    }
+    assertTrue("$stops", stops > 50)
+  }
+
+  @Test
+  fun `a cancel is forgotten when they want it after all, or sign out`() {
+    add("moby", item("moby"))
+    add("pip", item("pip"))
+    queue.cancel("moby")
+    queue.cancel("pip")
+    add("moby", item("moby"))
+    assertEquals(setOf("pip"), queue.results().keys)
+    queue.forget("ishmael")
+    assertEquals(emptyMap<String, String>(), queue.results())
+    assertEquals(emptyList<String>(), cancels())
+  }
+
+  @Test
+  fun `a VPN with mobile data under it isn't Wi-Fi`() {
+    fun of(vararg kinds: Int) = kinds::contains
+    val (mobile, wifi, cable, vpn) = listOf(0, 1, 3, 4)
+    for (yes in listOf(of(wifi), of(cable), of(vpn, wifi))) assertTrue(Wifi.isOnly(yes))
+    for (no in listOf(of(mobile), of(vpn), of(vpn, mobile), of(vpn, wifi, mobile))) assertFalse(Wifi.isOnly(no))
+    assertTrue(Wifi.isMixed(of(vpn, wifi, mobile)))
+    assertFalse(Wifi.isMixed(of(vpn, wifi)))
+    assertFalse(Wifi.isMixed(of(vpn, mobile)))
+  }
+
+  @Test
+  fun `checking a file ends when the job was stopped`() {
+    val moby = add("moby", item("moby"))
+    part(moby.items[0], whale.size)
+    fetcher.close()
+    assertEquals(Outcome.LATER, get(moby))
+    assertTrue(File(moby.items[0].part).exists())
+  }
+
   @Test
   fun `the queue is there after a restart, for the same person and server`() {
     val moby = add("moby", item("moby-1"), item("moby-2"))

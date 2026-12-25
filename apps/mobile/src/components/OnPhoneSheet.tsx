@@ -16,10 +16,12 @@ const KEEP_OPEN =
   'Keep Carrel open on the screen while it downloads. If you leave or lock the phone, it stops, and goes on from there when you come back.';
 
 /** While something is on its way. (Before Android 14, and when Android doesn't take it, the app does it itself.) */
-export const comingNote = ({ goesOn }: Downloads) =>
-  goesOn
-    ? 'You can close Carrel or lock the phone meanwhile. If the connection goes, the download waits for it and goes on from there.'
-    : KEEP_OPEN;
+export const comingNote = ({ goesOn, vpnInTheWay }: Downloads) =>
+  vpnInTheWay
+    ? 'Your VPN also uses mobile data, so downloads wait. To go on, turn off “Only on Wi-Fi” in Settings → Downloads, or the VPN.'
+    : goesOn
+      ? 'You can close Carrel or lock the phone meanwhile. If the connection goes, the download waits for it and goes on from there.'
+      : KEEP_OPEN;
 
 /** "Downloading · 42%", "On this phone · 412 MB" */
 export function copyLine({ ready, bytes: size, coming }: CopyState, ended?: boolean): string {

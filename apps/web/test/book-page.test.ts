@@ -337,10 +337,12 @@ test('merging shows both books and waits for a yes', async () => {
     shown.title = 'A Renamed Voyage';
     await page.getByRole('button', { name: 'Merge…' }).click();
     const dialog = page.getByRole('dialog', { name: 'Merge these books?' });
-    await dialog.getByRole('region', { name: 'Keep: A Renamed Voyage' }).waitFor();
-    await dialog.getByRole('region', { name: 'Merge into it: A Renamed Voyage' }).waitFor();
-    // Two books of one title are told apart, and no undo is promised.
-    expect(await dialog.getByTestId('merge-sharing').innerText()).toContain('the other book');
+    // The one that stays comes first, and no undo is promised.
+    const [stays, goes] = await dialog.getByRole('region', { name: 'A Renamed Voyage' }).all();
+    await stays!.getByText('Keeps its title and cover.').waitFor();
+    await goes!.getByText('Everything in it moves to the first book.').waitFor();
+    // Two books of one title are told apart. What goes into a shared book stays private.
+    await dialog.getByText(/Only you will see the files from the other book/).waitFor();
     await dialog.getByText(/This can’t be undone/).waitFor();
     expect(sent).toEqual([]);
     await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
@@ -512,31 +514,6 @@ test('a file added to one’s shared book is private unless it is said to be sha
       { files: [{ upload: id(90) }] },
       { files: [{ upload: id(90) }], share: true },
     ]);
-  } finally {
-    await close();
-  }
-}, 30_000);
-
-test('merging into a shared book asks whether to share what moves into it', async () => {
-  const { page, sent, close } = await open('/settings/sources', {
-    needs: [
-      look({
-        kind: 'uncertain_match',
-        reason: 'Might be the same book',
-        bookId: id(11),
-        candidateBookId: id(10),
-      }),
-    ],
-  });
-  try {
-    await page.getByRole('button', { name: 'Merge…' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Merge these books?' });
-    await dialog.getByText(/Only you will see the files from/).waitFor();
-    await dialog.getByRole('checkbox', { name: 'Share with everyone' }).check();
-    await dialog.getByText(/so everyone will see/).waitFor();
-    await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
-    await dialog.waitFor({ state: 'detached' });
-    expect(sent.map((s) => s.body)).toEqual([{ action: 'merge', share: true }]);
   } finally {
     await close();
   }

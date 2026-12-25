@@ -225,6 +225,7 @@ export {
   SHARED_IN_TRASH,
   notesLostLine,
   notesOthersLose,
+  mergeWords,
   movedSharing,
   onlyYouLine,
   sharingWords,

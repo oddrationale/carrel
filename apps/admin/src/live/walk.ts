@@ -194,7 +194,13 @@ export async function needsALook(
   await page.goto(`${base}/settings/sources`);
   await page.getByTestId('add-source').waitFor();
   const rows = page.getByTestId('needs-row');
-  if (expected.items) await rows.first().waitFor();
+  if (expected.items) {
+    // (After 0.22 they have a page of their own.)
+    const link = page.getByTestId('attention-row');
+    await rows.or(link).first().waitFor();
+    if (await link.count()) await link.click();
+    await rows.first().waitFor();
+  }
   const shown = await rows.count();
   must(shown === expected.items, `${shown} of ${expected.items} show.`);
   const remove = page.getByRole('button', { name: /^(Delete|Remove) this copy…$/ });

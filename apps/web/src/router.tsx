@@ -28,6 +28,7 @@ const DeckPage = lazyRouteComponent(() => import('./routes/deck'), 'DeckPage');
 const ReviewPage = lazyRouteComponent(() => import('./routes/review'), 'ReviewPage');
 const SettingsPage = lazyRouteComponent(() => import('./routes/settings'), 'SettingsPage');
 const SourcesPage = lazyRouteComponent(() => import('./routes/sources'), 'SourcesPage');
+const AttentionPage = lazyRouteComponent(() => import('./routes/attention'), 'AttentionPage');
 const ConnectionsPage = lazyRouteComponent(() => import('./routes/connections'), 'ConnectionsPage');
 const DevicesPage = lazyRouteComponent(() => import('./routes/devices'), 'DevicesPage');
 const ConnectPage = lazyRouteComponent(() => import('./routes/connect'), 'ConnectPage');
@@ -184,6 +185,11 @@ export const sourcesRoute = createRoute({
   path: 'settings/sources',
   component: SourcesPage,
 });
+export const attentionRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings/attention',
+  component: AttentionPage,
+});
 export const connectionsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'settings/connections',
@@ -289,6 +295,7 @@ const routeTree = rootRoute.addChildren([
       deckRoute,
       settingsRoute,
       sourcesRoute,
+      attentionRoute,
       connectionsRoute,
       devicesRoute,
       trashRoute,

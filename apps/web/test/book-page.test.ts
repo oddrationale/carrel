@@ -331,6 +331,7 @@ test('merging shows both books and waits for a yes', async () => {
     ],
   });
   try {
+    await page.getByRole('link', { name: /Needs attention 1/ }).click();
     await page.getByRole('button', { name: 'Merge…' }).waitFor();
     await page.waitForLoadState('networkidle');
     // Shared since the row was drawn: the question is about the book as it is now.
@@ -448,7 +449,7 @@ const copies = { ...duplicate, editionId: id(44) };
 const paths = (sent: Sent[]) => sent.map((s) => `${s.method} ${s.path.split('/api/v1')[1]}`);
 
 test('a second copy is removed by name, with the mark of what was agreed to', async () => {
-  const { page, sent, close } = await open('/settings/sources', {
+  const { page, sent, close } = await open('/settings/attention', {
     shown: second,
     needs: [copies],
     deletes: ['changed'],
@@ -521,7 +522,7 @@ test('older audio is deleted with the mark of what was agreed to, and asked agai
 }, 30_000);
 
 test('a copy that someone else removed first is said calmly', async () => {
-  const { page, close } = await open('/settings/sources', {
+  const { page, close } = await open('/settings/attention', {
     shown: second,
     needs: [copies],
     deletes: ['gone'],
@@ -539,7 +540,7 @@ test('a copy that someone else removed first is said calmly', async () => {
 
 test('nothing is offered when the other copy has gone since the row was drawn', async () => {
   const shown = { ...second };
-  const { page, sent, close } = await open('/settings/sources', { shown, needs: [copies] });
+  const { page, sent, close } = await open('/settings/attention', { shown, needs: [copies] });
   try {
     await page.getByRole('button', { name: 'Delete this copy…' }).waitFor();
     await page.waitForLoadState('networkidle');
@@ -555,7 +556,7 @@ test('nothing is offered when the other copy has gone since the row was drawn', 
 }, 30_000);
 
 test('when the server doesn’t say which copy, the book is opened instead', async () => {
-  const { page, close } = await open('/settings/sources', {
+  const { page, close } = await open('/settings/attention', {
     shown: second,
     needs: [duplicate],
     viewport: { width: 360, height: 740 },

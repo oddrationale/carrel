@@ -117,6 +117,7 @@ function RootStack() {
             <Stack.Screen name="notes/[id]" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="review" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="sources" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="attention" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="connections" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="devices" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="people" options={{ animation: 'slide_from_right' }} />

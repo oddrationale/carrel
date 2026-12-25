@@ -62,6 +62,8 @@ const BY_NAME: Record<string, ReportPage> = {
   series: 'Series',
   authors: 'Authors',
   sources: 'Upload books',
+  // (It was part of that page. A name of its own would be refused by servers from before.)
+  attention: 'Upload books',
   downloads: 'Downloads',
   trash: 'Trash',
   connections: 'Connections',

@@ -19,6 +19,7 @@ test('only the kind of page goes along with a report, never its address', () => 
     [`/study/decks/${id}`, 'Study'],
     ['/study/review', 'Review'],
     ['/settings/sources', 'Upload books'],
+    ['/settings/attention', 'Upload books'],
     ['/trash', 'Trash'],
     [`/anything/${id}`, 'Other'],
   ] as const) {

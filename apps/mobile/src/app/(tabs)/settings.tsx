@@ -26,7 +26,8 @@ import {
 import { Button } from '@/components/Button';
 import { LargeTitleScreen } from '@/components/Screen';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
-import { GroupLabel, ListRow, Tag } from '@/components/ListRow';
+import { AttentionRow } from '@/components/AttentionRow';
+import { GroupLabel, ListRow } from '@/components/ListRow';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
 import { queryKeyOf } from '@/lib/query-key';
@@ -84,7 +85,6 @@ export default function SettingsScreen() {
   const takesReports = level === undefined || level >= REPORTS_SINCE;
   const host = session ? displayHost(session.serverUrl) : '';
   const connected = status.isSuccess;
-  const needs = home.data?.needsLookCount ?? 0;
   const folderCount = sources.data?.length;
   const s = settings.data;
   const zone = s?.timeZone;
@@ -224,14 +224,10 @@ export default function SettingsScreen() {
         ) : null}
 
         <GroupLabel>Library</GroupLabel>
+        <AttentionRow />
         <ListRow
           title="Upload books"
           caption={runsServer && folderCount ? plural(folderCount, 'watched folder') : undefined}
-          trailing={
-            needs > 0 ? (
-              <Tag kind="warn" label={`${needs} need${needs === 1 ? 's' : ''} attention`} />
-            ) : undefined
-          }
           chevron
           onPress={() => router.push('/sources')}
         />

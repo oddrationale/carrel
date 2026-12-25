@@ -33,6 +33,7 @@ import { applyTheme } from '../lib/theme';
 import { meQuery, signedOut } from '../lib/places';
 import { sender } from '../lib/upload';
 import { Segmented, PageLoading } from '../components/ui';
+import { AttentionRow } from '../components/AttentionRow';
 import { useSnack } from '../components/Snackbar';
 import { InstallDialog, canInstall } from '../components/InstallHint';
 import { audio } from '../audio/engine';
@@ -120,7 +121,6 @@ export function SettingsPage() {
     queryFn: api.problemReports,
     enabled: runs === true,
   });
-  const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook });
   const tokens = useQuery({ queryKey: qk.tokens, queryFn: api.accessTokens });
   const devices = useQuery({ queryKey: qk.devices, queryFn: api.devices });
   const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
@@ -162,7 +162,6 @@ export function SettingsPage() {
   if (settings.isPending) return <PageLoading />;
   const s = settings.data;
   if (!s) return null;
-  const needCount = needs.data?.items.length ?? 0;
   const folderCount = sources.data?.length ?? 0;
   const trashCount = home.data?.trashCount ?? 0;
 
@@ -219,6 +218,7 @@ export function SettingsPage() {
       </Section>
 
       <Section title="Library">
+        <AttentionRow />
         <Link
           to="/settings/sources"
           className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
@@ -233,11 +233,6 @@ export function SettingsPage() {
               From this device{folderCount > 0 && ` · ${plural(folderCount, 'watched folder')}`}
             </span>
           </span>
-          {needCount > 0 && (
-            <span className="tag tag-warn">
-              {needCount} need{needCount === 1 ? 's' : ''} attention
-            </span>
-          )}
           <ChevronRight size={20} className="text-text-muted" />
         </Link>
         <Link

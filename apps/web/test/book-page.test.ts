@@ -344,6 +344,9 @@ test('merging shows both books and waits for a yes', async () => {
     await goes
       .getByText('Its files, places, cards, notes and shelves move to the first book.')
       .waitFor();
+    // Files that look alike have their names, and only those.
+    await goes.getByText('Audiobook · Read by Rose Example · 1.9 MB · voyage-70.epub').waitFor();
+    await stays.getByText('EPUB · 1.9 MB', { exact: true }).waitFor();
     // Two books of one title are told apart. What goes into a shared book stays private.
     await dialog.getByText(/Only you will see the files from the other book/).waitFor();
     await dialog.getByText(/This can’t be undone/).waitFor();
@@ -368,7 +371,9 @@ test('merging shows both books and waits for a yes', async () => {
     expect(sent).toEqual([]);
     await merge.click();
     await dialog.waitFor({ state: 'detached' });
-    expect(sent.map((s) => s.body)).toEqual([{ action: 'merge' }]);
+    expect(sent).toMatchObject([
+      { path: `/api/v1/books/${id(10)}/merge`, body: { bookIds: [id(11)], as: 'full' } },
+    ]);
   } finally {
     await close();
   }
@@ -617,9 +622,14 @@ test('a question about one book doesn’t follow to another one', async () => {
     await page.getByRole('button', { name: 'Open', exact: true }).click();
     await page.getByRole('heading', { name: 'Private maps', exact: true }).waitFor();
     await page.getByRole('button', { name: 'More actions' }).click();
-    await page.getByRole('menuitem', { name: /Move into another book/ }).click();
+    await page.getByRole('menuitem', { name: /Merge into another book/ }).click();
     await page.getByTestId('book-picker').getByText('Shared atlas').click();
-    await page.getByText('Only you will see the files from “Private maps”.').waitFor();
+    const dialog = page.getByRole('dialog', { name: 'Merge these books?' });
+    await dialog.getByText('Only you will see the files from “Private maps”.').waitFor();
+    // A workbook's shelves aren't the book's.
+    await dialog.getByText('Its files, places, cards and notes move to the first book.').waitFor();
+    await dialog.getByRole('radio', { name: /The same book/ }).check();
+    await dialog.getByText(/notes and shelves move/).waitFor();
     await page.goBack();
     await page.getByRole('heading', { name: book.title, exact: true }).waitFor();
     expect(await page.getByRole('dialog').count()).toBe(0);

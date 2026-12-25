@@ -180,14 +180,23 @@ export function movedSharing(
     : `Only you see “${into.title}”, so ${it} will no longer be shared or on a shared shelf. ${OTHERS_KEEP}`;
 }
 
+/** What a book can be to the one it is merged into. */
+export const MERGE_AS = [
+  { as: 'companion', label: 'A workbook or guide', hint: 'Shown under Study.' },
+  { as: 'full', label: 'The same book', hint: 'Opens with Read or Listen.' },
+] as const;
+export type MergeAs = (typeof MERGE_AS)[number]['as'];
+
 /** What to say before two books are merged: of the one that stays, of the one that goes into it, and of both. */
 export const mergeWords = (
   from: SharedBook & { title: string },
   into: SharedBook & { title: string },
+  as: MergeAs,
   share = false,
 ) => ({
   into: 'Keeps its title and cover.',
-  from: 'Its files, places, cards, notes and shelves move to the first book.',
+  // (A workbook's shelves aren't the book's.)
+  from: `Its files, places, cards${as === 'full' ? ', notes and shelves' : ' and notes'} move to the first book.`,
   text: [movedSharing([from], into, share), 'This can’t be undone.'].filter((t) => !!t),
 });
 

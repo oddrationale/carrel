@@ -1,124 +1,51 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { BookOpen, Check, Pencil, Undo2, X } from 'lucide-react';
-import type { Rating, ReviewDone, ReviewItem } from '@carrel/shared';
-import { createCardAnswers, newAnswerId } from '@carrel/client';
-import { api, clock, errorMessage, invalidateStudy, queryClient, qk } from '../lib/api';
+import { createReview, GRADES, newAnswerId, reviewWords, type ReviewNow } from '@carrel/client';
+import { api, clock, invalidateStudy, queryClient } from '../lib/api';
 import { reviewRoute } from '../router';
 import { CardEditor } from '../components/CardEditor';
 import { Spinner } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
-import { plural } from '../lib/format';
 import { places } from '../lib/places';
 import { unsureAnswer } from '../lib/unsure-answer';
-
-const GRADES: { rating: Rating; label: string; key: string }[] = [
-  { rating: 'again', label: 'Again', key: '1' },
-  { rating: 'hard', label: 'Hard', key: '2' },
-  { rating: 'good', label: 'Good', key: '3' },
-  { rating: 'easy', label: 'Easy', key: '4' },
-];
 
 export function ReviewPage() {
   const { deckId } = reviewRoute.useSearch();
   const navigate = useNavigate();
   const say = useSnack();
-  const [item, setItem] = useState<ReviewItem | null>(null);
-  const [remaining, setRemaining] = useState(0);
-  const [done, setDone] = useState<ReviewDone | null>(null);
-  const [phase, setPhase] = useState<'loading' | 'card' | 'done' | 'error'>('loading');
-  const [revealed, setRevealed] = useState(false);
-  const [reviewed, setReviewed] = useState(0);
-  const [canUndo, setCanUndo] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const lastBook = useRef<{ id: string; title: string } | null>(null);
-  const shownAt = useRef(Date.now());
-  const [answers] = useState(() =>
-    createCardAnswers({
+  const answerRef = useRef<HTMLDivElement>(null);
+  const questionRef = useRef<HTMLHeadingElement>(null);
+  const [review] = useState(() =>
+    createReview({
       client: api,
       clock,
       newId: newAnswerId,
       userId: places.person ?? '',
       store: unsureAnswer,
+      deckId,
+      say,
+      onLeft: () => {
+        void invalidateStudy();
+        void queryClient.invalidateQueries({ queryKey: ['library', 'book'] });
+      },
     }),
   );
-  const answerRef = useRef<HTMLDivElement>(null);
-  const questionRef = useRef<HTMLHeadingElement>(null);
+  const now = useSyncExternalStore(review.subscribe, () => review.now);
+  const { phase, item, revealed, busy, reviewed } = now;
+  const { grade, undo, reveal } = review;
+  const words = reviewWords(now);
 
-  const show = useCallback((next: ReviewItem | null, rem: number) => {
-    setItem(next);
-    setRemaining(rem);
-    setRevealed(false);
-    shownAt.current = Date.now();
-    if (next) {
-      lastBook.current = { id: next.card.bookId, title: next.bookTitle ?? '' };
-      setPhase('card');
-    }
-  }, []);
-
-  /** If it fails, no card is left to answer: the one that was there can have its answer already. */
-  const loadNext = useCallback(async () => {
-    try {
-      const r = await answers.next(deckId);
-      setDone(r.done);
-      show(r.item, r.remaining);
-      if (!r.item) setPhase('done');
-    } catch (e) {
-      setItem(null);
-      setError(errorMessage(e));
-      setPhase('error');
-    }
-  }, [answers, deckId, show]);
-
-  useEffect(() => void loadNext(), [loadNext]);
+  useEffect(() => {
+    void review.load();
+    return review.leave;
+  }, [review]);
 
   useEffect(() => {
     if (phase === 'card')
       (revealed ? answerRef.current : questionRef.current)?.focus({ preventScroll: true });
   }, [phase, revealed, item?.card.id]);
-
-  const grade = useCallback(
-    async (rating: Rating) => {
-      if (!item || busy) return;
-      setBusy(true);
-      try {
-        const r = await answers.answer(item.card.id, rating, Date.now() - shownAt.current, deckId);
-        setReviewed((n) => n + 1);
-        setCanUndo(true);
-        if (r.next) show(r.next, r.remaining);
-        else await loadNext();
-        void invalidateStudy();
-        void queryClient.invalidateQueries({ queryKey: qk.book(item.card.bookId) });
-      } catch (e) {
-        say(errorMessage(e));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [item, busy, answers, deckId, show, loadNext, say],
-  );
-
-  const undo = useCallback(async () => {
-    if (!canUndo || busy) return;
-    setBusy(true);
-    try {
-      if (await answers.undo()) setReviewed((n) => Math.max(0, n - 1));
-      setCanUndo(false);
-      await loadNext();
-      void invalidateStudy();
-    } catch (e) {
-      say(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [canUndo, busy, answers, loadNext, say]);
-
-  const retry = async () => {
-    setPhase('loading');
-    await loadNext();
-  };
 
   const exit = useCallback(() => {
     if (deckId) void navigate({ to: '/study/decks/$deckId', params: { deckId } });
@@ -138,12 +65,12 @@ export function ReviewPage() {
       if ((k === ' ' || k === 'enter') && !revealed) {
         if (t.closest('button') && t.getAttribute('data-show') == null && k === 'enter') return;
         e.preventDefault();
-        setRevealed(true);
+        reveal();
         return;
       }
       if (k === 'e') return setEditing(true);
       if (revealed) {
-        const g = GRADES.find((x) => x.key === k);
+        const g = GRADES[Number(k) - 1];
         if (g) {
           e.preventDefault();
           void grade(g.rating);
@@ -155,10 +82,7 @@ export function ReviewPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [phase, revealed, grade, undo, exit, editing]);
-
-  const total = reviewed + remaining;
-  const position = Math.min(total, reviewed + 1);
+  }, [phase, revealed, grade, undo, reveal, exit, editing]);
 
   return (
     <div className="safe-x flex min-h-dvh flex-col bg-bg pb-[var(--safe-bottom)]">
@@ -171,9 +95,9 @@ export function ReviewPage() {
           aria-live="polite"
           data-testid="review-title"
         >
-          {phase === 'card' ? `Review · ${position} of ${total}` : 'Review'}
+          {words.title}
         </h1>
-        {canUndo && (
+        {reviewed > 0 && (
           <button
             type="button"
             className="btn btn-sm btn-text"
@@ -202,7 +126,7 @@ export function ReviewPage() {
           <div className="h-1 overflow-hidden rounded-full bg-track">
             <div
               className="h-full rounded-full bg-progress transition-[width] duration-300"
-              style={{ width: `${total ? (reviewed / total) * 100 : 0}%` }}
+              style={{ width: `${words.progress * 100}%` }}
             />
           </div>
         </div>
@@ -217,8 +141,8 @@ export function ReviewPage() {
         {phase === 'error' && (
           <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
             <p className="text-heading">Can’t load your cards</p>
-            <p className="muted">{error}</p>
-            <button type="button" className="btn btn-primary" onClick={() => void retry()}>
+            <p className="muted">{now.problem}</p>
+            <button type="button" className="btn btn-primary" onClick={() => void review.retry()}>
               Try again
             </button>
           </div>
@@ -267,7 +191,7 @@ export function ReviewPage() {
                 <button
                   type="button"
                   className="flex min-h-[60px] w-full items-center justify-center rounded-[10px] bg-primary-fill text-[16px] font-semibold text-on-primary-fill hover:brightness-110"
-                  onClick={() => setRevealed(true)}
+                  onClick={reveal}
                   aria-keyshortcuts="Space"
                   data-show
                   data-testid="show-answer"
@@ -280,14 +204,14 @@ export function ReviewPage() {
                   role="group"
                   aria-label="How well did you remember?"
                 >
-                  {GRADES.map((g) => (
+                  {GRADES.map((g, i) => (
                     <button
                       key={g.rating}
                       type="button"
                       className="flex min-h-[60px] flex-col items-center justify-center rounded-[10px] border border-outline bg-surface py-1 text-[15px] leading-5 font-semibold hover:bg-surface-2 disabled:opacity-60"
                       onClick={() => void grade(g.rating)}
                       disabled={busy}
-                      aria-keyshortcuts={g.key}
+                      aria-keyshortcuts={String(i + 1)}
                       data-testid={`grade-${g.rating}`}
                     >
                       {g.label}
@@ -306,9 +230,7 @@ export function ReviewPage() {
             </div>
           </>
         )}
-        {phase === 'done' && (
-          <Done done={done} reviewed={reviewed} book={lastBook.current} onDone={exit} />
-        )}
+        {phase === 'done' && <Done words={words} book={now.book} onDone={exit} />}
       </main>
 
       {item && (
@@ -317,12 +239,8 @@ export function ReviewPage() {
           onClose={() => setEditing(false)}
           card={item.card}
           bookId={item.card.bookId}
-          onSaved={(c) => {
-            if (c.suspended) {
-              void loadNext();
-            } else setItem((it) => (it ? { ...it, card: c } : it));
-          }}
-          onDeleted={() => void loadNext()}
+          onSaved={review.edited}
+          onDeleted={() => review.edited(null)}
         />
       )}
     </div>
@@ -330,18 +248,14 @@ export function ReviewPage() {
 }
 
 function Done({
-  done,
-  reviewed,
+  words,
   book,
   onDone,
 }: {
-  done: ReviewDone | null;
-  reviewed: number;
-  book: { id: string; title: string } | null;
+  words: ReturnType<typeof reviewWords>;
+  book: ReviewNow['book'];
   onDone: () => void;
 }) {
-  const total = done?.total ?? 0;
-  const sessionHad = reviewed > 0 || total > 0;
   return (
     <div
       className="flex flex-1 flex-col items-center justify-center gap-3 pb-16 text-center"
@@ -350,16 +264,11 @@ function Done({
       <div className="mb-3 flex h-20 w-20 items-center justify-center rounded-full bg-tonal text-primary">
         <Check size={36} strokeWidth={2} />
       </div>
-      <h2 className="text-title">{reviewed > 0 ? 'Review complete' : 'All done for today'}</h2>
-      {sessionHad && total > 0 && (
-        <p className="text-body text-text-muted">
-          You remembered {done!.firstTry} of {total} on the first try.
-        </p>
-      )}
-      {!sessionHad && <p className="text-body text-text-muted">No cards due.</p>}
-      {done && done.again > 0 && (
+      <h2 className="text-title">{words.done}</h2>
+      {words.remembered && <p className="text-body text-text-muted">{words.remembered}</p>}
+      {words.again && (
         <p className="text-caption text-text-muted" data-testid="again-line">
-          {plural(done.again, 'card')} to try again in 10 minutes.
+          {words.again}
         </p>
       )}
       <div className="mt-5 flex w-full max-w-[360px] flex-col gap-2">

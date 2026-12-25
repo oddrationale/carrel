@@ -61,7 +61,7 @@ export function CardEditor({
       if (!card) say('Card added.');
       else if (card.suspended !== c.suspended) {
         const old = card;
-        say(c.suspended ? 'Card suspended.' : 'Card resumed.', 'Undo', async () => {
+        say(c.suspended ? 'Card suspended.' : 'Card no longer suspended.', 'Undo', async () => {
           await api.updateCard(old.id, {
             question: old.question,
             answer: old.answer,

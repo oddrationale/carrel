@@ -91,7 +91,7 @@ describe('an answer', () => {
         deckId: 'deck',
       },
       // (The same card and rating once more is another answer.)
-      { cardId: 'a', rating: 'good', durationMs: 24 * 3_600_000, id: 'id 2', answeredAt: at(now) },
+      { cardId: 'a', rating: 'good', durationMs: 3_600_000, id: 'id 2', answeredAt: at(now) },
     ]);
   });
 

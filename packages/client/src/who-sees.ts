@@ -56,7 +56,7 @@ export interface WhoSeesOptions {
 
 export const STILL_BUSY = 'Your last change is still being saved. Try again.';
 
-const message = (e: unknown) =>
+export const messageOf = (e: unknown) =>
   e instanceof ApiError
     ? e.message
     : 'Can’t reach the server. Check your connection and try again.';
@@ -143,7 +143,7 @@ export function createWhoSees(options: () => WhoSeesOptions) {
       // Nobody else gets to see it by this. (The mark goes along all the same: the book may be shared by now.)
       await agree(o, { ...q, answers });
     } catch (e) {
-      if (mine === turn) set({ ...q, problem: message(e) });
+      if (mine === turn) set({ ...q, problem: messageOf(e) });
     }
   };
 
@@ -173,7 +173,7 @@ export function createWhoSees(options: () => WhoSeesOptions) {
       const unknown = sent && !wasRefused(e);
       const problem =
         (shown ? `Everyone can see ${shown} of the ${ones.length} files now. ` : '') +
-        (unknown ? NOT_KNOWN : changedSince(e) ? LOOK_AGAIN : message(e));
+        (unknown ? NOT_KNOWN : changedSince(e) ? LOOK_AGAIN : messageOf(e));
       // They are on another page by now, or it has to be known first how it is now: there is nothing more to ask.
       if (unknown || mine !== turn) {
         if (mine === turn) close();
@@ -210,7 +210,7 @@ export function createWhoSees(options: () => WhoSeesOptions) {
         done(o, book, what, await send(o, book, () => changeWhoSees(o.client, ones[0]!, what)));
       } catch (e) {
         if (isLastShared(e)) (onLastShared ?? o.say)(LAST_SHARED);
-        else o.say(wasRefused(e) ? message(e) : NOT_KNOWN);
+        else o.say(wasRefused(e) ? messageOf(e) : NOT_KNOWN);
       }
     },
     /** They agree to what is asked. */

@@ -1,7 +1,7 @@
-import { createCardAnswers, type Rating, type ReviewDone, type ReviewItem } from '@carrel/client';
+import { createReview, GRADES, reviewWords } from '@carrel/client';
 import { uuid } from 'expo';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -11,19 +11,11 @@ import { CardEditor } from '@/components/CardEditor';
 import { Icon } from '@/components/Icon';
 import { ProgressBar } from '@/components/ProgressBar';
 import { Text } from '@/components/Text';
-import { plural } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
 import { unsureAnswer } from '@/lib/unsureAnswer';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
-
-const GRADES: { rating: Rating; label: string }[] = [
-  { rating: 'again', label: 'Again' },
-  { rating: 'hard', label: 'Hard' },
-  { rating: 'good', label: 'Good' },
-  { rating: 'easy', label: 'Easy' },
-];
 
 function Overline({ children, primary }: { children: string; primary?: boolean }) {
   return (
@@ -44,107 +36,27 @@ export default function ReviewScreen() {
   const { client, phone, session } = useSession();
   const snack = useSnackbar();
   const invalidate = useInvalidateStudy();
-  const [item, setItem] = useState<ReviewItem | null>(null);
-  const [remaining, setRemaining] = useState(0);
-  const [done, setDone] = useState<ReviewDone | null>(null);
-  const [reviewed, setReviewed] = useState(0);
-  const [revealed, setRevealed] = useState(false);
-  const [phase, setPhase] = useState<'loading' | 'card' | 'done' | 'error'>('loading');
-  const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [lastBook, setLastBook] = useState<{ id: string; title?: string } | null>(null);
-  const shownAt = useRef(Date.now());
-  const userId = session?.user.id ?? '';
-  const using = useRef({
+  const options = {
     client,
     clock: phone.clock,
     newId: () => uuid.v4(),
-    userId,
+    userId: session?.user.id ?? '',
     store: unsureAnswer,
-  });
+    deckId,
+    say: snack.show,
+    onLeft: () => void invalidate(),
+  };
+  const using = useRef(options);
+  useEffect(() => void Object.assign(using.current, options));
+  const [review] = useState(() => createReview(using.current));
+  const now = useSyncExternalStore(review.subscribe, () => review.now);
+  const { phase, item, revealed, busy, reviewed, book } = now;
+  const words = reviewWords(now);
   useEffect(() => {
-    Object.assign(using.current, { client, clock: phone.clock, userId });
-  }, [client, phone, userId]);
-  const [answers] = useState(() => createCardAnswers(using.current));
-
-  const load = useCallback(async () => {
-    try {
-      const r = await answers.next(deckId);
-      setRemaining(r.remaining);
-      setDone(r.done);
-      setRevealed(false);
-      if (r.item) {
-        setItem(r.item);
-        setLastBook({ id: r.item.card.bookId, title: r.item.bookTitle });
-        shownAt.current = Date.now();
-        setPhase('card');
-      } else {
-        setItem(null);
-        setPhase('done');
-      }
-    } catch {
-      setPhase('error');
-    }
-  }, [answers, deckId]);
-
-  useEffect(() => {
-    void load();
-    return () => {
-      void invalidate();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const grade = async (rating: Rating) => {
-    if (!item || busy) return;
-    setBusy(true);
-    try {
-      const r = await answers.answer(
-        item.card.id,
-        rating,
-        Math.min(Date.now() - shownAt.current, 3_600_000),
-        deckId,
-      );
-      setReviewed((n) => n + 1);
-      setRevealed(false);
-      setRemaining(r.remaining);
-      if (r.next) {
-        setItem(r.next);
-        setLastBook({ id: r.next.card.bookId, title: r.next.bookTitle });
-        shownAt.current = Date.now();
-      } else {
-        await load();
-      }
-    } catch (e) {
-      snack.show(e instanceof Error ? e.message : 'Can’t save the grade. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const undo = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const card = await answers.undo();
-      if (card) setReviewed((n) => Math.max(0, n - 1));
-      else snack.show('Nothing to undo.');
-      await load();
-    } catch (e) {
-      snack.show(e instanceof Error ? e.message : 'Can’t undo. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const retry = () => {
-    setPhase('loading');
-    void load();
-  };
-
-  const total = reviewed + remaining;
-  const title = phase === 'card' && total > 0 ? `Review · ${reviewed + 1} of ${total}` : 'Review';
-  const again = done?.again ?? 0;
+    void review.load();
+    return review.leave;
+  }, [review]);
 
   return (
     <View className="flex-1 bg-bg" style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}>
@@ -156,23 +68,21 @@ export default function ReviewScreen() {
           numberOfLines={1}
           accessibilityRole="header"
         >
-          {title}
+          {words.title}
         </Text>
-        {reviewed > 0 ? <IconButton icon="undo" label="Undo last grade" onPress={undo} /> : null}
+        {reviewed > 0 ? <IconButton icon="undo" label="Undo" onPress={review.undo} /> : null}
         {phase === 'card' && item ? (
           <IconButton icon="pencil" label="Edit card" onPress={() => setEditing(true)} />
         ) : null}
       </View>
-      {phase === 'card' ? (
-        <ProgressBar value={total ? reviewed / total : 0} className="mx-4" />
-      ) : null}
+      {phase === 'card' ? <ProgressBar value={words.progress} className="mx-4" /> : null}
 
       {phase === 'loading' ? <ActivityIndicator className="pt-16" /> : null}
       {phase === 'error' ? (
         <View className="gap-3 px-6 pt-10">
           <Text variant="heading">Can’t load your cards</Text>
-          <Text muted>Check your connection and try again.</Text>
-          <Button label="Try again" onPress={retry} />
+          <Text muted>{now.problem}</Text>
+          <Button label="Try again" onPress={review.retry} />
         </View>
       ) : null}
 
@@ -181,7 +91,7 @@ export default function ReviewScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={revealed ? 'Card, answer shown' : 'Card. Tap to show the answer'}
-            onPress={() => setRevealed(true)}
+            onPress={review.reveal}
             className="mx-4 mb-3 mt-4 flex-1 rounded-lg bg-surface"
             style={{
               borderWidth: 1,
@@ -216,7 +126,7 @@ export default function ReviewScreen() {
                     accessibilityRole="button"
                     accessibilityLabel={`${g.label}, ${item.intervals[g.rating]}`}
                     disabled={busy}
-                    onPress={() => void grade(g.rating)}
+                    onPress={() => void review.grade(g.rating)}
                     android_ripple={{ color: colors['surface-2'] }}
                     className="h-[60px] flex-1 items-center justify-center overflow-hidden rounded-md"
                     style={{ borderWidth: 1, borderColor: colors.outline, opacity: busy ? 0.6 : 1 }}
@@ -233,7 +143,7 @@ export default function ReviewScreen() {
             ) : (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => setRevealed(true)}
+                onPress={review.reveal}
                 android_ripple={{ color: 'rgba(255,255,255,0.18)' }}
                 className="h-[60px] items-center justify-center overflow-hidden rounded-md bg-primary-fill"
               >
@@ -252,34 +162,29 @@ export default function ReviewScreen() {
             <Icon name="check" size={32} color={colors.primary} />
           </View>
           <Text variant="title" className="text-center">
-            {reviewed > 0 || (done?.total ?? 0) > 0 ? 'Review complete' : 'No cards due'}
+            {words.done}
           </Text>
-          {done && done.total > 0 ? (
-            <Text
-              muted
-              className="text-center"
-            >{`You remembered ${done.firstTry} of ${done.total} on the first try.`}</Text>
-          ) : (
+          {words.remembered ? (
             <Text muted className="text-center">
-              No cards are due right now.
+              {words.remembered}
             </Text>
-          )}
-          {again > 0 ? (
+          ) : null}
+          {words.again ? (
             <Text variant="caption" muted className="pt-1 text-center">
-              {`${plural(again, 'card')} to try again in 10 minutes.`}
+              {words.again}
             </Text>
           ) : null}
           <View className="w-full gap-2 pt-6">
             <Button label="Done" variant="primary" block onPress={() => router.back()} />
-            {lastBook?.title ? (
+            {book?.title ? (
               <View className="items-center">
                 <Button
                   variant="text"
                   lines={2}
-                  label={`Keep reading ${lastBook.title}`}
+                  label={`Keep reading ${book.title}`}
                   onPress={async () => {
                     try {
-                      const b = await client.book(lastBook.id);
+                      const b = await client.book(book.id);
                       router.back();
                       if (!openReader(b))
                         router.push({ pathname: '/book/[id]', params: { id: b.id } });
@@ -302,19 +207,14 @@ export default function ReviewScreen() {
           onClose={() => setEditing(false)}
           onSaved={(card) => {
             setEditing(false);
-            if (card.suspended) {
-              snack.show('Card suspended.');
-              void load();
-            } else {
-              setItem({ ...item, card });
-              snack.show('Card saved.');
-            }
+            review.edited(card);
+            snack.show(card.suspended ? 'Card suspended.' : 'Card saved.');
           }}
           onDelete={async (card) => {
             setEditing(false);
             try {
               await client.deleteCard(card.id);
-              await load();
+              review.edited(null);
               snack.show('Card deleted.', {
                 action: 'Undo',
                 onAction: async () => {
@@ -326,7 +226,7 @@ export default function ReviewScreen() {
                     source: card.source,
                   } as never);
                   if (card.suspended) await client.updateCard(c.id, { suspended: true });
-                  await load();
+                  review.edited(null);
                 },
               });
             } catch {

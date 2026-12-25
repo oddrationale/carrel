@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.22.0](https://github.com/oddrationale/carrel/compare/v0.21.0...v0.22.0) (2026-12-25)
+
+
+### New
+
+* **android:** Add books from your phone ([#339](https://github.com/oddrationale/carrel/issues/339)) ([0c1c288](https://github.com/oddrationale/carrel/commit/0c1c288ade894fe14355d68b1689e475272323a5))
+* Books for a shared shelf are shared in one question ([#345](https://github.com/oddrationale/carrel/issues/345)) ([0098541](https://github.com/oddrationale/carrel/commit/0098541092b4bee9e73e6aa4bb03fce0bd13339d))
+* Merging books asks in fewer words, on Android too ([#347](https://github.com/oddrationale/carrel/issues/347)) ([821a12a](https://github.com/oddrationale/carrel/commit/821a12ad2401b11f6aa42941763d8cc70caccb42))
+* Report a problem from the app ([#342](https://github.com/oddrationale/carrel/issues/342)) ([60b9601](https://github.com/oddrationale/carrel/commit/60b9601dc04393633596584d1fec36201149fb83))
+* Turning passwords off asks in two sentences ([#349](https://github.com/oddrationale/carrel/issues/349)) ([55ceb3a](https://github.com/oddrationale/carrel/commit/55ceb3acf8465710ec9eedba9f7d75b640054547))
+
+
+### Fixed
+
+* **android:** A problem report's screenshot gets longer to upload ([#354](https://github.com/oddrationale/carrel/issues/354)) ([1bb05ad](https://github.com/oddrationale/carrel/commit/1bb05ad0836962d3e757a668240a567ed05e6af2))
+
 ## [0.21.0](https://github.com/oddrationale/carrel/compare/v0.20.3...v0.21.0) (2026-12-25)
 
 

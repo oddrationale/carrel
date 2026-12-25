@@ -14,6 +14,24 @@ const book = epub(
   ).join(''),
 );
 const pdf = makePdf({ pages: 12 });
+/** Two minutes of silence as a WAV file, in two chapters of one minute. */
+const wav = (() => {
+  const data = 120 * 8000;
+  const head = Buffer.alloc(44);
+  head.write('RIFF');
+  head.writeUInt32LE(36 + data, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(8000, 24);
+  head.writeUInt32LE(8000, 28);
+  head.writeUInt16LE(1, 32);
+  head.writeUInt16LE(8, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(data, 40);
+  return Buffer.concat([head, Buffer.alloc(data, 128)]);
+})();
 const readerDist = new URL('../../../packages/reader/dist/', import.meta.url);
 
 let browser: Browser;
@@ -40,7 +58,7 @@ type Saved = Record<string, any>;
 
 /** The book open, with a server that keeps bookmarks. `down` is a server that can't be reached. */
 async function open(
-  path: '/read/e1' | '/read/p1',
+  path: '/read/e1' | '/read/p1' | '/listen/a1?at=75000',
   onTestFinished: TestContext['onTestFinished'],
   viewport = { width: 1100, height: 800 },
 ) {
@@ -85,6 +103,24 @@ async function open(
       bookmarks.splice(at < 0 ? bookmarks.length : at, 1, saved);
       return json(saved);
     }
+    if (pathname.endsWith('/editions/a1'))
+      return json({
+        id: 'a1',
+        bookId: 'b1',
+        title: 'A Made-up Voyage',
+        format: 'audio',
+        files: [],
+      });
+    if (pathname.endsWith('/editions/a1/audio'))
+      return json({
+        durationMs: 120_000,
+        tracks: [{ index: 0, fileId: 't', url: '/api/v1/x.wav', startMs: 0, durationMs: 120_000 }],
+        chapters: [
+          { index: 0, title: 'The harbour', startMs: 0, endMs: 60_000 },
+          { index: 1, title: 'The open sea', startMs: 60_000, endMs: 120_000 },
+        ],
+      });
+    if (pathname.endsWith('/x.wav')) return answer(route, { body: wav, contentType: 'audio/wav' });
     const isPdf = pathname.includes('p1');
     if (/\/editions\/(e1|p1)$/.test(pathname))
       return json({
@@ -103,6 +139,7 @@ async function open(
       return json({
         id: 'b1',
         title: 'A Made-up Voyage',
+        authors: [],
         editions: [],
         readAlongs: [{ ebookEditionId: 'e1', audioEditionId: 'a1' }],
       });
@@ -114,7 +151,8 @@ async function open(
     return json({ error: { code: 'not_found', message: 'Not found' } }, 404);
   });
   await page.goto(url + path);
-  await page.getByTestId('reader-footer').getByText('of book').waitFor();
+  if (path.startsWith('/read/'))
+    await page.getByTestId('reader-footer').getByText('of book').waitFor();
   return { page, server };
 }
 
@@ -225,4 +263,55 @@ test('a PDF bookmarks the page being read', async ({ onTestFinished }) => {
   const panel = await openList(page);
   await panel.getByRole('button', { name: 'Page 4', exact: true }).click();
   await label(page, 'Edit bookmark');
+}, 60_000);
+
+test('the player bookmarks the moment, and lists it by the chapters as they are now', async ({
+  onTestFinished,
+}) => {
+  const { page, server } = await open('/listen/a1?at=75000', onTestFinished);
+  // (Its chapter's audio was replaced since: it was saved in another chapter.)
+  server.bookmarks.push({
+    id: 'old',
+    editionId: 'a1',
+    locator: { editionId: 'a1', audioMs: 5_000 },
+    fraction: 5 / 120,
+    label: 'A chapter that is gone',
+    name: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    changedAt: '2026-01-01T00:00:00.000Z',
+  });
+  await button(page).click();
+  await page.getByRole('button', { name: 'Add name' }).waitFor();
+  await label(page, 'Add bookmark');
+  expect(server.puts[0]).toMatchObject({
+    editionId: 'a1',
+    locator: { audioMs: 75_000 },
+    fraction: 0.625,
+    label: 'The open sea',
+  });
+
+  await page.getByRole('button', { name: 'Chapters', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'A Made-up Voyage' });
+  await panel.getByRole('radio', { name: /Bookmarks/ }).click();
+  expect(await panel.getByRole('listitem').allTextContents()).toEqual([
+    'The harbour0:05',
+    'The open sea0:15',
+  ]);
+  // A dialog over the list: Escape closes only that one.
+  await panel.getByRole('button', { name: 'Edit bookmark: The open sea' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Bookmark', exact: true });
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await panel.getByRole('button', { name: 'Edit bookmark: The open sea' }).click();
+  await dialog.getByLabel('Name').fill('Land is gone');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await panel.getByText('The open sea · 0:15').waitFor();
+  await panel.getByRole('button', { name: 'Edit bookmark: Land is gone' }).click();
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  await expect.poll(() => focused(page)).toBe('Bookmarks1');
+
+  await panel.getByRole('button', { name: /^The harbour/ }).click();
+  await panel.waitFor({ state: 'detached' });
+  await expect.poll(() => page.getByTestId('pos').textContent()).toBe('0:05');
 }, 60_000);

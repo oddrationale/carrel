@@ -12,7 +12,7 @@ import { useSnack } from './Snackbar';
 import { Segmented } from './ui';
 import { barButton, PALETTE, type Pal } from './reader-parts';
 
-/** Where a new bookmark goes: what the reader says about the page. */
+/** Where a new bookmark goes: what the reader says about the page, or the player about the moment. */
 export interface BookmarkPlace {
   locator: Omit<Locator, 'editionId'>;
   fraction: number;
@@ -31,8 +31,17 @@ const update = async (change: (list: Bookmark[]) => Bookmark[]) => {
   void queryClient.invalidateQueries({ queryKey: qk.bookmarks });
 };
 
-/** The bookmarks of the book that is open, for the EPUB reader and the PDF reader. */
-export function useBookmarks(editionId: string, pdf: boolean) {
+/** What says where a bookmark is in an ebook. */
+export const chapterAndPercent = (b: Bookmark) => [b.label, `${pct(b.fraction)}%`];
+
+/**
+ * The bookmarks of the book that is open, for the readers and the player. `where` gives the parts that say
+ * where one is; without a name the first is its title.
+ */
+export function useBookmarks(
+  editionId: string,
+  where: (b: Bookmark) => string[] = chapterAndPercent,
+) {
   const say = useSnack();
   const userId = useQuery(meQuery).data?.user?.id;
   const all = useQuery({
@@ -56,9 +65,6 @@ export function useBookmarks(editionId: string, pdf: boolean) {
   const [editing, setEditing] = useState<Bookmark | null>(null);
   const [adding, setAdding] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-
-  /** The label and the percentage. A PDF's label is its page, which says enough. */
-  const where = (b: Bookmark) => [b.label, pdf && b.label ? '' : `${pct(b.fraction)}%`];
 
   const put = async (b: Bookmark) => {
     const { id, ...body } = b;
@@ -100,14 +106,15 @@ export function useBookmarks(editionId: string, pdf: boolean) {
     where,
     loadError: all.isLoadingError,
     edit: setEditing,
-    /** Filled while the page has a bookmark; it then opens the first one. */
-    button: (pal: Pal, place: BookmarkPlace | null) => (
+    /** Filled while the page has a bookmark; it then opens the first one. No `pal`: the app's colours. */
+    button: (place: BookmarkPlace | null, pal?: Pal) => (
       <button
         ref={button}
         type="button"
         className="iconbtn"
         style={
-          onPage ? { color: 'var(--color-primary)', background: pal.tonal } : barButton(pal, false)
+          pal &&
+          (onPage ? { color: 'var(--color-primary)', background: pal.tonal } : barButton(pal))
         }
         aria-label={onPage ? 'Edit bookmark' : 'Add bookmark'}
         title={onPage ? 'Edit bookmark' : 'Add bookmark'}
@@ -165,7 +172,9 @@ function BookmarkDialog({
       // (After the dialog has given the focus back, if it could.)
       window.setTimeout(() => {
         if (document.activeElement !== document.body) return;
-        const tab = document.querySelector<HTMLElement>('#reader-panel [aria-checked="true"]');
+        const tab = document.querySelector<HTMLElement>(
+          ':is(#reader-panel, .dialog) [aria-checked="true"]',
+        );
         (tab ?? fallback.current)?.focus();
       });
     },
@@ -239,7 +248,7 @@ function BookmarkDialog({
   );
 }
 
-/** What the reader's panel holds: the contents, and the bookmarks beside them. */
+/** The contents and the bookmarks beside them: in the reader's panel, and in the player's dialog. */
 export function ContentsTabs({
   marks,
   pal,
@@ -248,7 +257,8 @@ export function ContentsTabs({
   children,
 }: {
   marks: Bookmarks;
-  pal: Pal;
+  /** The page's colours. No `pal`: the app's, in a dialog. */
+  pal?: Pal;
   /** What the first tab is called, as the button that opens the panel. */
   label: string;
   onGo: (locator: Locator) => void;
@@ -258,19 +268,20 @@ export function ContentsTabs({
   return (
     <>
       <div
-        className="sticky top-0 z-10 px-5 pb-3"
+        className={`sticky z-10 px-5 pb-3 ${pal ? 'top-0' : 'dialog-tabs -top-2'}`}
         style={
-          {
+          pal &&
+          ({
             background: pal.surface,
             '--color-surface-2': `color-mix(in srgb, ${pal.ink} 7%, transparent)`,
             '--color-text': pal.ink,
             '--color-text-muted': pal.muted,
             '--seg-on': pal === PALETTE.dark ? '#34343a' : pal.surface,
-          } as React.CSSProperties
+          } as React.CSSProperties)
         }
       >
         <Segmented
-          className="reader-seg"
+          className={pal ? 'reader-seg' : ''}
           label="Show"
           value={tab}
           onChange={setTab}
@@ -283,7 +294,7 @@ export function ContentsTabs({
       {tab === 'contents' ? (
         children
       ) : !marks.list.length ? (
-        <p className="px-5 text-caption" style={{ color: pal.muted }}>
+        <p className="px-5 text-caption text-text-muted" style={pal && { color: pal.muted }}>
           {marks.loadError ? 'Can’t load your bookmarks.' : 'No bookmarks.'}
         </p>
       ) : (
@@ -299,14 +310,17 @@ export function ContentsTabs({
                   onClick={() => onGo(b.locator)}
                 >
                   <span className="w-full break-words">{title}</span>
-                  <span className="text-caption tabular" style={{ color: pal.muted }}>
+                  <span
+                    className="text-caption text-text-muted tabular"
+                    style={pal && { color: pal.muted }}
+                  >
                     {parts.join(' · ')}
                   </span>
                 </button>
                 <button
                   type="button"
                   className="iconbtn flex-none"
-                  style={{ color: pal.ink }}
+                  style={pal && { color: pal.ink }}
                   aria-label={`Edit bookmark: ${title}`}
                   onClick={() => marks.edit(b)}
                 >

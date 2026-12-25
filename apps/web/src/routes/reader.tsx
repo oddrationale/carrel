@@ -262,7 +262,7 @@ function ReaderView({
     readerRef.current?.flush(),
   );
 
-  const marks = useBookmarks(editionId, false);
+  const marks = useBookmarks(editionId);
   const places = useRef(marks.places);
   places.current = marks.places;
   useEffect(() => readerRef.current?.setBookmarks(marks.places), [marks.places]);
@@ -474,10 +474,10 @@ function ReaderView({
           </button>
         )}
         {marks.button(
-          pal,
           ready && loc
             ? { locator: loc.locator, fraction: loc.fraction, label: loc.chapterLabel }
             : null,
+          pal,
         )}
         <button
           type="button"

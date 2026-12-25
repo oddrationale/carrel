@@ -44,6 +44,8 @@ export function Dialog({
       );
     (first ?? el)?.focus();
     const onKey = (e: KeyboardEvent) => {
+      // With a dialog over a dialog, the keys are for the one on top.
+      if (el !== [...document.querySelectorAll('.dialog')].at(-1)) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCloseRef.current();

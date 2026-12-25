@@ -78,7 +78,7 @@ function NameDialog({
   const form = useId();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return setError('Give the view a name.');
+    if (!name.trim()) return setError('Enter a name.');
     setBusy(true);
     try {
       await onSubmit(name.trim(), taken);
@@ -101,7 +101,7 @@ function NameDialog({
             Cancel
           </button>
           <button type="submit" form={form} className="btn btn-primary" disabled={busy}>
-            {taken ? 'Replace it' : action}
+            {taken ? 'Replace' : action}
           </button>
         </>
       }
@@ -116,14 +116,13 @@ function NameDialog({
           onChange={(e) => (setName(e.target.value), setError(undefined), setTaken(false))}
           aria-invalid={!!error}
           aria-describedby={`${form}-about`}
-          placeholder="Audiobooks to share"
         />
         <p
           id={`${form}-about`}
           className={error ? 'err' : 'text-caption text-text-muted'}
           role="status"
         >
-          {error ?? 'Only you see your views.'}
+          {error}
         </p>
       </form>
     </Dialog>
@@ -262,7 +261,7 @@ export function SavedViewBar() {
           <>
             <span className="flex-1" />
             <button type="button" className="btn" onClick={() => setDeleting(false)}>
-              Keep it
+              Cancel
             </button>
             <button
               type="button"
@@ -277,7 +276,7 @@ export function SavedViewBar() {
                 setDeleting(false);
                 await navigate({ to: '/', search: { add: undefined } });
                 await qc.invalidateQueries({ queryKey: qk.views });
-                say(`Deleted the view “${view.name}”.`);
+                say(`Deleted “${view.name}”.`);
               }}
             >
               Delete
@@ -285,7 +284,7 @@ export function SavedViewBar() {
           </>
         }
       >
-        <p className="muted">Only the view goes. The books stay as they are.</p>
+        <p className="muted">The books stay in your library. This can’t be undone.</p>
       </Dialog>
     </div>
   );

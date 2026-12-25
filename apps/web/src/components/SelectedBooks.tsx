@@ -43,7 +43,7 @@ export function SelectedBooks({
             <span className="grow">
               <span className="truncate text-body">{b.title}</span>
               <span className="truncate text-caption text-text-muted">
-                {[authorLine(b.authors), onlyMine && !b.shared && says(b) && 'Only you see it']
+                {[authorLine(b.authors), onlyMine && !b.shared && says(b) && 'Only you']
                   .filter(Boolean)
                   .join(' · ')}
               </span>
@@ -51,7 +51,7 @@ export function SelectedBooks({
             <button
               type="button"
               className="iconbtn flex-none"
-              aria-label={`Leave out ${b.title}`}
+              aria-label={`Deselect ${b.title}`}
               onClick={() => onRemove(b.id)}
             >
               <X size={20} />

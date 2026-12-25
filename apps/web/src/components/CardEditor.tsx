@@ -58,10 +58,10 @@ export function CardEditor({
       refresh();
       onClose();
       onSaved?.(c);
-      if (!card) say('Card added to the deck.');
+      if (!card) say('Card added.');
       else if (card.suspended !== c.suspended) {
         const old = card;
-        say(c.suspended ? 'Card suspended.' : 'Card back in reviews.', 'Undo', async () => {
+        say(c.suspended ? 'Card suspended.' : 'Card resumed.', 'Undo', async () => {
           await api.updateCard(old.id, {
             question: old.question,
             answer: old.answer,
@@ -97,8 +97,8 @@ export function CardEditor({
 
   const submit = () => {
     const errs: typeof errors = {};
-    if (!q.trim()) errs.q = 'Add a question.';
-    if (!a.trim()) errs.a = 'Add an answer.';
+    if (!q.trim()) errs.q = 'Enter a question.';
+    if (!a.trim()) errs.a = 'Enter an answer.';
     setErrors(errs);
     if (!errs.q && !errs.a) save.mutate();
   };

@@ -6,19 +6,15 @@ describe('what people approve', () => {
     expect(scopeLabel('write')).toBe('Full access');
     for (const runsServer of [true, false]) {
       const words = scopeDetail('write', runsServer);
-      for (const w of [
-        'delete books',
-        'share books',
-        'can’t invite or remove people, connect other agents or change how you sign in',
-      ])
+      for (const w of ['delete and share books', 'can’t manage people, connections or sign-in'])
         expect(words).toContain(w);
       // Only people do these, in the app.
-      expect(words).not.toMatch(/settings|source folders/);
+      expect(words).not.toMatch(/settings|add folders/);
     }
   });
 
   it('tells only whoever runs the server about its folders and backups', () => {
-    expect(scopeDetail('write', true)).toMatch(/new files in its folders and make backups/);
+    expect(scopeDetail('write', true)).toMatch(/Scan watched folders and make backups/);
     expect(scopeDetail('write', false)).not.toMatch(/server|folders|backups/);
   });
 

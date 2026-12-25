@@ -40,7 +40,6 @@ import {
 } from '../components/RemoveEditionDialog';
 import { audio } from '../audio/engine';
 import { ago, authorLine, bytes, dateAndTime, pct, plural } from '../lib/format';
-import { libraryHomeOptions } from '../lib/library-queries';
 import { useRunsServer } from '../lib/me';
 
 /** Settings → Upload books: files from this device, and for whoever runs the server, the folders it watches. */
@@ -77,7 +76,7 @@ export function SourcesPage() {
         watching.current.delete(j.id);
         say(
           j.status === 'failed'
-            ? j.error || 'The scan didn’t finish.'
+            ? j.error || 'The scan failed. Try again.'
             : scanSentence(j, sources.data?.length ?? 0),
         );
       }
@@ -101,7 +100,7 @@ export function SourcesPage() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.sources });
       setRemoving(null);
-      say('Stopped watching that folder. Its books stay in your library.');
+      say('Stopped watching the folder.');
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -143,7 +142,7 @@ export function SourcesPage() {
               <div className="flex items-center gap-3">
                 <Spinner className="!h-4 !w-4 text-primary" label="" />
                 <p className="min-w-0 flex-1 text-body">
-                  {j.label || (j.kind === 'scan' ? 'Checking your folders…' : 'Importing…')}
+                  {j.label || (j.kind === 'scan' ? 'Scanning folders…' : 'Importing…')}
                 </p>
                 {typeof j.progress === 'number' && j.progress > 0 && (
                   <span className="text-caption text-text-muted tabular">
@@ -162,11 +161,8 @@ export function SourcesPage() {
       {items.length > 0 && (
         <section aria-labelledby="needs-h">
           <h2 id="needs-h" className="group-label">
-            Needs a look · {items.length}
+            Needs attention · {items.length}
           </h2>
-          <p className="-mt-1 mb-3 text-caption text-text-muted">
-            These are already in your library. Fix them when you like.
-          </p>
           <div className="card divide-y divide-border">
             {items.map((n) => (
               <NeedsLookRow key={n.id} item={n} />
@@ -178,11 +174,11 @@ export function SourcesPage() {
       {runs && (
         <section aria-labelledby="folders-h">
           <h2 id="folders-h" className="group-label">
-            Folders on your server
+            Watched folders
           </h2>
           <p className="-mt-1 mb-3 text-caption text-text-muted">
-            New books in these folders show up on their own.
-            {lastScan ? ` Last checked ${ago(lastScan)}.` : ''}
+            New books in these folders are added automatically.
+            {lastScan ? ` Last scan: ${ago(lastScan)}.` : ''}
           </p>
           <div className="card divide-y divide-border">
             {list.length === 0 && (
@@ -198,13 +194,13 @@ export function SourcesPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body">{s.label}</p>
                   <p className="truncate text-caption text-text-muted">
-                    {s.path === '.' ? 'The sources folder' : `/${s.path}`} ·{' '}
+                    {s.path === '.' ? 'Sources folder' : `/${s.path}`} ·{' '}
                     {plural(s.bookCount, 'book')}
                     {others && s.person && ` for ${s.person.name}`}
                   </p>
                   {s.person?.removed && (
                     <p className="text-caption text-text-muted">
-                      Paused, because {s.person.name} was removed.
+                      Paused. {s.person.name} was removed.
                     </p>
                   )}
                   {s.status === 'error' && s.error && (
@@ -215,7 +211,7 @@ export function SourcesPage() {
                 </div>
                 {s.status === 'scanning' && (
                   <span className="flex items-center gap-2 text-caption text-text-muted">
-                    <Spinner className="!h-4 !w-4" label="" /> Checking…
+                    <Spinner className="!h-4 !w-4" label="" /> Scanning…
                   </span>
                 )}
                 <MenuButton label={`Options for ${s.label}`} icon={<Ellipsis size={22} />}>
@@ -227,7 +223,7 @@ export function SourcesPage() {
                           type="button"
                           onClick={() => (close(), scan.mutate(s.id))}
                         >
-                          <RefreshCw size={20} strokeWidth={1.75} /> Check this folder now
+                          <RefreshCw size={20} strokeWidth={1.75} /> Scan now
                         </button>
                       )}
                       <button
@@ -251,7 +247,7 @@ export function SourcesPage() {
               onClick={() => setAdding(true)}
               data-testid="add-source"
             >
-              <Plus size={18} /> Add a folder
+              <Plus size={18} /> Add folder
             </button>
             <button
               type="button"
@@ -304,7 +300,7 @@ export function SourcesPage() {
         onClose={() => setAdding(false)}
         onAdded={(s) => {
           setAdding(false);
-          say(`Watching ${s.label}. New books will show up on their own.`);
+          say(`Watching ${s.label}.`);
         }}
       />
       <Dialog
@@ -320,7 +316,7 @@ export function SourcesPage() {
               onClick={() => setRemoving(null)}
               data-autofocus
             >
-              Keep watching
+              Cancel
             </button>
             <button
               type="button"
@@ -334,9 +330,8 @@ export function SourcesPage() {
         }
       >
         <p className="text-body">
-          Carrel stops looking for new books in{' '}
-          <strong className="font-medium">{removing?.label}</strong>. Books already in your library
-          stay there.
+          New books in <strong className="font-medium">{removing?.label}</strong> will no longer be
+          added. Books already in your library stay.
         </p>
       </Dialog>
     </div>
@@ -346,9 +341,9 @@ export function SourcesPage() {
 function scanSentence(j: Job, folders: number): string {
   if (j.label && !/^scan/i.test(j.label)) {
     const l = j.label.replace(/\.$/, '');
-    return /nothing new/i.test(l) ? `Checked ${plural(folders, 'folder')}. Nothing new.` : `${l}.`;
+    return /nothing new/i.test(l) ? 'No new books.' : `${l}.`;
   }
-  return `Checked ${plural(folders, 'folder')}.`;
+  return `Scanned ${plural(folders, 'folder')}.`;
 }
 
 function NeedsLookRow({ item }: { item: NeedsLook }) {
@@ -379,7 +374,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
   /** Someone or something else was here first: an agent, another device. */
   const dealtWith = () => {
     setAsking(null);
-    say('That was dealt with already.');
+    say('Already resolved.');
     refresh();
   };
   const isGone = (e: unknown) =>
@@ -394,16 +389,14 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
       setAsking(null);
       refresh();
       say(
-        action === 'dismiss'
-          ? 'Dismissed. It stays in your library as it is.'
-          : `Merged into ${candidate.data?.title ?? item.title}.`,
+        action === 'dismiss' ? 'Dismissed.' : `Merged into ${candidate.data?.title ?? item.title}.`,
       );
     },
     onError: (e, action) => {
       if (isGone(e)) return dealtWith();
       // (While it asks, the dialog says why it didn't work.)
       if (action === 'dismiss')
-        say(e instanceof ApiError ? errorMessage(e) : 'That didn’t work. Try again.');
+        say(e instanceof ApiError ? errorMessage(e) : 'Something went wrong. Try again.');
       refresh();
     },
   });
@@ -415,7 +408,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
       setAsking(null);
       if (audio.getSnapshot().editionId === item.editionId) audio.close();
       refresh();
-      say('Removed the second copy.');
+      say('Deleted the copy.');
     },
     onError: (e) => {
       if (isGone(e)) return dealtWith();
@@ -468,7 +461,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
               onClick={() => setAsking('remove')}
               disabled={removeCopy.isPending}
             >
-              Remove this copy…
+              Delete this copy…
             </button>
           ) : (
             // Without knowing which copy would go, the book is the place to choose.
@@ -478,7 +471,7 @@ function NeedsLookRow({ item }: { item: NeedsLook }) {
                 params={{ bookId: item.bookId }}
                 className="btn btn-sm btn-text"
               >
-                Open the book
+                Open book
               </Link>
             )
           ))}
@@ -555,12 +548,11 @@ function MergeDialog({
   // What it says about who will see the book comes from these, so both are read again.
   const from = useBookNow(fromId);
   const into = useBookNow(intoId);
-  const home = useQuery(libraryHomeOptions);
   const both = from.data && into.data ? { from: from.data, into: into.data } : undefined;
   return (
     <Dialog
       open
-      title="Merge these two books?"
+      title="Merge these books?"
       onClose={onClose}
       width={600}
       footer={
@@ -583,34 +575,19 @@ function MergeDialog({
       {both ? (
         <div className="flex flex-col gap-4">
           <div className="grid grid-cols-2 gap-4">
-            <MergeSide book={both.into} role="Stays" />
-            <MergeSide book={both.from} role="Goes into it" />
+            <MergeSide book={both.into} role="Keep" />
+            <MergeSide book={both.from} role="Merge into it" />
           </div>
           <p className="text-body">
-            Files, reading places, flashcards and notes come together in the book that stays, which
-            keeps its title, author and cover. Shelves that had the other book have this one
-            instead.
+            The first book keeps its title, author and cover. It gets the files, places, cards,
+            notes and shelves of the second.
           </p>
-          {(home.data?.hasOtherPeople !== false || both.from.shared || both.into.shared) && (
+          {movedSharing([both.from], both.into) && (
             <p className="text-body" data-testid="merge-sharing">
-              {movedSharing([both.from], both.into) ? (
-                <MovedSharing from={[both.from]} into={both.into} share={share} onShare={onShare} />
-              ) : both.into.shared ? (
-                'Everyone here sees both now, and will see the one.'
-              ) : (
-                'Only you see both now, and that stays so.'
-              )}
+              <MovedSharing from={[both.from]} into={both.into} share={share} onShare={onShare} />
             </p>
           )}
-          <p className="text-body">
-            There is no undo. A file can be made its own book again, but shelves, sharing and
-            flashcards don’t go back with it.
-          </p>
-          <p className="text-body">
-            {both.from.readAlong || both.into.readAlong
-              ? 'The read-along you have stays.'
-              : 'Merging doesn’t make a read-along.'}
-          </p>
+          <p className="text-body">This can’t be undone.</p>
           {problem && (
             <p className="text-body text-warning" role="alert">
               {problem}
@@ -619,7 +596,7 @@ function MergeDialog({
         </div>
       ) : from.isError || into.isError ? (
         <p className="text-body" role="alert">
-          One of the two books couldn’t be loaded. {errorMessage(from.error ?? into.error)}
+          Can’t load the books. {errorMessage(from.error ?? into.error)}
         </p>
       ) : (
         <PageLoading />
@@ -680,16 +657,14 @@ function RemoveCopyDialog({
   return (
     <RemoveEditionDialog
       editionId={editionId}
-      title="Remove this copy?"
-      keep="Cancel"
-      remove="Remove this copy"
+      title="Delete this copy?"
       unavailable={
         gone || (book.data && !copy)
-          ? 'That copy isn’t in this book any more.'
+          ? 'This copy is no longer in this book.'
           : book.data && !stays.length
-            ? 'The other copy isn’t in this book any more, so there is no second copy to remove.'
+            ? 'The other copy is no longer in this book. There is nothing to delete.'
             : book.isError
-              ? `The book couldn’t be loaded. ${errorMessage(book.error)}`
+              ? `Can’t load the book. ${errorMessage(book.error)}`
               : undefined
       }
       busy={busy || !book.data || book.isFetching}
@@ -699,10 +674,10 @@ function RemoveCopyDialog({
     >
       {copy && (
         <div className="flex flex-col gap-1 break-words">
-          <p className="text-body">This copy: {copyLine(copy)}.</p>
+          <p className="text-body">Delete: {copyLine(copy)}.</p>
           {stays.map((e) => (
             <p key={e.id} className="text-body font-medium">
-              The other copy stays: {copyLine(e)}.
+              Keep: {copyLine(e)}.
             </p>
           ))}
         </div>
@@ -776,7 +751,7 @@ function AddSourceDialog({
     onError: (e) =>
       setErr(
         e instanceof ApiError && e.code === 'already_exists'
-          ? 'Carrel already watches this folder.'
+          ? 'This folder is already watched.'
           : errorMessage(e),
       ),
   });
@@ -786,7 +761,7 @@ function AddSourceDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Add a folder"
+      title="Add folder"
       width={560}
       footer={
         <>
@@ -800,15 +775,13 @@ function AddSourceDialog({
             onClick={() => add.mutate()}
             disabled={add.isPending}
           >
-            Watch this folder
+            Add folder
           </button>
         </>
       }
     >
       <p className="text-caption text-text-muted">
-        Pick a folder inside your server’s sources folder. Carrel copies new books into{' '}
-        {people.length > 1 ? 'the library you choose' : 'your library'} and leaves the originals
-        alone.
+        Carrel copies new books from this folder. The originals stay.
       </p>
       <nav className="mt-4 flex flex-wrap items-center gap-1 text-caption" aria-label="Folder path">
         <button
@@ -856,7 +829,7 @@ function AddSourceDialog({
           </ul>
         ) : (
           <p className="flex h-[120px] items-center justify-center gap-2 text-caption text-text-muted">
-            <FolderOpen size={18} /> No folders inside this one.
+            <FolderOpen size={18} /> No subfolders.
           </p>
         )}
       </div>
@@ -872,7 +845,7 @@ function AddSourceDialog({
       </div>
       {people.length > 1 && (
         <div className="field mt-4">
-          <label htmlFor="src-person">Whose library its books go to</label>
+          <label htmlFor="src-person">Add books to</label>
           <select
             id="src-person"
             className="input"

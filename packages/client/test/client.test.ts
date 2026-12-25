@@ -33,7 +33,7 @@ describe('createClient', () => {
       expect(e).toMatchObject({
         status: 0,
         code: 'network_error',
-        message: 'Your server didn’t answer. Check the connection, then try again.',
+        message: 'Can’t reach the server. Check your connection and try again.',
       });
     }
   });

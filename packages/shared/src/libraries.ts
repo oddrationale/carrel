@@ -6,7 +6,7 @@ import type { LibrarySearch } from './library-search.js';
 import type { LibraryHome, Shelf, ShelvesResponse } from './schemas.js';
 
 export const LIBRARY_NAMES = {
-  all: 'All books I can open',
+  all: 'All books',
   mine: 'My library',
   shared: 'Shared library',
 } as const;

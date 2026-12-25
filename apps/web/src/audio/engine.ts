@@ -43,9 +43,9 @@ const SAVE_EVERY_MS = 15_000;
 const STALL_MS = 6_000;
 const RETRY_FOR_MS = 5 * 60_000;
 const RETRY_MAX_DELAY_MS = 30_000;
-export const WAITING_FOR_CONNECTION = 'Waiting for a connection…';
-const RETRY = 'Can’t reach your server. Press Play to try again.';
-const UNPLAYABLE = 'This part of the audiobook couldn’t be played.';
+export const WAITING_FOR_CONNECTION = 'Waiting for connection…';
+const RETRY = 'Can’t reach the server. Press Play to try again.';
+const UNPLAYABLE = 'Can’t play this part of the audiobook.';
 const SIGN_IN = 'Sign in again to keep listening.';
 /** iOS: get the next file ready when this much of the current one is left (in seconds of listening). */
 const PREPARE_SEC = 60;
@@ -81,7 +81,7 @@ function claimSound(yes: boolean) {
 async function askCarrel(url: string, init: RequestInit): Promise<Response> {
   const res = await fetch(url, { credentials: 'include', ...init });
   if (!res.headers.has(API_LEVEL_HEADER))
-    throw new ApiError(0, 'network_error', 'Your server didn’t answer.');
+    throw new ApiError(0, 'network_error', 'The server didn’t answer.');
   return res;
 }
 
@@ -718,9 +718,7 @@ class AudioEngine {
     if (this.fetching) return; // It starts once the tracks are here.
     if (!this.snap.tracks.length) {
       // They couldn't be fetched last time: try again.
-      this.load(this.snap.editionId).catch(() =>
-        this.set({ error: 'This audiobook couldn’t be loaded.' }),
-      );
+      this.load(this.snap.editionId).catch(() => this.set({ error: 'Can’t load this audiobook.' }));
       return;
     }
     // Do this within the tap so Safari can grant playback permission.
@@ -951,7 +949,7 @@ class AudioEngine {
       cache: 'no-store',
       signal,
     });
-    if (!res.ok) throw new ApiError(res.status, 'progress', 'Reading place unavailable.');
+    if (!res.ok) throw new ApiError(res.status, 'progress', 'Can’t load your place.');
     return res.json();
   }
 
@@ -1055,7 +1053,7 @@ class AudioEngine {
       body: JSON.stringify({ ...body, clientUpdatedAt: new Date(writtenAt).toISOString() }),
       signal,
     });
-    if (!res.ok) throw new ApiError(res.status, 'progress', 'Reading place unavailable.');
+    if (!res.ok) throw new ApiError(res.status, 'progress', 'Can’t load your place.');
     const result: Progress | null = await res.json();
     if (session !== this.placeSession) return;
     const latest = this.pendingPlaces.get(editionId);

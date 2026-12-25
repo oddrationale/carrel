@@ -183,7 +183,7 @@ export default function PdfReaderView({
           className="iconbtn"
           style={icon}
           onClick={back}
-          aria-label="Back to the book"
+          aria-label="Back to book"
         >
           <ChevronLeft size={24} />
         </button>
@@ -253,10 +253,10 @@ export default function PdfReaderView({
             role="alert"
           >
             <div className="flex max-w-[44ch] flex-col gap-1">
-              <p className="text-heading">This book couldn’t be opened</p>
+              <p className="text-heading">Can’t open this book</p>
               <p className="text-caption" style={{ color: pal.muted }}>
                 {problem.message}
-                {canDownload(problem.kind) && ' You can download it to open it in another app.'}
+                {canDownload(problem.kind) && ' Download it to open it in another app.'}
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
@@ -463,13 +463,13 @@ function ViewPanel({
       {theme === 'dark' && (
         <div className="mt-4 flex min-h-12 items-center justify-between gap-4">
           <div>
-            <p className="text-body">Darken pictures too</p>
+            <p className="text-body">Invert images</p>
             <p id="darken-note" className="text-caption" style={{ color: pal.muted }}>
-              For scanned pages. Photos look like negatives.
+              For scanned pages.
             </p>
           </div>
           <Switch
-            label="Darken pictures too"
+            label="Invert images"
             describedBy="darken-note"
             checked={pictures === 'invert'}
             onChange={(on) => onPictures(on ? 'invert' : 'keep')}
@@ -533,11 +533,11 @@ function Contents({
       )}
       {!toc ? (
         <p className="px-5 text-caption" style={{ color: pal.muted }}>
-          Loading the contents…
+          Loading…
         </p>
       ) : !toc.length ? (
         <p className="px-5 text-caption" style={{ color: pal.muted }}>
-          This PDF has no table of contents.
+          No contents.
         </p>
       ) : (
         <ol className="flex flex-col">

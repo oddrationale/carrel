@@ -129,7 +129,7 @@ describe('the owner’s files on a shared book', () => {
     await stopSharingBook(owner.ctx, library.book);
     await ctx.sql`update editions set hidden_at = now() where book_id = ${library.book}::uuid`;
     await expect(shareBook(owner.ctx, library.book)).rejects.toThrow(
-      'No file of this book that Carrel can open is shown',
+      'The files others can open are hidden',
     );
     await ctx.sql`update editions set hidden_at = null where id = ${library.ebook}::uuid`;
     await shareBook(owner.ctx, library.book);
@@ -266,7 +266,7 @@ describe('what others have of a shared book', () => {
     // Nor can a book with nothing to open become shared.
     await stopSharingBook(owner.ctx, library.other);
     await ctx.sql`update editions set format = 'other' where id = ${original!}::uuid`;
-    await expect(shareBook(owner.ctx, library.other)).rejects.toThrow('can’t open any file');
+    await expect(shareBook(owner.ctx, library.other)).rejects.toThrow('can’t open its files');
     await ctx.sql`delete from editions where book_id = ${library.other}::uuid`;
     await expect(shareBook(owner.ctx, library.other)).rejects.toThrow('no files');
   });

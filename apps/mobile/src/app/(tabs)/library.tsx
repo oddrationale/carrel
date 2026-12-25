@@ -12,7 +12,6 @@ import {
   sameSeries,
   sameView,
   searchResultIds,
-  SEARCH_SELECT_ALL_NOTE,
   viewChanged,
   type BookSummary,
   type LibrarySearch,
@@ -733,7 +732,6 @@ export function Library() {
         total={text.trim() ? count : shows && !books.waiting ? books.total : 0}
         shelf={text.trim() ? undefined : thisShelf}
         bottom={target && !awayLine ? insets.bottom : 0}
-        allNote={text.trim() && !local ? SEARCH_SELECT_ALL_NOTE : undefined}
         all={async (current) => {
           if (!text.trim()) return books.all(current);
           if (local) return onlyHere?.books ?? [];

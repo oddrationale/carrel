@@ -78,6 +78,8 @@ export function SharingDialog({
   const words = sharingWords(titled(share && sent.length ? sent : all), share);
   const total = running || result ? done.length + (result?.left.length ?? sent.length) : all.length;
 
+  const gone = `${total === 1 ? 'This book is' : 'These books are'} no longer in your library.`;
+
   const run = async (ids: string[]) => {
     stop.current = false;
     setStopping(false);
@@ -102,7 +104,7 @@ export function SharingDialog({
     const did = titled(all.filter((b) => every.includes(b.id)));
     onClose();
     if (did.length) say(sharingWords(did, share).done);
-    else say(total === 1 ? 'That book isn’t in your library any more.' : 'Those books are gone.');
+    else say(gone);
     onDone?.();
   };
 
@@ -124,7 +126,7 @@ export function SharingDialog({
                 setStopping(true);
               }}
             >
-              Stop here
+              Stop
             </button>
           </>
         }
@@ -144,14 +146,14 @@ export function SharingDialog({
 
   if (result?.left.length && total > 1) {
     const left = titled(all.filter((b) => result.left.includes(b.id)));
-    const what = share ? 'shared' : 'private again';
+    const what = share ? 'shared' : 'private';
     return (
       <Dialog
         open
         onClose={onClose}
         title={
           result.unknown
-            ? `It isn’t known whether all are ${what}`
+            ? `Some books may not be ${what}`
             : `${done.length} of ${plural(total, 'book')} ${done.length === 1 ? 'is' : 'are'} ${what}`
         }
         footer={
@@ -166,20 +168,14 @@ export function SharingDialog({
               onAgree={() => void run(result.left)}
               data-autofocus
             >
-              {share ? 'Share the rest' : 'Go on with the rest'}
+              Try again
             </AgreeButton>
           </>
         }
       >
         <div className="flex flex-col gap-3 text-body" data-testid="sharing-result">
           {failed}
-          <p>
-            {result.unknown
-              ? `${left.length === 1 ? 'This one' : 'These'} may not be done yet:`
-              : left.length === 1
-                ? 'This one is as it was:'
-                : 'These are as they were:'}
-          </p>
+          <p>{result.unknown ? 'Check these:' : 'Not changed:'}</p>
           <ul className="text-text-muted">
             {left.slice(0, 5).map((b) => (
               <li key={b.id} className="truncate">
@@ -193,7 +189,6 @@ export function SharingDialog({
     );
   }
 
-  const gone = total === 1 ? 'That book isn’t' : 'Those books aren’t';
   return (
     <Dialog
       open
@@ -254,13 +249,13 @@ export function SharingDialog({
               </div>
             ) : (
               <p className="flex items-center gap-2 text-caption text-text-muted" role="status">
-                <Spinner className="!h-4 !w-4" label="" /> Checking what everyone will see…
+                <Spinner className="!h-4 !w-4" label="" /> Loading…
               </p>
             )
           ) : !seen.length ? (
-            <p>{gone} in your library any more.</p>
+            <p>{gone}</p>
           ) : seen.every((b) => b.already) ? (
-            <p>Everyone here sees that already.</p>
+            <p>Already shared.</p>
           ) : (
             <EveryoneWillSee books={seen} />
           ))}

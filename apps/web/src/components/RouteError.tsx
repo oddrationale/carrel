@@ -6,7 +6,7 @@ export function RouteError({ error }: ErrorComponentProps) {
   return (
     <div className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
       <p className="text-title">Something went wrong</p>
-      <p className="muted">{errorMessage(error, 'This page couldn’t be loaded.')}</p>
+      <p className="muted">{errorMessage(error, 'Can’t load this page.')}</p>
       <div className="flex gap-2">
         <button type="button" className="btn btn-primary" onClick={() => router.invalidate()}>
           Try again
@@ -22,8 +22,8 @@ export function RouteError({ error }: ErrorComponentProps) {
 export function NotFound() {
   return (
     <div className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
-      <p className="text-title">Nothing here</p>
-      <p className="muted">This page doesn’t exist, or the book was removed.</p>
+      <p className="text-title">Page not found</p>
+
       <Link to="/" search={{}} className="btn btn-primary">
         Go to Library
       </Link>

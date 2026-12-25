@@ -78,7 +78,7 @@ export async function keyOf(file: File): Promise<string> {
 }
 
 const gone = () =>
-  new ApiError(400, 'file_gone', 'This file was moved or changed. Choose it again to send it.');
+  new ApiError(400, 'file_gone', 'This file was moved or changed. Choose it again.');
 
 /** Send a file, and give its upload id. It fails when `signal` says so, and when trying again is no use. */
 export async function sendFile(
@@ -202,7 +202,7 @@ export const overHttp: Wire = {
           new ApiError(
             x.status,
             code ?? `http_${x.status}`,
-            message ?? (x.status === 413 ? 'That file is larger than this server accepts.' : ''),
+            message ?? (x.status === 413 ? 'This file is too large for this server.' : ''),
           ),
         );
       };

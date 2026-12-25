@@ -16,7 +16,7 @@ import {
   isReadableDerived,
   LAST_SHARED_LEAVES,
   ONLY_YOU,
-  othersKeep,
+  SHARED_IN_TRASH,
   separateWords,
   sharedLine,
   splitEditions,
@@ -469,9 +469,7 @@ export default function BookScreen() {
     Alert.alert(
       `Move “${book.title}” to the trash?`,
       'It leaves your library. Its places, flashcards and shelves are kept in the trash, so you can put it back from Settings → Trash.' +
-        (book.shared
-          ? `\n\nNobody else here sees it while it’s in the trash. Once it’s deleted for good: ${othersKeep(1).replace(/^W/, 'w')}`
-          : ''),
+        (book.shared ? `\n\n${SHARED_IN_TRASH}` : ''),
       [
         { text: 'Cancel', style: 'cancel' },
         {

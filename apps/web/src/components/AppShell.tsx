@@ -51,7 +51,7 @@ function SideNav() {
             : {})}
         >
           <LibraryGlyph size={20} />
-          {libraries.two ? LIBRARY_NAMES.all : 'Library'}
+          {LIBRARY_NAMES.all}
         </Link>
       </nav>
       {/* Only the libraries scroll, so Study and Settings stay in reach beside any number of shelves. */}
@@ -70,7 +70,7 @@ function SideNav() {
           <SettingsIcon size={20} strokeWidth={1.75} />
           Settings
           {needs > 0 && (
-            <span className="count" aria-label={`${needs} need a look`}>
+            <span className="count" aria-label={`${needs} need attention`}>
               <span className="tag tag-warn">{needs}</span>
             </span>
           )}

@@ -199,7 +199,7 @@ await page.goto(`${BASE}/`);
 await page.getByRole('heading', { name: 'Recently added' }).waitFor();
 
 await page.fill('[data-testid="library-search"]', 'zzqxv');
-await page.getByText('Nothing matches').waitFor();
+await page.getByText('No results for').waitFor();
 await shot(page, '11b-library-search-none');
 await page.fill('[data-testid="library-search"]', '');
 
@@ -232,7 +232,7 @@ await page.keyboard.press('Escape');
 await page.getByRole('button', { name: 'More actions' }).click();
 await page.getByRole('menuitem', { name: 'Move to trash' }).click();
 await shot(page, '22b-delete-confirm', { wait: 300 });
-await page.getByRole('button', { name: 'Keep it' }).click();
+await page.getByRole('button', { name: 'Cancel' }).click();
 
 // Reader: place saved and restored
 if (ebook) {
@@ -276,7 +276,7 @@ if (ebook) {
   await shot(page, '32b-reader-sepia', { wait: 500 });
   await page.evaluate(() => localStorage.removeItem('carrel.reader.theme'));
   await page.getByRole('button', { name: 'Search in book' }).click();
-  await page.getByPlaceholder('Find words in this book').fill('Cheshire');
+  await page.getByPlaceholder('Search in book').fill('Cheshire');
   await page.waitForTimeout(3000);
   await page
     .locator('aside ol button')
@@ -346,7 +346,7 @@ await check('create a card (inline errors, then saved)', async () => {
   await page.goto(`${BASE}/study/decks/${deckId}`);
   await page.getByTestId('add-card').click();
   await page.getByTestId('card-save').click();
-  await page.getByText('Add a question.').waitFor();
+  await page.getByText('Enter a question.').waitFor();
   await shot(page, '52-card-editor-errors', { wait: 200 });
   await page.getByTestId('card-question').fill('Who is the creature’s maker? (e2e)');
   await page
@@ -354,7 +354,7 @@ await check('create a card (inline errors, then saved)', async () => {
     .fill('Victor Frankenstein, a young student of natural philosophy.');
   await shot(page, '52b-card-editor', { wait: 100 });
   await page.getByTestId('card-save').click();
-  await page.getByText('Card added to the deck.').waitFor();
+  await page.getByText('Card added.').waitFor();
   const deck = await api(page, 'GET', `/decks/${deckId}`);
   createdCard = deck.cards.find((c) => c.question.includes('(e2e)'));
   assert(createdCard, 'card not found on the server');

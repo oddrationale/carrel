@@ -226,6 +226,6 @@ test('only what was on screen is shared, with the mark of the last look', async 
   sent.length = 0;
   const refused = await shareAsShown(client, ['b1'], shown).catch((e: unknown) => e);
   expect(changedSince(refused)).toBe(true);
-  await expect(shareAsShown(client, ['b1'], new Map())).rejects.toThrow('It changed');
+  await expect(shareAsShown(client, ['b1'], new Map())).rejects.toThrow('This changed');
   expect(sent.every((s) => s.path.endsWith('/preview'))).toBe(true);
 });

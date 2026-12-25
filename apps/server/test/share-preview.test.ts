@@ -125,7 +125,7 @@ describe('an agent sharing a book', () => {
     await hidden(library.extra);
     const said = await ask();
     expect(said).toContain('Nothing was changed');
-    expect(said).toContain('Everyone will see in');
+    expect(said).toContain('Files others will see in');
     expect(said).toContain('EPUB');
     expect(said).toContain('hidden from others');
   });
@@ -133,7 +133,7 @@ describe('an agent sharing a book', () => {
   it('is told at once when there is nothing to share', async () => {
     await ctx.sql`delete from editions where book_id = ${library.book}::uuid`;
     const said = await ask();
-    expect(said).toContain('There are no files in this book');
+    expect(said).toContain('This book has no files');
     expect(said).not.toContain('code');
   });
 });
@@ -219,8 +219,8 @@ describe('books of which none can be shared', () => {
     const res = await share([library.book, library.other]);
     expect(res.status).toBe(409);
     const { error } = (await res.json()) as { error: { message: string } };
-    expect(error.message).toContain('There are no files in this book');
-    expect(error.message).toContain('No file of this book that Carrel can open is shown');
+    expect(error.message).toContain('This book has no files');
+    expect(error.message).toContain('The files others can open are hidden');
   });
 
   it('are so to an agent too', async () => {
@@ -229,7 +229,7 @@ describe('books of which none can be shared', () => {
       book_ids: [library.book, library.other],
       shared: true,
     }).catch((e: Error) => e.message);
-    expect(said).toContain('There are no files in this book');
-    expect(said).toContain('No file of this book that Carrel can open is shown');
+    expect(said).toContain('This book has no files');
+    expect(said).toContain('The files others can open are hidden');
   });
 });

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, Ellipsis, RotateCcw, Trash2 } from 'lucide-react';
-import { othersKeep, type TrashItem } from '@carrel/shared';
+import { OTHERS_KEEP, type TrashItem } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
@@ -11,12 +11,12 @@ import { useSnack } from '../components/Snackbar';
 import { EmptyState, PageLoading } from '../components/ui';
 import { ago, authorLine, plural } from '../lib/format';
 
-/** "Deleted for good in 12 days" */
+/** "Permanently deleted in 12 days" */
 export function deleteAfterLabel(iso: string | undefined, now = Date.now()): string {
   if (!iso) return '';
   const days = Math.ceil((new Date(iso).getTime() - now) / 86_400_000);
-  if (days <= 1) return 'Deleted for good within a day';
-  return `Deleted for good in ${days} days`;
+  if (days <= 1) return 'Permanently deleted in 1 day';
+  return `Permanently deleted in ${days} days`;
 }
 
 export function TrashPage() {
@@ -34,7 +34,7 @@ export function TrashPage() {
     mutationFn: (b: TrashItem) => api.restoreBook(b.id),
     onSuccess: (_r, b) => {
       refresh();
-      say(`Put “${b.title}” back in your library.`);
+      say(`Restored “${b.title}”.`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -43,7 +43,7 @@ export function TrashPage() {
     onSuccess: (_r, b) => {
       setForGood(null);
       refresh();
-      say(`Deleted “${b.title}” for good.`);
+      say(`Permanently deleted “${b.title}”.`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -52,7 +52,7 @@ export function TrashPage() {
     onSuccess: (r) => {
       setEmptying(false);
       refresh();
-      say(`Deleted ${plural(r.deleted, 'book')} for good.`);
+      say(`Permanently deleted ${plural(r.deleted, 'book')}.`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -70,11 +70,11 @@ export function TrashPage() {
         </Link>
       </div>
       <h1 className="text-display">Trash</h1>
-      <p className="mb-2 text-caption text-text-muted">
-        {days > 0
-          ? `Books you delete stay here for ${days} days with their places, cards and shelves. Then they’re deleted for good.`
-          : 'Books you delete stay here, with their places, cards and shelves, until you empty the trash.'}
-      </p>
+      {days > 0 && (
+        <p className="mb-2 text-caption text-text-muted">
+          Books are permanently deleted after {days} days in the trash.
+        </p>
+      )}
 
       {items.length === 0 ? (
         <EmptyState icon={<Trash2 size={28} />} title="The trash is empty" />
@@ -111,7 +111,7 @@ export function TrashPage() {
                       className="danger"
                       onClick={() => (close(), setForGood(b))}
                     >
-                      <Trash2 size={20} strokeWidth={1.75} /> Delete for good
+                      <Trash2 size={20} strokeWidth={1.75} /> Delete permanently
                     </button>
                   )}
                 </MenuButton>
@@ -134,7 +134,7 @@ export function TrashPage() {
       <Dialog
         open={!!forGood}
         onClose={() => setForGood(null)}
-        title="Delete for good?"
+        title="Delete permanently?"
         footer={
           <>
             <span className="flex-1" />
@@ -144,7 +144,7 @@ export function TrashPage() {
               onClick={() => setForGood(null)}
               data-autofocus
             >
-              Keep it
+              Cancel
             </button>
             <button
               type="button"
@@ -152,25 +152,22 @@ export function TrashPage() {
               onClick={() => forGood && remove.mutate(forGood)}
               disabled={remove.isPending}
             >
-              Delete for good
+              Delete
             </button>
           </>
         }
       >
         <p className="text-body">
-          “{forGood?.title}” and its places and flashcards are deleted, with Carrel’s copy in the
-          library folder. This can’t be undone.
+          “{forGood?.title}” and its files, places, notes and cards are deleted. This can’t be
+          undone.
         </p>
-        {forGood?.shared && <p className="mt-3 text-body">You shared it. {othersKeep(1)}</p>}
-        <p className="mt-3 text-caption text-text-muted">
-          The original files in your sources aren’t touched.
-        </p>
+        {forGood?.shared && <p className="mt-3 text-body">You shared it. {OTHERS_KEEP}</p>}
       </Dialog>
 
       <Dialog
         open={emptying}
         onClose={() => setEmptying(false)}
-        title="Empty the trash?"
+        title="Empty trash?"
         footer={
           <>
             <span className="flex-1" />
@@ -180,7 +177,7 @@ export function TrashPage() {
               onClick={() => setEmptying(false)}
               data-autofocus
             >
-              Keep them
+              Cancel
             </button>
             <button
               type="button"
@@ -194,13 +191,12 @@ export function TrashPage() {
         }
       >
         <p className="text-body">
-          {plural(items.length, 'book')} and their places and flashcards are deleted for good, with
-          Carrel’s copies in the library folder. This can’t be undone.
+          {plural(items.length, 'book')} and their files, places, notes and cards are permanently
+          deleted. This can’t be undone.
         </p>
         {shared > 0 && (
           <p className="mt-3 text-body">
-            {shared === items.length ? 'You shared' : `You shared ${shared} of`} them.{' '}
-            {othersKeep(2)}
+            {shared === items.length ? 'You shared' : `You shared ${shared} of`} them. {OTHERS_KEEP}
           </p>
         )}
       </Dialog>

@@ -12,7 +12,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { changedSince, changeWhoSees, NOT_KNOWN, wasRefused } from '@carrel/client';
+import { changedSince, changeWhoSees, LOOK_AGAIN, NOT_KNOWN, wasRefused } from '@carrel/client';
 import {
   derivedKindLabel,
   derivedSeenBy,
@@ -70,14 +70,14 @@ export function NotesPage() {
     const nf = item.error instanceof ApiError && item.error.status === 404;
     return (
       <EmptyState
-        title={nf ? 'This isn’t here any more' : 'This couldn’t be loaded'}
+        title={nf ? 'Not found' : 'Can’t load this'}
         action={
           <Link to="/books/$bookId" params={{ bookId }} className="btn btn-primary">
-            Go to the book
+            Go to book
           </Link>
         }
       >
-        {nf ? 'It may have been removed.' : errorMessage(item.error)}
+        {nf ? 'It may be deleted.' : errorMessage(item.error)}
       </EmptyState>
     );
   }
@@ -118,7 +118,7 @@ function NotesView({
       setConfirm(false);
       void qc.invalidateQueries({ queryKey: qk.book(item.bookId) });
       await navigate({ to: '/books/$bookId', params: { bookId: item.bookId } });
-      say(`Removed “${item.title}”.`);
+      say(`Deleted “${item.title}”.`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -253,7 +253,6 @@ function NotesView({
           <Markdown text={item.body} />
         ) : (
           <div className="flex flex-col items-start gap-3">
-            <p className="text-body text-text-muted">This is kept as a file.</p>
             <div className="flex flex-wrap gap-2">
               <a className="btn" href={fileUrl} target="_blank" rel="noopener">
                 <ExternalLink size={18} /> Open it
@@ -267,20 +266,20 @@ function NotesView({
       ) : (
         <div className="tonal-card flex flex-col items-start gap-3 p-5" data-testid="spoiler-gate">
           <p className="flex items-center gap-2 text-body-strong">
-            <EyeOff size={20} strokeWidth={1.75} /> This goes past where you are
+            <EyeOff size={20} strokeWidth={1.75} /> Spoiler warning
           </p>
           <p className="text-caption text-text-muted">
-            It covers parts of the book you haven’t reached yet, so it may give things away.
+            This covers parts of the book you haven’t reached.
           </p>
           <button type="button" className="btn" onClick={() => setShown(true)}>
-            Show it anyway
+            Show anyway
           </button>
         </div>
       )}
       <Dialog
         open={confirm}
         onClose={() => setConfirm(false)}
-        title="Remove this?"
+        title="Delete this?"
         footer={
           <>
             <span className="flex-1" />
@@ -290,7 +289,7 @@ function NotesView({
               onClick={() => setConfirm(false)}
               data-autofocus
             >
-              Keep it
+              Cancel
             </button>
             <button
               type="button"
@@ -298,22 +297,21 @@ function NotesView({
               disabled={remove.isPending}
               onClick={() => remove.mutate()}
             >
-              Remove
+              Delete
             </button>
           </>
         }
       >
         <p className="text-body">
           “{item.title}”{item.versions > 1 ? ` and its ${item.versions} versions` : ''} will be
-          deleted. {readByOthers && 'Others here who can read it now lose it too. '}This can’t be
-          undone.
+          deleted. {readByOthers && 'Others lose it too. '}This can’t be undone.
         </p>
       </Dialog>
       {showing && (
         <ShowFileDialog
           one={{ type: 'item', id: item.id }}
           what={showing}
-          problem={changed ? 'It changed while you were looking. Look again.' : undefined}
+          problem={changed ? LOOK_AGAIN : undefined}
           busy={changeWhoReads.isPending}
           onYes={(agreed) => changeWhoReads.mutate({ what: showing, agreed })}
           onClose={() => setShowing(null)}

@@ -375,7 +375,7 @@ try {
         holdEdition = editionGate.promise;
         await reader.goto(origin + '/read/epub');
       }
-      await reader.getByText('Your saved place couldn’t be loaded.', { exact: true }).waitFor();
+      await reader.getByText('Can’t load your place.', { exact: true }).waitFor();
       assert.equal(
         requests.some(({ path }) => path === '/api/v1/editions/epub'),
         !cached,
@@ -492,7 +492,7 @@ try {
     const looking = await open('first');
     await readEpub(looking, heading);
     await setTimeout(1900);
-    await looking.getByRole('button', { name: 'Back to the book' }).click();
+    await looking.getByRole('button', { name: 'Back to book' }).click();
     await setTimeout(300);
     assert.deepEqual(sent, [], `opening at ${heading} saves nothing`);
     await readEpub(looking, heading);
@@ -699,7 +699,7 @@ try {
           if (answer.status === 409)
             window.setTimeout(() => {
               dispatchEvent(new PageTransitionEvent('pagehide'));
-              document.querySelector('[aria-label="Back to the book"]').click();
+              document.querySelector('[aria-label="Back to book"]').click();
             }, 50);
           return answer;
         };
@@ -799,7 +799,7 @@ try {
     await workers(reader, 1);
     holdPlace = undefined;
     lookup.resolve();
-    await reader.getByText('Your saved place couldn’t be loaded.', { exact: true }).waitFor();
+    await reader.getByText('Can’t load your place.', { exact: true }).waitFor();
     await workers(reader, 0);
     await hide(reader);
     await setTimeout(1600);
@@ -812,7 +812,7 @@ try {
     assert.equal(pdfWrites().length, 0, 'opening at the saved place saves nothing');
     await workers(reader, 1);
     if (fromBook) {
-      await reader.getByRole('button', { name: 'Back to the book' }).click();
+      await reader.getByRole('button', { name: 'Back to book' }).click();
       await workers(reader, 0);
     }
     await reader.context().close();
@@ -857,7 +857,7 @@ try {
       await looking.keyboard.press('Escape');
     }
     await setTimeout(300);
-    await looking.getByRole('button', { name: 'Back to the book' }).click();
+    await looking.getByRole('button', { name: 'Back to book' }).click();
     await workers(looking, 0);
     await setTimeout(1600);
     assert.equal(pdfWrites().length, 0, `only looking at page ${page} saves nothing`);
@@ -875,7 +875,7 @@ try {
       // (In a frame, so that leaving is quicker than the news of the scroll.)
       await new Promise((r) => requestAnimationFrame(r));
       document.querySelector('.carrel-pdf').scrollTop += 2500;
-      if (how === 'Back') document.querySelector('[aria-label="Back to the book"]').click();
+      if (how === 'Back') document.querySelector('[aria-label="Back to book"]').click();
       else if (how === 'hide') dispatchEvent(new PageTransitionEvent('pagehide'));
       else {
         // (Later, the reader has heard of the scroll by itself. Before that, only leaving can ask it.)
@@ -953,9 +953,6 @@ try {
   await selecting.getByTestId('selected-count').filter({ hasText: '43 selected' }).waitFor();
   await selecting.getByTestId('library-search').fill('fiction');
   await selecting.getByRole('heading', { name: 'Books · 20 of 43', exact: true }).waitFor();
-  await selecting
-    .getByText('Select all includes books found in the text or audio.', { exact: true })
-    .waitFor();
   await selecting.getByTestId('selected-count').filter({ hasText: '43 selected' }).waitFor();
   await selecting.keyboard.press('Escape');
   await selecting.getByTestId('selection-bar').waitFor({ state: 'hidden' });

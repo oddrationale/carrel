@@ -200,7 +200,7 @@ describe('on someone else’s book', () => {
       shared: true,
     }).catch((e: Error) => e.message);
     expect(said).toContain('Share this with “Ishmael”?');
-    expect(said).not.toContain('with everyone here');
+    expect(said).not.toContain('with everyone');
     expect(said).not.toMatch(/Everyone who (sees|can see) the book/);
     const after = (await setShared(asOther, guide)) as DerivedItemDetail;
     expect(after.hiddenByOwner).toBe(true);
@@ -219,7 +219,7 @@ describe('on someone else’s book', () => {
     });
     expect(effects).toMatchObject({ hiddenBy: 'Ishmael' });
     expect(effectWords(effects)).toMatchObject({
-      title: 'Share this file with “Ishmael”?',
+      title: 'Share this with “Ishmael”?',
       yes: 'Share',
     });
   });
@@ -522,7 +522,7 @@ describe('a file that becomes a book of its own', () => {
     const book = await bookAs(asOwner);
     const file = book.editions.find((e) => e.id === library.extra)!;
     expect(separateWords(book, file).text.join(' ')).toContain(
-      'Others here no longer read your study guide “Only of the extra one”',
+      'Others lose your study guide “Only of the extra one”',
     );
     // A file that no shared notes were made from alone says nothing of notes.
     const ebook = book.editions.find((e) => e.id === library.ebook)!;

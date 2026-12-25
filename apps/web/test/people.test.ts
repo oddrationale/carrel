@@ -65,10 +65,7 @@ test('removing someone says how much goes that only they can open, and never whi
   const { page, close } = await open();
   try {
     for (const [name, line] of [
-      [
-        'Sam',
-        'Sam also has 2 files (3 MB) that only they can open, in books that stay. Those are deleted for good too.',
-      ],
+      ['Sam', 'Sam’s 2 private files (3 MB) in shared books are deleted too.'],
       ['Lee', null],
     ] as const) {
       await page.getByRole('button', { name: `Options for ${name}` }).click();
@@ -77,7 +74,7 @@ test('removing someone says how much goes that only they can open, and never whi
       await dialog.getByText('After that, their account').waitFor();
       if (line) expect(await dialog.getByTestId('only-theirs').innerText()).toBe(line);
       else expect(await dialog.getByTestId('only-theirs').count()).toBe(0);
-      await dialog.getByRole('button', { name: 'Keep them' }).click();
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
       await dialog.waitFor({ state: 'detached' });
     }
   } finally {

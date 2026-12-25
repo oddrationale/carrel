@@ -51,15 +51,15 @@ export function ConnectPage() {
 
   if (!request || asked.isError)
     return (
-      <AuthFrame title="Carrel can’t connect this app">
+      <AuthFrame title="Can’t connect this app">
         <div className="flex flex-col gap-5">
           <FormError>
             {request
               ? errorMessage(asked.error)
-              : 'This link is incomplete. Start again from the app.'}
+              : 'This link is not complete. Start again from the app.'}
           </FormError>
           <Link to="/" className="btn btn-block">
-            Go to your library
+            Go to Library
           </Link>
         </div>
       </AuthFrame>
@@ -91,14 +91,13 @@ export function ConnectPage() {
         <p className="text-caption text-text-muted" data-testid="connect-return">
           {app.local ? (
             <>
-              This goes back to a program on this computer (<b>{app.returnHost}</b>). Only allow it
-              if you just started connecting {app.name} yourself, on this computer.
+              Only allow this if you started connecting {app.name} yourself, on this computer. What
+              it reads is sent to a program on this computer (<b>{app.returnHost}</b>).
             </>
           ) : (
             <>
-              Only allow it if you just started connecting {app.name} yourself. You’ll go back to{' '}
-              <b>{app.returnHost}</b>, and what it looks up is sent there. You can disconnect it at
-              any time in Settings, Connections.
+              Only allow this if you started connecting {app.name} yourself. What it reads is sent
+              to <b>{app.returnHost}</b>. You can disconnect it in Settings → Connections.
             </>
           )}
         </p>

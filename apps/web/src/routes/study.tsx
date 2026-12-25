@@ -15,7 +15,7 @@ export function StudyPage() {
 
   if (summary.isPending || decks.isPending) return <PageLoading />;
   if (summary.isError)
-    return <EmptyState title="Study couldn’t be loaded">{errorMessage(summary.error)}</EmptyState>;
+    return <EmptyState title="Can’t load Study">{errorMessage(summary.error)}</EmptyState>;
 
   const s = summary.data;
   const items = decks.data?.items ?? [];
@@ -55,19 +55,18 @@ export function StudyPage() {
             </section>
           ) : items.length > 0 ? (
             <section className="tonal-card p-6" data-testid="study-summary">
-              <h2 className="text-title">Caught up for now</h2>
-              <p className="mt-1 text-caption text-text-muted">
-                {s.soon
-                  ? `${plural(s.soon.count, `${s.soon.bookTitle} card`)} come${s.soon.count === 1 ? 's' : ''} back in ${s.soon.inLabel}.`
-                  : 'Nothing is due. New cards show up here when they are.'}
-              </p>
+              <h2 className="text-title">No cards due</h2>
+              {s.soon && (
+                <p className="mt-1 text-caption text-text-muted">
+                  {`Next: ${plural(s.soon.count, `${s.soon.bookTitle} card`)} in ${s.soon.inLabel}.`}
+                </p>
+              )}
             </section>
           ) : (
             <section className="tonal-card p-6" data-testid="study-summary">
               <h2 className="text-title">No flashcards yet</h2>
               <p className="mt-1 max-w-[60ch] text-caption text-text-muted">
-                Every book has a deck. Open a book, choose Flashcards and add a question and its
-                answer. Carrel brings each card back just before you’d forget it.
+                To add one, open a book and select Flashcards.
               </p>
               <Link to="/" search={{}} className="btn btn-primary mt-5">
                 Go to Library
@@ -152,9 +151,7 @@ function Stats({ stats }: { stats: StudyStats }) {
           <Tile
             label="Remembered, last 30 days"
             value={retention}
-            hint={
-              measured ? 'Carrel aims for about 90%.' : 'Shows once cards come back for review.'
-            }
+            hint={measured ? 'Target: 90%' : undefined}
           />
         </dl>
       </section>
@@ -256,8 +253,8 @@ function Forecast({ data }: { data: { date: string; count: number }[] }) {
           {shown
             ? `${label(shown.date, hover!)} · ${plural(shown.count, 'card')}`
             : total
-              ? `${plural(total, 'card')} coming up`
-              : 'Nothing scheduled'}
+              ? plural(total, 'card')
+              : 'None'}
         </span>
       </div>
       <div

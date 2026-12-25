@@ -118,7 +118,7 @@ export function LoginPage() {
       await signedIn(res.user);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.code === 'invalid_credentials'))
-        setError('That email and password don’t match.');
+        setError('Wrong email or password.');
       else setError(errorMessage(err));
       // (They may have been turned off since this page was opened.)
       if (err instanceof ApiError && err.code === 'passwords_off') void status.refetch();
@@ -130,7 +130,7 @@ export function LoginPage() {
   async function withEmail() {
     setError(null);
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
-      setError('Enter your email address, like you@example.com.');
+      setError('Enter a valid email address.');
       return;
     }
     setBusy('email');
@@ -198,7 +198,7 @@ export function LoginPage() {
               ? 'Signing in…'
               : 'Sign in'
             : busy
-              ? 'Asking for it…'
+              ? 'Sending…'
               : 'Email me a code'}
         </button>
         <div className="-my-2 flex flex-col items-center">
@@ -210,7 +210,7 @@ export function LoginPage() {
               disabled={!!busy}
               data-testid="email-me"
             >
-              {busy === 'email' ? 'Asking for it…' : 'Email me a code instead'}
+              {busy === 'email' ? 'Sending…' : 'Email me a code'}
             </button>
           )}
           <Link to="/code" search={search} className="btn btn-text">
@@ -243,7 +243,7 @@ function CheckEmail({
     e.preventDefault();
     setNote(null);
     if (code.replace(/\D/g, '').length !== 6) {
-      setError('Enter the 6 digits from the email.');
+      setError('Enter the 6-digit code.');
       return;
     }
     setError(null);
@@ -271,7 +271,7 @@ function CheckEmail({
       const { email, request: before } = pending;
       const { request } = await api.askForEmail({ email, request: before });
       onPending({ email, request, at: Date.now() });
-      setNote('Another email is on its way.');
+      setNote('Email sent.');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -284,15 +284,15 @@ function CheckEmail({
       title="Check your email"
       sub={
         <>
-          A code is on its way to <span className="break-words text-text">{pending.email}</span>, if
-          that’s the address you use here.
+          If <span className="break-words text-text">{pending.email}</span> has an account, we sent
+          a code to it.
         </>
       }
     >
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
         <EmailCodeField value={code} onChange={setCode} error={error} />
         <p className="text-caption text-text-muted" role="status">
-          {note ?? 'It works for 15 minutes. If nothing arrives, look in your spam folder.'}
+          {note ?? 'The code works for 15 minutes. If it doesn’t arrive, check your spam folder.'}
         </p>
         <button type="submit" className="btn btn-primary btn-block mt-1" disabled={!!busy}>
           {busy === 'code' ? 'Signing in…' : 'Sign in'}
@@ -304,7 +304,7 @@ function CheckEmail({
             onClick={() => void again()}
             disabled={!!busy}
           >
-            {busy === 'email' ? 'Asking for it…' : 'Send another email'}
+            {busy === 'email' ? 'Sending…' : 'Send again'}
           </button>
           <Link
             to="/login"
@@ -312,7 +312,7 @@ function CheckEmail({
             className="btn btn-text"
             onClick={() => onPending(null)}
           >
-            Go back
+            Back
           </Link>
         </div>
       </form>
@@ -393,8 +393,8 @@ export function CodePage() {
       title={fromLink ? 'Sign in to Carrel' : 'Use a one-time code'}
       sub={
         fromLink
-          ? 'The code from your link works once. To sign in to the app instead, choose “Use a one-time code” there and enter it.'
-          : 'For when you can’t sign in otherwise. Whoever runs this server can make one for you.'
+          ? 'This code works once. To use it in the app instead, choose “Use a one-time code” there.'
+          : 'Create a code on a device where you’re signed in, or ask your admin for one.'
       }
     >
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
@@ -417,7 +417,7 @@ export function CodePage() {
         </div>
         {byPassword && (
           <div className="field">
-            <label htmlFor="new-password">New password, if you want one</label>
+            <label htmlFor="new-password">New password (optional)</label>
             <input
               id="new-password"
               className="input"
@@ -432,7 +432,7 @@ export function CodePage() {
               id="new-password-note"
               className={errors.password ? 'err' : 'text-caption text-text-muted'}
             >
-              {errors.password ?? 'At least 10 characters. It signs out your other devices.'}
+              {errors.password ?? 'At least 10 characters. Signs out your other devices.'}
             </p>
           </div>
         )}
@@ -444,7 +444,8 @@ export function CodePage() {
           search={{ redirect: search.redirect }}
           className="btn btn-text -my-2 self-center"
         >
-          Sign in another way
+          {' '}
+          Back to sign-in{' '}
         </Link>
       </form>
     </AuthFrame>
@@ -470,9 +471,8 @@ export function SetupPage() {
     e.preventDefault();
     const errs: typeof errors = {};
     if (!code.trim()) errs.code = 'Enter the setup code.';
-    if (!name.trim()) errs.name = 'Add your name.';
-    if (!/^\S+@\S+\.\S+$/.test(email.trim()))
-      errs.email = 'Enter an email address, like you@example.com.';
+    if (!name.trim()) errs.name = 'Enter your name.';
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) errs.email = 'Enter a valid email address.';
     if (password.length < 10) errs.password = 'Use at least 10 characters.';
     setErrors(errs);
     if (Object.keys(errs).length) return;
@@ -521,10 +521,7 @@ export function SetupPage() {
   );
 
   return (
-    <AuthFrame
-      title="Set up Carrel"
-      sub="Create the owner account for this server. You’ll use it to sign in on the web and on your phone."
-    >
+    <AuthFrame title="Set up Carrel" sub="Create the admin account for this server.">
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
         {field(
           'code',
@@ -538,7 +535,7 @@ export function SetupPage() {
             aria-describedby={errors.code ? 'code-err' : 'code-hint'}
             autoFocus
           />,
-          'It’s in the server’s log, so only you can set it up.',
+          'You can find it in the server log.',
         )}
         {field(
           'name',
@@ -584,7 +581,7 @@ export function SetupPage() {
         )}
         {errors.form && <FormError>{errors.form}</FormError>}
         <button type="submit" className="btn btn-primary btn-block mt-1" disabled={busy}>
-          {busy ? 'Creating your account…' : 'Create account'}
+          {busy ? 'Creating account…' : 'Create account'}
         </button>
       </form>
     </AuthFrame>

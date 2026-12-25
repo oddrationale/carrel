@@ -38,18 +38,18 @@ export function DeckPage() {
 
   if (deck.isPending) return <PageLoading />;
   if (deck.isError && !notFound)
-    return <EmptyState title="This deck couldn’t be loaded">{errorMessage(deck.error)}</EmptyState>;
+    return <EmptyState title="Can’t load this deck">{errorMessage(deck.error)}</EmptyState>;
   if (notFound || !deck.data) {
     return (
       <EmptyState
-        title="This deck isn’t here"
+        title="Deck not found"
         action={
           <Link to="/study" className="btn btn-primary">
             Go to Study
           </Link>
         }
       >
-        The book may have been deleted.
+        The book may be deleted.
       </EmptyState>
     );
   }
@@ -90,7 +90,7 @@ export function DeckPage() {
             params={{ bookId: d.bookId }}
             className="hover:text-text hover:underline"
           >
-            Go to the book
+            Go to book
           </Link>
         </p>
       </header>
@@ -135,10 +135,7 @@ export function DeckPage() {
               <Plus size={20} /> Add a card
             </button>
           }
-        >
-          Write a question on one side and its answer on the other. Carrel brings each card back
-          just before you’d forget it.
-        </EmptyState>
+        />
       ) : (
         <div className="flex flex-col">
           {show.nw && groups.nw.length > 0 && (
@@ -170,9 +167,7 @@ export function DeckPage() {
             />
           )}
           {filter === 'due' && !groups.nw.length && !groups.dueNow.length && (
-            <p className="py-8 text-center text-caption text-text-muted">
-              Nothing is due in this deck.
-            </p>
+            <p className="py-8 text-center text-caption text-text-muted">No cards due.</p>
           )}
           {filter === 'suspended' && !groups.suspended.length && (
             <p className="py-8 text-center text-caption text-text-muted">No suspended cards.</p>

@@ -45,8 +45,6 @@ export function searchBooksHeading(shown: number, total: number) {
   return total > shown ? `Books · ${shown} of ${total}` : `Books · ${shown}`;
 }
 
-export const SEARCH_SELECT_ALL_NOTE = 'Select all includes books found in the text or audio.';
-
 /** Wait for this shelf's membership, even when the list is still showing another shelf's result. */
 export function booksForShelf<T extends Pick<BookSummary, 'id'>>(
   books: readonly T[],
@@ -62,18 +60,8 @@ export function sharingSelection(books: BookSummary[], share: boolean) {
   const applicable = books.filter((book) => !book.sharedBy && !!book.shared !== share);
   const remainder = books.length - applicable.length;
   if (!remainder) return { applicable, note: undefined };
-  const other = books.filter((book) => book.sharedBy);
-  const names = new Set(other.map((book) => book.sharedBy!.name));
-  const single = remainder === 1;
-  const reason =
-    other.length === remainder
-      ? names.size === 1
-        ? `${single ? 'belongs' : 'belong'} to ${other[0]!.sharedBy!.name}.`
-        : 'belong to other people.'
-      : // (These were chosen earlier: who sees them by now isn't said, only that nothing is done with them.)
-        `${single ? 'stays as it is' : 'stay as they are'}.`;
   return {
     applicable,
-    note: `${applicable.length} of ${books.length} selected. The other ${single ? 'book' : remainder} ${reason}`,
+    note: `${applicable.length} of ${books.length} selected. Nothing changes for the other ${remainder === 1 ? 'book' : remainder}.`,
   };
 }

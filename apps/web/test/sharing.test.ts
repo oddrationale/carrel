@@ -37,38 +37,35 @@ describe('what is said about a book and its files', () => {
     // What came with the book goes with it: its owner can hide it while they share the book.
     for (const book of [theirs, {}]) expect(say(book, {})).toEqual([undefined, undefined]);
     expect(say(own, {})).toEqual([undefined, 'hide']);
-    expect(say(theirs, { yours: true })).toEqual(['You added this · Only you see it', 'share']);
-    expect(say(theirs, { yours: true, shared: true })).toEqual([
-      'You added this · Everyone here sees it',
-      'keep',
-    ]);
+    expect(say(theirs, { yours: true })).toEqual(['Added by you · Only you', 'share']);
+    expect(say(theirs, { yours: true, shared: true })).toEqual(['Added by you · Everyone', 'keep']);
     expect(say(theirs, { yours: true, shared: true, hiddenByOwner: true })).toEqual([
-      'You added this · Hidden from others by Ishmael',
+      'Added by you · Hidden by Ishmael',
       'keep',
     ]);
     // Someone else's: only the book's owner can hide it.
     expect(say(own, { addedBy: Pip, shared: true })).toEqual(['Added by Pip', 'hide']);
     expect(say(theirs, { addedBy: Pip, shared: true })).toEqual(['Added by Pip', undefined]);
     expect(say(own, { addedBy: Pip, shared: true, hidden: true })).toEqual([
-      'Added by Pip · You hid this from others',
+      'Added by Pip · Hidden by you',
       'show',
     ]);
     // One of the owner's own that they haven't shared, or have hidden.
-    expect(say(own, { hidden: true })).toEqual(['Only you see it', 'show']);
+    expect(say(own, { hidden: true })).toEqual(['Only you', 'show']);
   });
 
   test('before moving books into a shared one: that others don’t see them unless it’s said', () => {
     const emma = { title: 'Emma', shared: true };
     const workbook = [{ title: 'Workbook' }];
     expect(movedSharing(workbook, emma)).toBe(
-      'Everyone here sees “Emma”. Only you will see what comes from “Workbook”.',
+      'Everyone sees “Emma”. Only you will see the files from “Workbook”.',
     );
     expect(movedSharing(workbook, emma, true)).toBe(
-      'Everyone here sees “Emma”, so they will see “Workbook” too.',
+      'Everyone sees “Emma”, so everyone will see “Workbook” too.',
     );
     expect(movedSharing([emma], emma)).toBeUndefined();
-    expect(onlyYouLine(1)).toBe('1 file: only you see it');
-    expect(onlyYouLine(3)).toBe('3 files: only you see them');
+    expect(onlyYouLine(1)).toBe('1 file only you see');
+    expect(onlyYouLine(3)).toBe('3 files only you see');
   });
 
   test('“Added by you” is only said of what one added to one’s own book', () => {
@@ -87,10 +84,10 @@ describe('what is said about a book and its files', () => {
   test('before stopping: that others may keep something, whether or not they have it', () => {
     const one = sharingWords([{ title: 'Emma' }], false);
     expect(one.title).toBe('Stop sharing “Emma”?');
-    expect(one.text.join(' ')).toContain('in a book of their own');
-    expect(sharingWords([{ title: 'Emma' }, { title: 'Walden' }], false).text.join(' ')).toContain(
-      'in books of their own',
-    );
+    const keep = 'Others keep the files, notes and cards they added.';
+    expect(one.text.join(' ')).toContain(keep);
+    const two = sharingWords([{ title: 'Emma' }, { title: 'Walden' }], false);
+    expect(two.text.join(' ')).toContain(keep);
   });
 });
 
@@ -161,7 +158,7 @@ describe('sharing many books', () => {
       giveUpAfter: 20,
     });
     expect(r).toMatchObject({ done: ids(100), left: ids(150, 100) });
-    expect(String(r.error)).toContain('Your server didn’t answer');
+    expect(String(r.error)).toContain('Can’t reach the server');
   });
 
   test('nothing is written for those that were reported as left, however late the answer', async () => {
@@ -213,11 +210,11 @@ describe('shelves', () => {
     expect(titles({ items: [sea] })).toEqual([['Shelves', 1]]);
     expect(titles({ items: [], shared: [] })).toEqual([['Shelves', 0]]);
     expect(titles({ items: [sea], shared: [ours] })).toEqual([
-      ['Your shelves', 1],
+      ['My shelves', 1],
       ['Shared shelves', 1],
     ]);
     expect(titles({ items: [], shared: [ours] })).toEqual([['Shared shelves', 1]]);
-    expect(titles({ items: [sea], shared: [ours] }, 'mine')).toEqual([['Your shelves', 1]]);
+    expect(titles({ items: [sea], shared: [ours] }, 'mine')).toEqual([['My shelves', 1]]);
     expect(titles({ items: [sea], shared: [] }, 'shared')).toEqual([['Shared shelves', 0]]);
   });
 
@@ -231,8 +228,8 @@ describe('shelves', () => {
 
   test('say who sees them, and what deleting one means', () => {
     expect(shelfSharedLine(sea)).toBeUndefined();
-    expect(shelfSharedLine(ours)).toBe('Everyone here sees it · Made by Pip');
-    expect(deleteShelfText(sea)).toBe('The books on it stay in your library.');
-    expect(deleteShelfText(ours)).toMatch(/^It goes for everyone here\./);
+    expect(shelfSharedLine(ours)).toBe('Shared · Made by Pip');
+    expect(deleteShelfText(sea)).toBe('The books stay in your library.');
+    expect(deleteShelfText(ours)).toMatch(/^Everyone loses this shelf\./);
   });
 });

@@ -95,7 +95,7 @@ export function filterChips(
   }
   if (search.audience)
     out.push({
-      label: search.audience === 'private' ? 'Only you see it' : 'Everyone sees it',
+      label: search.audience === 'private' ? 'Only you' : 'Everyone',
       without: { ...search, audience: undefined },
     });
   // (The shared library has its own row of people.)

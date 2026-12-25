@@ -23,7 +23,7 @@ import { makeServer, offline } from './phone-server';
 const soon = () => vi.advanceTimersByTimeAsync(1);
 const ONLY_YOU = 'Only you';
 const LAST_CHECKED = 'Only you, when last checked';
-const UNKNOWN = 'Not known until your server answers';
+const UNKNOWN = 'Can’t check who sees this';
 
 describe('who sees a file, by what the phone has heard', () => {
   let disk: ReturnType<typeof folderDisk>;
@@ -474,7 +474,7 @@ describe('changing who sees something', () => {
     expect(t.client.shareEdition).toHaveBeenCalledWith('one', true, 'mark of one');
     expect(t.changes).toEqual(['b begins', 'ends', 'all is asked again']);
     expect(t.who.asked).toBeNull();
-    expect(t.messages).toEqual(['Everyone here sees it now.']);
+    expect(t.messages).toEqual(['Shared with everyone.']);
   });
 
   it('says that it isn’t known when no answer came, or the server had trouble, and why it was refused', async () => {

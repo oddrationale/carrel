@@ -13,11 +13,11 @@ export function InstallSteps() {
   return (
     <ol className="flex list-decimal flex-col gap-3 pl-5 text-body">
       <li>
-        Tap <Share size={18} className={icon} aria-hidden /> Share. If you don’t see it, tap{' '}
-        <Ellipsis size={18} className={icon} aria-label="the button with three dots" /> first.
+        Tap <Share size={18} className={icon} aria-hidden /> Share. If it isn’t there, tap{' '}
+        <Ellipsis size={18} className={icon} aria-label="More" /> first.
       </li>
-      <li>Scroll down and tap Add to Home Screen.</li>
-      <li>Leave Open as Web App on, if it’s there, and tap Add.</li>
+      <li>Tap Add to Home Screen.</li>
+      <li>Turn on Open as Web App, then tap Add.</li>
     </ol>
   );
 }
@@ -28,9 +28,8 @@ export function InstallDialog({ open, onClose }: { open: boolean; onClose: () =>
     <Dialog open={open} onClose={onClose} title="Add Carrel to your home screen" closeButton>
       <InstallSteps />
       <p className="mt-4 text-caption text-text-muted">
-        Then open Carrel from its new icon. You may have to sign in there once more. A code for that
-        is in Settings, under Devices and password.
-        {!isIOSSafari && ' These are the steps in Safari; other browsers may differ.'}
+        {!isIOSSafari && 'Use Safari for these steps. '}Then open Carrel from the new icon. To sign
+        in, get a code in Settings → Devices and password.
       </p>
     </Dialog>
   );
@@ -49,7 +48,7 @@ export function InstallHint() {
     >
       <Smartphone size={22} strokeWidth={1.75} className="mt-0.5 flex-none" aria-hidden />
       <div className="min-w-0 flex-1">
-        <p className="text-body">Carrel can have its own icon on your home screen.</p>
+        <p className="text-body">Add Carrel to your home screen.</p>
         <button
           type="button"
           className="btn btn-sm btn-text -ml-3"
@@ -63,7 +62,7 @@ export function InstallHint() {
         type="button"
         className="iconbtn -mt-2"
         onClick={() => setClosed(true)}
-        aria-label="Close, and don’t show this again"
+        aria-label="Dismiss"
       >
         <X size={20} />
       </button>

@@ -238,8 +238,8 @@ export const onlyTheirsLine = (
 ): string => {
   const size = fileSize(only.sizeBytes);
   return only.files === 1
-    ? `${name} also has 1 file (${size}) that only they can open, in a book that stays. It’s deleted for good too.`
-    : `${name} also has ${only.files} files (${size}) that only they can open, in books that stay. Those are deleted for good too.`;
+    ? `${name}’s 1 private file (${size}) in shared books is deleted too.`
+    : `${name}’s ${only.files} private files (${size}) in shared books are deleted too.`;
 };
 
 /** The line both apps end their settings with. The version is shown as it is, "0.16.0" in full. */

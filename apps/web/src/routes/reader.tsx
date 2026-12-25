@@ -100,9 +100,9 @@ export function ReaderPage() {
   if (edition.isLoadingError || placeFailed) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
-        <p className="text-title">This book couldn’t be opened</p>
+        <p className="text-title">Can’t open this book</p>
         <p className="muted">
-          {placeFailed ? 'Your saved place couldn’t be loaded.' : errorMessage(edition.error)}
+          {placeFailed ? 'Can’t load your place.' : errorMessage(edition.error)}
         </p>
         {placeFailed && (
           <button
@@ -300,7 +300,7 @@ function ReaderView({
         setFixed(layout === 'fixed');
         setReady(true);
       },
-      onError: (err) => setError(err.message || 'The book couldn’t be opened.'),
+      onError: (err) => setError(err.message || 'Can’t open this book.'),
     });
     readerRef.current = r;
     (window as unknown as { __carrelReader: ReaderHandle }).__carrelReader = r;
@@ -311,7 +311,7 @@ function ReaderView({
           (window as unknown as { __carrelLastMatch: boolean }).__carrelLastMatch = found;
         }
       })
-      .catch((err: Error) => setError(err?.message || 'The book couldn’t be opened.'));
+      .catch((err: Error) => setError(err?.message || 'Can’t open this book.'));
     return () => {
       r.destroy();
       readerRef.current = null;
@@ -415,7 +415,7 @@ function ReaderView({
           className="iconbtn"
           style={{ color: pal.ink }}
           onClick={back}
-          aria-label="Back to the book"
+          aria-label="Back to book"
         >
           <ChevronLeft size={24} />
         </button>
@@ -502,7 +502,7 @@ function ReaderView({
         )}
         {error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="text-heading">This book couldn’t be opened</p>
+            <p className="text-heading">Can’t open this book</p>
             <p className="text-caption" style={{ color: pal.muted }}>
               {error}
             </p>
@@ -648,7 +648,7 @@ function TocList({
   if (!toc.length)
     return (
       <p className="px-5 text-caption" style={{ color: pal.muted }}>
-        This book has no table of contents.
+        No chapters.
       </p>
     );
   return (
@@ -742,8 +742,8 @@ function BookSearch({
           <input
             className="min-w-0 flex-1 bg-transparent text-body outline-none"
             enterKeyHint="search"
-            placeholder="Find words in this book"
-            aria-label="Find words in this book"
+            placeholder="Search in book"
+            aria-label="Search in book"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
@@ -756,12 +756,12 @@ function BookSearch({
       </form>
       <p className="px-5 text-caption" style={{ color: pal.muted }} aria-live="polite">
         {state === 'idle'
-          ? 'Type at least two letters.'
+          ? 'Enter at least 2 letters.'
           : state === 'running'
             ? `Searching… ${hits.length ? plural(hits.length, 'result') : ''}`
             : hits.length
               ? plural(hits.length, 'result')
-              : `Nothing matches “${q.trim()}”.`}
+              : `No results for “${q.trim()}”.`}
       </p>
       <ol>
         {hits.map((h, i) => (

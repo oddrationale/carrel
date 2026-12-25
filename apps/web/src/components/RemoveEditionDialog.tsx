@@ -18,7 +18,7 @@ export const removalPreview = (editionId: string | undefined) => ({
 /** Why a removal didn't happen, for the person: the server's own words for `changed` are for agents. */
 export const removalError = (error: unknown) =>
   error instanceof ApiError && error.code === 'changed'
-    ? 'It changed while you were looking, so nothing was removed. Look again.'
+    ? 'This changed while it was open. Nothing was deleted. Check it again.'
     : errorMessage(error);
 
 /**
@@ -28,8 +28,6 @@ export const removalError = (error: unknown) =>
 export function RemoveEditionDialog({
   editionId,
   title,
-  keep,
-  remove,
   children,
   unavailable,
   problem,
@@ -40,8 +38,7 @@ export function RemoveEditionDialog({
 }: {
   editionId: string | undefined;
   title: string;
-  keep: string;
-  remove: string;
+
   /** Said under what is lost */
   children?: ReactNode;
   /** Why there is nothing to remove, in place of the question */
@@ -65,7 +62,7 @@ export function RemoveEditionDialog({
         <>
           <span className="flex-1" />
           <button type="button" className="btn btn-primary" onClick={onClose} data-autofocus>
-            {unavailable ? 'Close' : keep}
+            {unavailable ? 'Close' : 'Cancel'}
           </button>
           {onStopSharing &&
           preview.error instanceof ApiError &&
@@ -80,7 +77,7 @@ export function RemoveEditionDialog({
               onAgree={() => preview.data && onRemove(preview.data.mark)}
               disabled={!preview.data || preview.isFetching || busy}
             >
-              {remove}
+              Delete
             </AgreeButton>
           )}
         </>
@@ -108,7 +105,7 @@ export function RemoveEditionDialog({
         </p>
       ) : (
         <p className="flex items-center gap-2 text-caption text-text-muted" role="status">
-          <Spinner className="!h-4 !w-4" label="" /> Checking what this removes…
+          <Spinner className="!h-4 !w-4" label="" /> Loading…
         </p>
       )}
     </Dialog>

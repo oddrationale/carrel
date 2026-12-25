@@ -90,8 +90,8 @@ test('each library has its own shelves, and what is folded stays folded', async 
   const { page, close } = await open('/', { viewport: { width: 1280, height: 800 } });
   try {
     const nav = page.getByRole('navigation', { name: 'Libraries and shelves' });
-    const mine = nav.getByRole('button', { name: 'My library' });
-    const shared = nav.getByRole('button', { name: 'Shared library' });
+    const mine = nav.getByRole('button', { name: 'Shelves in My library' });
+    const shared = nav.getByRole('button', { name: 'Shelves in Shared library' });
     await shared.waitFor();
     await nav.getByRole('link', { name: /At sea/ }).waitFor();
     expect(await nav.getByRole('link', { name: /Family reads/ }).count()).toBe(1);
@@ -104,6 +104,14 @@ test('each library has its own shelves, and what is folded stays folded', async 
     expect(await mine.getAttribute('aria-expanded')).toBe('false');
     expect(await shared.getAttribute('aria-expanded')).toBe('true');
     expect(await nav.getByRole('link', { name: /At sea/ }).count()).toBe(0);
+
+    // The name opens the library, and leaves its shelves as they are.
+    const name = nav.getByRole('link', { name: /^My library/ });
+    await name.click();
+    await page.getByRole('heading', { level: 1, name: /^My library/ }).waitFor();
+    expect(new URL(page.url()).searchParams.get('whose')).toBe('mine');
+    expect(await name.getAttribute('aria-current')).toBe('page');
+    expect(await mine.getAttribute('aria-expanded')).toBe('false');
   } finally {
     await close();
   }
@@ -126,7 +134,7 @@ test('many shelves leave the other library in sight, and open when asked', async
   try {
     const nav = page.getByRole('navigation', { name: 'Libraries and shelves' });
     const names = () => nav.getByRole('link', { name: /^Shelf/ }).allInnerTexts();
-    const more = nav.getByRole('button', { name: 'Show all 15 shelves' });
+    const more = nav.getByRole('button', { name: 'Show all 15' });
     await more.waitFor();
     expect((await names()).map((t) => t.split('\n')[0])).toEqual(
       [1, 2, 3, 4, 5, 6, 9].map((n) => `Shelf ${n}`),
@@ -169,8 +177,8 @@ test('a shelf says which library it is in and who sees it', async () => {
     const main = page.getByRole('main');
     const crumb = main.getByRole('navigation', { name: 'Breadcrumb' });
     await crumb.getByRole('link', { name: 'My library' }).waitFor();
-    expect(await main.getByTestId('shelf-sharing').innerText()).toBe('Only you see it');
-    await main.getByRole('link', { name: 'Choose from library' }).waitFor();
+    expect(await main.getByTestId('shelf-sharing').innerText()).toBe('Only you');
+    await main.getByRole('link', { name: 'Add books' }).waitFor();
 
     await main.getByRole('button', { name: 'Select', exact: true }).click();
     await main.getByRole('button', { name: 'Done', exact: true }).waitFor();
@@ -178,9 +186,7 @@ test('a shelf says which library it is in and who sees it', async () => {
 
     await page.goto(`${url}/?shelf=${id(32)}`);
     await crumb.getByRole('link', { name: 'Shared library' }).waitFor();
-    expect(await main.getByTestId('shelf-sharing').innerText()).toBe(
-      'Everyone here sees it · Made by Sam',
-    );
+    expect(await main.getByTestId('shelf-sharing').innerText()).toBe('Shared · Made by Sam');
   } finally {
     await close();
   }
@@ -197,7 +203,7 @@ test('a phone picks the library from the top of the page', async () => {
       .getByRole('button', { name: 'My library' })
       .click();
     const sheet = page.getByRole('dialog', { name: 'Libraries' });
-    await sheet.getByRole('link', { name: 'All books I can open' }).waitFor();
+    await sheet.getByRole('link', { name: 'All books' }).waitFor();
     await sheet.getByRole('link', { name: /Family reads/ }).click();
     await sheet.waitFor({ state: 'detached' });
     await page
@@ -223,7 +229,7 @@ test('with nobody else there is one library, and nothing to tell apart', async (
   try {
     const nav = page.getByRole('navigation', { name: 'Libraries and shelves' });
     await nav.getByRole('button', { name: 'Shelves' }).waitFor();
-    await page.getByRole('main').getByRole('link', { name: 'Choose from library' }).waitFor();
+    await page.getByRole('main').getByRole('link', { name: 'Add books' }).waitFor();
     expect(await page.getByText('My library').count()).toBe(0);
     expect(await page.getByTestId('shelf-sharing').count()).toBe(0);
   } finally {

@@ -48,7 +48,7 @@ export function DevicesPage() {
           {items.length > 1 && (
             <div className="flex min-h-[72px] items-center gap-4 py-3 pr-3 pl-4">
               <p className="min-w-0 flex-1 text-caption text-text-muted">
-                A device you don’t use for 90 days is signed out by itself.
+                Devices are signed out after 90 days without use.
               </p>
               <button
                 type="button"
@@ -56,7 +56,7 @@ export function DevicesPage() {
                 onClick={() => setLeaving('others')}
                 data-testid="sign-out-others"
               >
-                Sign out the others
+                Sign out others
               </button>
             </div>
           )}
@@ -69,11 +69,8 @@ export function DevicesPage() {
         </h2>
         <div className="card flex flex-col gap-3 px-4 py-4">
           <p className="text-body">
-            Open Carrel there, choose “Use a one-time code”, and enter one that you make here.
-          </p>
-          <p className="text-caption text-text-muted">
-            It’s at {location.origin}. On an iPhone, the icon on the home screen needs signing in of
-            its own too.
+            On the other device, open {location.origin}, choose “Use a one-time code” and enter the
+            code.
           </p>
           <DeviceCode />
         </div>
@@ -88,7 +85,7 @@ export function DevicesPage() {
         <div className="card divide-y divide-border overflow-hidden">
           {(signIn.data?.passwords ?? true) && (
             <Line
-              text="A new password signs out your other devices. AI agents stay connected, unless you disconnect them too."
+              text="Signs out your other devices."
               button="Change password"
               onClick={() => setChanging(true)}
               testid="change-password"
@@ -167,15 +164,15 @@ function EmailSection({ settings: s }: { settings: SignInSettings }) {
               title={s.email}
               text={
                 s.emailConfirmed
-                  ? 'You can sign in with a code sent to this address.'
-                  : 'Send a test email and enter its code. Then you can sign in with a code instead of your password.'
+                  ? 'Confirmed. You can sign in with a code by email.'
+                  : 'Not confirmed. Send a test email to sign in by email.'
               }
-              button="Send a test email"
+              button="Send test email"
               onClick={() => setSending('test')}
               testid="test-email"
             />
             <Line
-              text="A new address needs a code sent to it first. The old one is told about the change."
+              text="Use another address to sign in."
               button="Change address"
               onClick={() => setSending('change')}
               testid="change-email"
@@ -236,7 +233,7 @@ function EmailDialog({
   const confirm = useMutation({
     mutationFn: () => api.confirmEmail({ request: pending!.request, code }),
     onSuccess: () => {
-      say(change ? 'Your address is changed.' : 'Email arrives. Your address is confirmed.');
+      say(change ? 'Address changed.' : 'Address confirmed.');
       void refresh();
       onClose();
     },
@@ -247,16 +244,16 @@ function EmailDialog({
     setError(null);
     if (pending) {
       if (code.replace(/\D/g, '').length === 6) confirm.mutate();
-      else setError('Enter the 6 digits from the email.');
+      else setError('Enter the 6-digit code.');
     } else if (change && !/^\S+@\S+\.\S+$/.test(address.trim())) {
-      setError('Enter an email address, like you@example.com.');
+      setError('Enter a valid email address.');
     } else send.mutate();
   };
   return (
     <Dialog
       open
       onClose={onClose}
-      title={pending ? 'Check your email' : change ? 'Change your address' : 'Send a test email'}
+      title={pending ? 'Check your email' : change ? 'Change address' : 'Send test email'}
       footer={
         <>
           <span className="flex-1" />
@@ -270,8 +267,8 @@ function EmailDialog({
             disabled={busy}
             data-testid="email-go"
           >
-            {busy && <Spinner className="!h-4 !w-4" label="One moment" />}{' '}
-            {pending ? 'Confirm' : change ? 'Send a code' : 'Send it'}
+            {busy && <Spinner className="!h-4 !w-4" label="Sending" />}{' '}
+            {pending ? 'Confirm' : change ? 'Send code' : 'Send'}
           </button>
         </>
       }
@@ -287,10 +284,10 @@ function EmailDialog({
       >
         <p className="text-body break-words">
           {pending
-            ? `Enter the code that was sent to ${pending.email}. It works for 15 minutes.`
+            ? `Enter the code sent to ${pending.email}. It works for 15 minutes.`
             : change
-              ? 'A code goes to the new address. Nothing changes until you enter it here.'
-              : `An email with a code goes to ${own}. Enter the code here to show that it arrived.`}
+              ? 'We’ll send a code to the new address.'
+              : `We’ll send a code to ${own}.`}
         </p>
         {pending ? (
           <EmailCodeField value={code} onChange={setCode} error={error} />
@@ -339,7 +336,7 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
           ),
     onSuccess: (_r, on) => {
       setAsking(false);
-      say(on ? 'Passwords work again.' : 'Passwords are turned off.');
+      say(on ? 'Passwords turned on.' : 'Passwords turned off.');
     },
     onError: (e) => {
       // (Someone more came to be without a confirmed address since this was opened.)
@@ -352,12 +349,12 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
   });
   if (s.passwordsOff) {
     const text = s.passwords
-      ? 'Passwords are turned off, but this server can’t send email now. Until it can, they work.'
-      : 'Passwords are turned off. Everyone signs in with a code by email.';
+      ? 'Passwords are off, but they work until this server can send email again.'
+      : 'Passwords are off. Everyone signs in with a code by email.';
     return s.owner ? (
       <Line
         text={text}
-        button="Turn them on"
+        button="Turn on"
         onClick={() => turn.mutate(true)}
         busy={turn.isPending}
         testid="passwords-on"
@@ -368,23 +365,23 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
   }
   if (!s.owner || !s.canSend) return null;
   const first = !s.emailConfirmed
-    ? 'You can turn passwords off for this server once a test email has arrived and you’ve signed in by email.'
+    ? 'To turn off passwords for this server, confirm your email address and sign in by email once.'
     : !s.emailUsed
-      ? 'You can turn passwords off for this server once you’ve signed in by email, here or on another device.'
+      ? 'To turn off passwords for this server, sign in by email once.'
       : null;
   if (first) return <Line text={first} />;
   return (
     <>
       <Line
-        text="Signing in by email works, so this server can do without passwords."
-        button="Turn passwords off"
+        text="Everyone can sign in with a code by email instead."
+        button="Turn off passwords"
         onClick={() => setAsking(true)}
         testid="passwords-off"
       />
       <Dialog
         open={asking}
         onClose={() => setAsking(false)}
-        title="Turn passwords off?"
+        title="Turn off passwords?"
         footer={
           <>
             <span className="flex-1" />
@@ -394,7 +391,7 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
               onClick={() => setAsking(false)}
               data-autofocus
             >
-              Keep them
+              Cancel
             </button>
             <button
               type="button"
@@ -410,8 +407,7 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
       >
         <div className="flex flex-col gap-3 text-body">
           <p>
-            Everyone on this server then signs in with a code by email. Devices that are signed in
-            stay signed in.
+            Everyone on this server will sign in with a code by email. Nobody is signed out now.
           </p>
           {people.isError && (
             <p className="text-danger" role="alert">
@@ -422,27 +418,18 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
             <div className="rounded-[12px] bg-surface-2 px-4 py-3" data-testid="left-out">
               <p className="flex items-start gap-2 text-warning">
                 <CircleAlert size={18} className="mt-1 flex-none" />
-                <span>
-                  {namesOf(without)} {without.length === 1 ? 'hasn’t' : 'haven’t'} confirmed an
-                  address, so {without.length === 1 ? 'they' : 'these people'} can’t sign in by
-                  email.
-                </span>
+                <span>{namesOf(without)} can’t sign in: no confirmed email address.</span>
               </p>
               <p className="mt-2 text-caption text-text-muted">
-                They can confirm it now, in Settings under Devices and password. Afterwards you can
-                still make them a link in Settings, under People.
+                Ask them to confirm it first in Settings → Devices and password. You can also create
+                a sign-in link for them in Settings → People.
               </p>
             </div>
           )}
+          <p>Old Android apps need a password to sign in. To update, close and reopen the app.</p>
           <p>
-            An Android app that hasn’t been updated yet only knows passwords. If it has to sign in,
-            close it and open it again until it offers a code by email.
-          </p>
-          <p>
-            If email ever stops working, turn passwords on again here, or on the server with the
-            command <code className="font-mono text-caption">passwords-on</code>. The command{' '}
-            <code className="font-mono text-caption">sign-in-link</code> makes a link that signs you
-            in.
+            If email stops working, turn passwords on here, or run{' '}
+            <code className="font-mono text-caption">passwords-on</code> on the server.
           </p>
         </div>
       </Dialog>
@@ -462,10 +449,7 @@ function AgentsToo({ value, onChange }: { value: boolean; onChange: (v: boolean)
         data-testid="agents-too"
       />
       <span>
-        <span className="block text-body">Disconnect agents too</span>
-        <span className="block text-caption text-text-muted">
-          Claude and other agents and scripts then have to be connected again.
-        </span>
+        <span className="block text-body">Also disconnect agents</span>
       </span>
     </label>
   );
@@ -481,7 +465,7 @@ function DeviceRow({ device: d, onSignOut }: { device: Device; onSignOut: () => 
       <div className="min-w-0 flex-1">
         <p className="truncate text-body">{d.name}</p>
         <p className="text-caption text-text-muted">
-          {d.current ? 'This device' : `Used ${ago(d.lastUsedAt)}`} · signed in {ago(d.signedInAt)}
+          {d.current ? 'This device' : `Used ${ago(d.lastUsedAt)}`} · Signed in {ago(d.signedInAt)}
         </p>
       </div>
       {!d.current && (
@@ -519,7 +503,7 @@ function SignOutDialog({
     onSuccess: (_r, d) => {
       close();
       if (agentsToo) void qc.invalidateQueries({ queryKey: qk.connections });
-      say(d === 'others' ? 'Signed out your other devices.' : `Signed out ${d.name}.`);
+      say(d === 'others' ? 'Signed out other devices.' : `Signed out ${d.name}.`);
     },
     onError: (e) => say(errorMessage(e)),
     onSettled: () => qc.invalidateQueries({ queryKey: qk.devices }),
@@ -528,12 +512,12 @@ function SignOutDialog({
     <Dialog
       open={!!leaving}
       onClose={close}
-      title={all ? 'Sign out your other devices?' : `Sign out ${leaving?.name ?? ''}?`}
+      title={all ? 'Sign out other devices?' : `Sign out ${leaving?.name ?? ''}?`}
       footer={
         <>
           <span className="flex-1" />
           <button type="button" className="btn btn-primary" onClick={close} data-autofocus>
-            {all ? 'Keep them' : 'Keep it'}
+            Cancel
           </button>
           <button
             type="button"
@@ -547,16 +531,7 @@ function SignOutDialog({
         </>
       }
     >
-      <p className="text-body">
-        {all
-          ? 'You’ll have to sign in on them again. AI agents you connected stay connected, unless you choose otherwise.'
-          : 'You’ll have to sign in there again.'}
-      </p>
-      {all && (
-        <div className="pt-3">
-          <AgentsToo value={agentsToo} onChange={setAgentsToo} />
-        </div>
-      )}
+      {all && <AgentsToo value={agentsToo} onChange={setAgentsToo} />}
     </Dialog>
   );
 }
@@ -580,7 +555,7 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
       onClose();
       if (agentsToo) void qc.invalidateQueries({ queryKey: qk.connections });
       void qc.invalidateQueries({ queryKey: qk.devices });
-      say('Password changed. Your other devices are signed out.');
+      say('Password changed. Signed out other devices.');
     },
     onError: (e) => {
       const about = e instanceof ApiError && e.code === 'wrong_password' ? 'current' : 'next';

@@ -50,7 +50,7 @@ export function ShelfSelectionDialog({
         changed.add(book.id);
         setDone(new Set(changed));
       }
-      say(`Took ${plural(changed.size, 'book')} off ${shelf.name}.`);
+      say(`Removed ${plural(changed.size, 'book')} from ${shelf.name}.`);
       onDone();
     } catch (err) {
       setError(errorMessage(err));
@@ -76,7 +76,7 @@ export function ShelfSelectionDialog({
     <Dialog
       open
       title={
-        shelf ? (adding ? `Add to ${shelf.name}?` : `Take off ${shelf.name}?`) : 'Add to shelf'
+        shelf ? (adding ? `Add to ${shelf.name}?` : `Remove from ${shelf.name}?`) : 'Add to shelf'
       }
       onClose={() => !running && onClose()}
       footer={
@@ -92,7 +92,7 @@ export function ShelfSelectionDialog({
               onClick={() => void takeOff()}
               disabled={running}
             >
-              {running ? `${done.size} changed…` : `Take off ${plural(remaining.length, 'book')}`}
+              {running ? 'Removing…' : `Remove ${plural(remaining.length, 'book')}`}
             </button>
           )}
         </>
@@ -100,7 +100,7 @@ export function ShelfSelectionDialog({
     >
       {!shelf ? (
         shelves.isPending ? (
-          <p>Loading shelves…</p>
+          <p>Loading…</p>
         ) : shelves.isError ? (
           <p role="alert">{errorMessage(shelves.error)}</p>
         ) : choices.length ? (
@@ -114,17 +114,16 @@ export function ShelfSelectionDialog({
             </ShelfChoices>
           </div>
         ) : (
-          <p>Make a shelf from Shelves first.</p>
+          <p>No shelves yet.</p>
         )
       ) : members.isError ? (
         <p role="alert">{errorMessage(members.error)}</p>
       ) : !applicable ? (
-        <p>Checking this shelf…</p>
+        <p>Loading…</p>
       ) : (
         <p>
-          {done.size > 0
-            ? `${done.size} of ${done.size + remaining.length} changed.`
-            : `${applicable.length} of ${books.length} selected. The books stay in your library.${shelf.shared ? ' The shelf changes for everyone here.' : ''}`}
+          The books stay in {shelf.shared ? 'the' : 'your'} library.
+          {shelf.shared && ' This changes the shelf for everyone.'}
         </p>
       )}
       {error && (

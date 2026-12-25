@@ -487,7 +487,7 @@ describe('sharing', () => {
     const { mark } = await looks(setBooks(true, [a!, b!, a!]));
     expect((await doIt(setBooks(true, [b!, a!]), mark)).body).toEqual({ failed: [] });
     expect((await linesOf(owner)).at(-1)).toMatchObject({
-      summary: 'Shared 2 books with everyone here',
+      summary: 'Shared 2 books with everyone',
       details: `“${MARK} Days by ${MARK} Author”\n“${MARK} Nights by ${MARK} Author”`,
     });
   });
@@ -531,7 +531,7 @@ describe('sharing', () => {
     expect(await shared()).toEqual([first]);
     const all = await linesOf(owner);
     expect(all).toHaveLength(1);
-    expect(all[0]!.summary).toMatch(/^Shared “.*” with everyone here$/);
+    expect(all[0]!.summary).toMatch(/^Shared “.*” with everyone$/);
     expect(all[0]!.summary).not.toContain('Another name');
   });
 
@@ -761,11 +761,11 @@ describe('when there is nothing to agree to', () => {
     ];
     expect(now.undo).toEqual({ how: 'restore', days: 30 });
     expect(then.undo).toEqual({ how: 'restore', deleteAfter: '2026-02-01T12:00:00.000Z' });
-    const left = `“${MARK} Lost by ${MARK} Author” is in the trash already. You can put it back until it’s deleted for good, which is after February 1, 2026.`;
+    const left = `“${MARK} Lost by ${MARK} Author” is already in the trash. You can restore it until February 1, 2026. Then it is permanently deleted.`;
     expect(effectWords(then)).toEqual({
-      title: 'It’s in the trash already',
+      title: 'Already in the trash',
       paragraphs: [left],
-      done: `“${MARK} Lost by ${MARK} Author” is in the trash already`,
+      done: `“${MARK} Lost by ${MARK} Author” is already in the trash`,
       which: [],
     });
     const words = effectWords([then, now]);

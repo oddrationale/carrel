@@ -8,7 +8,7 @@ export type Pdfjs = typeof import('pdfjs-dist');
 /** With the parts older browsers and web views don't have yet: PDF.js uses new ones as soon as they exist. */
 export const loadPdfjs = (): Promise<Pdfjs> =>
   import('pdfjs-dist/legacy/build/pdf.mjs').catch((cause: unknown) => {
-    throw new PdfError('failed', 'The PDF reader couldn’t be loaded. Try again.', { cause });
+    throw new PdfError('failed', 'Can’t load the PDF reader. Try again.', { cause });
   });
 
 /** Phones have less memory, and end the page when it uses too much. */
@@ -74,7 +74,7 @@ export async function openPdf(
     // (Both at once: the reader's own code and the first part of the file.)
     [pdfjs, worker] = await Promise.all([loading, opts.assets?.worker(), source.open()]);
     if (pdfjs.version !== PDFJS_VERSION)
-      throw new PdfError('failed', 'The PDF reader couldn’t be loaded. Try again.');
+      throw new PdfError('failed', 'Can’t load the PDF reader. Try again.');
     source.signal.throwIfAborted();
   } catch (error) {
     source.close();
@@ -98,7 +98,7 @@ export async function openPdf(
             const known =
               error instanceof PdfError
                 ? error
-                : new PdfError('connection', 'The server couldn’t be reached.', { cause: error });
+                : new PdfError('connection', 'Can’t reach the server.', { cause: error });
             if (opened) opts.onLost?.(known);
             else lost(known);
           },
@@ -135,9 +135,7 @@ export async function openPdf(
   source.whole = null;
   // (Asking for the password would go here. Without an answer PDF.js waits for ever.)
   task.onPassword = () =>
-    lost(
-      new PdfError('password', 'This PDF is locked with a password, and Carrel can’t open those.'),
-    );
+    lost(new PdfError('password', 'This PDF has a password. Carrel can’t open it.'));
   // (PDF.js would wait for ever for what a closed source doesn't send.)
   source.signal.addEventListener('abort', () =>
     lost(new PdfError('connection', 'The book was closed.')),
@@ -168,13 +166,9 @@ export async function openPdf(
     if (error instanceof PdfError) throw error;
     const name = error instanceof Error ? error.name : '';
     if (name === 'PasswordException')
-      throw new PdfError(
-        'password',
-        'This PDF is locked with a password, and Carrel can’t open those.',
-        {
-          cause: error,
-        },
-      );
+      throw new PdfError('password', 'This PDF has a password. Carrel can’t open it.', {
+        cause: error,
+      });
     throw new PdfError('damaged', DAMAGED, { cause: error });
   }
 }

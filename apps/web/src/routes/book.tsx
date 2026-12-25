@@ -21,7 +21,6 @@ import {
   Plus,
   Quote,
   RefreshCw,
-  Server,
   Trash2,
   Users,
   X,
@@ -34,6 +33,7 @@ import {
   LAST_SHARED,
   LAST_SHARED_LEAVES,
   nobodyElseSees,
+  LOOK_AGAIN,
   NOT_KNOWN,
   showingOne,
   wasRefused,
@@ -56,7 +56,7 @@ import {
   isAiMade,
   isReadableDerived,
   ONLY_YOU,
-  othersKeep,
+  SHARED_IN_TRASH,
   separateWords,
   sharedLine,
   shelvesFor,
@@ -84,7 +84,7 @@ import { useSnack } from '../components/Snackbar';
 import { EmptyState, PageLoading, ProgressBar, Spinner } from '../components/ui';
 import { PlayGlyph } from '../components/icons';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
-import { authorLine, bytes, left, pct, plural } from '../lib/format';
+import { bytes, left, pct, plural } from '../lib/format';
 import { pickEbook, readable } from '../lib/editions';
 import { readerRoute } from '../router';
 import { SharedMark } from '../components/SharedMark';
@@ -124,7 +124,7 @@ export function BookPage() {
     const nf = book.error instanceof ApiError && book.error.status === 404;
     return (
       <EmptyState
-        title={nf ? 'This book isn’t in your library' : 'This book couldn’t be loaded'}
+        title={nf ? 'Book not found' : 'Can’t load this book'}
         action={
           <Link to="/" search={{}} className="btn btn-primary">
             Go to Library
@@ -132,7 +132,7 @@ export function BookPage() {
         }
       >
         {nf
-          ? 'It may have been deleted, or whoever shared it stopped. Files, notes and cards that you added to a shared book stay yours, in a book of your own.'
+          ? 'It may be deleted or no longer shared. If you added files, notes or cards, they are in your library.'
           : errorMessage(book.error)}
       </EmptyState>
     );
@@ -172,7 +172,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
   const a = useAudio();
   const ebook = pickEbook(book);
   const audiobook = pickAudiobook(book, a.editionId);
-  const totalSize = book.editions.reduce((s, e) => s + e.sizeBytes, 0);
+
   const [dialog, setDialog] = useState<null | 'edit' | 'delete' | 'shelf' | 'move' | 'share'>(null);
   const mine = canChangeBook(book);
   const home = useQuery(libraryHomeOptions);
@@ -182,13 +182,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
     ? sharedLine(book)
     : !book.shared && !home.data?.hasOtherPeople
       ? undefined
-      : sure === 'now'
-        ? book.shared
-          ? 'You share this with everyone here'
-          : 'Only you see this book'
-        : sure === 'kept'
-          ? inWords(book.shared ? 'Shared with everyone here' : 'Only you', sure)
-          : 'Who sees this isn’t known until your server answers';
+      : inWords(book.shared ? 'Shared by you' : 'Only you', sure);
   const SeenBy = book.sharedBy || book.shared || sure === 'unknown' ? Users : Lock;
   const description = useMemo(
     () => (book.description ? stripHtml(book.description) : ''),
@@ -217,7 +211,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
                     data-testid="share-book"
                   >
                     <Users size={20} strokeWidth={1.75} />
-                    {book.shared ? 'Stop sharing…' : 'Share with everyone here…'}
+                    {book.shared ? 'Stop sharing…' : 'Share with everyone…'}
                   </button>
                   <button
                     role="menuitem"
@@ -296,10 +290,6 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
               </span>
             )}
           </div>
-          <p className="hidden items-center gap-1.5 text-caption text-text-muted sm:flex">
-            <Server size={18} strokeWidth={1.75} className="text-primary" /> Streams from your
-            server · {bytes(totalSize)}
-          </p>
         </div>
 
         <div className="col-span-2 flex flex-col gap-4 md:col-span-1 md:col-start-2">
@@ -388,17 +378,13 @@ function Actions({
       else await audio.load(edition.id, { autoplay: true, book });
       await navigate({ to: '/listen/$editionId', params: { editionId: edition.id } });
     } catch (e) {
-      say(errorMessage(e, 'The audiobook couldn’t be loaded.'));
+      say(errorMessage(e, 'Can’t load the audiobook.'));
     } finally {
       setStarting(false);
     }
   };
   if (!ebook && !audiobook) {
-    return (
-      <p className="text-caption text-text-muted">
-        There’s nothing Carrel can open in this book yet. See Files below.
-      </p>
-    );
+    return <p className="text-caption text-text-muted">Carrel can’t open this book’s files.</p>;
   }
   return (
     <div className="flex flex-wrap gap-3">
@@ -498,7 +484,7 @@ function FormatRow({ book, edition }: { book: BookDetail; edition: Edition }) {
   return (
     <div className="-mx-4" data-testid={`${kind}-row`}>
       <MenuButton
-        label={`${what}, ${name}. ${sub}. Choose the ${kind === 'audiobook' ? 'audiobook to play' : 'ebook to read'}`}
+        label={`${what}, ${name}. ${sub}. Choose ${kind}`}
         className="row row-tall"
         align="left"
         icon={
@@ -586,10 +572,7 @@ function JumpPrompt({
       }
     }
   };
-  const text =
-    jump.from === 'audiobook'
-      ? 'You listened further in the audiobook'
-      : 'You read further in the ebook';
+  const text = `You’re further in the ${jump.from}`;
   return (
     <div
       className="tonal-card flex items-center gap-2 py-2 pr-2 pl-4"
@@ -635,8 +618,7 @@ function NotesRow({ book }: { book: BookDetail }) {
       </button>
       {open && (
         <p className="mb-2 ml-10 rounded-[12px] bg-surface-2 px-4 py-3 text-caption text-text-muted">
-          Highlights and notes you make while reading will collect here, with a link back to each
-          place in the book.
+          Highlights and notes from this book will appear here.
         </p>
       )}
     </>
@@ -679,7 +661,7 @@ function FormatsSection({
         <span className="lead">
           <Plus size={22} strokeWidth={1.75} className="text-primary" />
         </span>
-        <span className="grow text-body text-primary">Add a file</span>
+        <span className="grow text-body text-primary">Add file</span>
       </button>
       {adding && <AddFileDialog book={book} onClose={() => setAdding(false)} />}
       <RemoveBookEdition book={book} edition={removing} onClose={() => setRemoving(null)} />
@@ -708,12 +690,7 @@ function EditionFormat({
   const multi = edition.files.length > 1;
   const label = FORMAT_LABEL[edition.format] ?? edition.format.toUpperCase();
   const name = editionName(edition);
-  const kind =
-    edition.kind === 'audiobook'
-      ? 'Audiobook'
-      : edition.format === 'pdf'
-        ? 'PDF document'
-        : 'Ebook';
+  const kind = edition.kind === 'audiobook' ? 'Audiobook' : 'Ebook';
   const own = splitEditions(book.editions).book;
   const choosable =
     openable(edition) &&
@@ -742,17 +719,12 @@ function EditionFormat({
               : bytes(edition.sizeBytes),
         ]
   ).filter(Boolean);
-  const note =
-    choosable && opens
-      ? edition.kind === 'audiobook'
-        ? 'Listen plays this one.'
-        : 'Read opens this one.'
-      : undefined;
+  const note = choosable && opens ? `Default ${edition.kind}` : undefined;
   const update = useMutation({
     mutationFn: (preferred: boolean) => api.updateEdition(edition.id, { preferred }),
     onSuccess: (_e, preferred) => {
       void qc.invalidateQueries({ queryKey: qk.book(book.id) });
-      say(preferred ? `${name} opens from now on.` : 'Carrel chooses again.');
+      say(preferred ? `${name} is now the default ${edition.kind}.` : 'Default removed.');
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -760,7 +732,7 @@ function EditionFormat({
     mutationFn: () => api.removeReplacedAudio(edition.id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.book(book.id) });
-      say('Removed the older audio.');
+      say('Deleted the older audio.');
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -772,7 +744,7 @@ function EditionFormat({
     ? editionAddedLine(book, edition)
     : edition.addedBy
       ? `Added by ${edition.addedBy.name}`
-      : edition.yours && 'You added this';
+      : edition.yours && 'Added by you';
   const sharing = editionSharing(book, edition);
   /** What came with a shared book, or was shared on one */
   const seenByOthers = edition.yours
@@ -849,11 +821,7 @@ function EditionFormat({
       }),
     onSuccess: (_e, extent) => {
       void qc.invalidateQueries({ queryKey: ['library'] });
-      say(
-        extent === 'full'
-          ? `${name} is one of the book’s files now.`
-          : `${name} is under Study now.`,
-      );
+      say(`Moved ${name} to ${extent === 'full' ? 'Files' : 'Study'}.`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -864,7 +832,7 @@ function EditionFormat({
       setAsking(false);
       if (audio.getSnapshot().editionId === edition.id) audio.close();
       say(
-        `“${made.title}” is a book of its own now.${seenByOthers ? ' Only you see it.' : ''}`,
+        `Moved to the new book “${made.title}”.${seenByOthers ? ' Only you can see it.' : ''}`,
         'Open',
         () => {
           void navigate({ to: '/books/$bookId', params: { bookId: made.id } });
@@ -885,7 +853,7 @@ function EditionFormat({
     audio
       .load(edition.id, { autoplay: true, book })
       .then(() => navigate({ to: '/listen/$editionId', params: { editionId: edition.id } }))
-      .catch((e) => say(errorMessage(e, 'The audiobook couldn’t be loaded.')));
+      .catch((e) => say(errorMessage(e, 'Can’t load the audiobook.')));
   };
   const replaced = edition.replacedFiles ?? [];
   const segments = new Map((edition.segments ?? []).map((sg) => [sg.fileId, sg]));
@@ -943,7 +911,7 @@ function EditionFormat({
             {note && <p className="text-caption text-text-muted">{note}</p>}
             {replaced.length > 0 && (
               <p className="text-caption text-text-muted">
-                Older audio kept: {plural(replaced.length, 'file')},{' '}
+                Older audio: {plural(replaced.length, 'file')},{' '}
                 {bytes(replaced.reduce((n, f) => n + f.sizeBytes, 0))}
               </p>
             )}
@@ -979,7 +947,7 @@ function EditionFormat({
                   ) : (
                     <Headphones size={20} strokeWidth={1.75} />
                   )}
-                  {edition.kind === 'ebook' ? 'Read this one' : 'Listen to this one'}
+                  {edition.kind === 'ebook' ? 'Read' : 'Listen'}
                 </button>
               )}
               {choosable &&
@@ -989,7 +957,7 @@ function EditionFormat({
                     type="button"
                     onClick={() => (close(), update.mutate(false))}
                   >
-                    <RefreshCw size={20} strokeWidth={1.75} /> Let Carrel choose
+                    <RefreshCw size={20} strokeWidth={1.75} /> Remove default
                   </button>
                 ) : (
                   <button
@@ -997,7 +965,7 @@ function EditionFormat({
                     type="button"
                     onClick={() => (close(), update.mutate(true))}
                   >
-                    <Check size={20} strokeWidth={1.75} /> Open this one by default
+                    <Check size={20} strokeWidth={1.75} /> Set as default
                   </button>
                 ))}
               {multi && (
@@ -1035,7 +1003,7 @@ function EditionFormat({
               )}
               {can && replaced.length > 0 && (
                 <button role="menuitem" type="button" onClick={() => (close(), clearOld.mutate())}>
-                  <Trash2 size={20} strokeWidth={1.75} /> Remove the older audio
+                  <Trash2 size={20} strokeWidth={1.75} /> Delete older audio
                 </button>
               )}
               {!can ? null : companion ? (
@@ -1044,7 +1012,7 @@ function EditionFormat({
                   type="button"
                   onClick={() => (close(), setExtent.mutate('full'))}
                 >
-                  <FileText size={20} strokeWidth={1.75} /> Take out of Study
+                  <FileText size={20} strokeWidth={1.75} /> Move to Files
                 </button>
               ) : (
                 own.length > 1 && (
@@ -1059,7 +1027,7 @@ function EditionFormat({
               )}
               {can && book.editions.length > 1 && (
                 <button role="menuitem" type="button" onClick={() => (close(), setAsking(true))}>
-                  <BookOpen size={20} strokeWidth={1.75} /> Make it its own book…
+                  <BookOpen size={20} strokeWidth={1.75} /> Move to new book…
                 </button>
               )}
               {can && book.editions.length > 1 && (
@@ -1071,7 +1039,7 @@ function EditionFormat({
                     className="danger"
                     onClick={() => (close(), onRemove())}
                   >
-                    <Trash2 size={20} strokeWidth={1.75} /> Remove…
+                    <Trash2 size={20} strokeWidth={1.75} /> Delete…
                   </button>
                 </>
               )}
@@ -1091,7 +1059,7 @@ function EditionFormat({
         <ShowFileDialog
           one={{ type: 'file', id: edition.id }}
           what={showing}
-          problem={changed ? 'It changed while you were looking. Look again.' : undefined}
+          problem={changed ? LOOK_AGAIN : undefined}
           busy={changeSharing.isPending}
           onYes={(agreed) => changeSharing.mutate({ what: showing, agreed })}
           onClose={() => setShowing(null)}
@@ -1197,7 +1165,7 @@ function RemoveBookEdition({
       onClose();
       void qc.invalidateQueries({ queryKey: qk.book(book.id) });
       void qc.invalidateQueries({ queryKey: ['library'] });
-      say(`Removed ${editionName(e)}.`);
+      say(`Deleted ${editionName(e)}.`);
     },
     // It's something else by now: the question is asked again as things are.
     onError: () => void qc.invalidateQueries({ queryKey: ['preview'] }),
@@ -1208,7 +1176,7 @@ function RemoveBookEdition({
         <SharingDialog
           books={[book]}
           share={false}
-          note="This is the only file others can open in this book. Stop sharing the book, and then you can remove it."
+          note="This is the only file others can open in this book. To delete it, stop sharing the book first."
           onClose={() => setStopping(false)}
         />
       )}
@@ -1219,9 +1187,7 @@ function RemoveBookEdition({
           setStopping(true);
         }}
         editionId={edition?.id}
-        title="Remove this edition?"
-        keep="Keep it"
-        remove="Remove"
+        title={`Delete this ${edition?.kind}?`}
         busy={remove.isPending}
         problem={remove.error ? removalError(remove.error) : undefined}
         onRemove={(mark) => edition && remove.mutate({ e: edition, mark })}
@@ -1271,8 +1237,8 @@ function StudySection({ book }: { book: BookDetail }) {
       closeAdding();
       say(
         picked.length === 1
-          ? `“${picked[0].title}” is under Study now.`
-          : `${plural(picked.length, 'book')} are under Study now.`,
+          ? `Added “${picked[0].title}” to Study.`
+          : `Added ${plural(picked.length, 'book')} to Study.`,
       );
     },
     onError: (e) => say(errorMessage(e)),
@@ -1333,12 +1299,7 @@ function StudySection({ book }: { book: BookDetail }) {
             <span className="lead">
               <Plus size={22} strokeWidth={1.75} className="text-primary" />
             </span>
-            <span className="grow">
-              <span className="text-body text-primary">Add from your library</span>
-              <span className="text-caption text-text-muted">
-                Workbooks and guides that go with this book
-              </span>
-            </span>
+            <span className="grow text-body text-primary">Add workbook or guide</span>
           </button>
         )}
       </div>
@@ -1349,8 +1310,7 @@ function StudySection({ book }: { book: BookDetail }) {
         title="Add to Study"
         note={(picked) => (
           <>
-            Workbooks, guides and other books that go with this one. They move here and leave the
-            list of books. You can make each a book of its own again.
+            These books move out of your library list and into this book’s Study section.
             {picked.length > 0 && (
               <MovedSharing
                 from={picked}
@@ -1424,7 +1384,7 @@ function MoveIntoDialog({
         open={open && !into}
         onClose={close}
         title="Move into another book"
-        note={`Choose the book that “${book.title}” belongs in.`}
+
         own
         without={[book.id]}
         authors={book.authors}
@@ -1453,19 +1413,11 @@ function MoveIntoDialog({
         }
       >
         <fieldset className="flex flex-col gap-3">
-          <legend className="mb-2 text-body">What is “{book.title}” to it?</legend>
+          <legend className="mb-2 text-body">Add “{book.title}” as:</legend>
           {(
             [
-              [
-                'companion',
-                'Something that goes with it',
-                'A workbook, a guide, a companion. It shows under Study.',
-              ],
-              [
-                'full',
-                'The same book',
-                'Another format or edition. It becomes one of the book’s files.',
-              ],
+              ['companion', 'A workbook or guide', 'Shown under Study.'],
+              ['full', 'The same book in another format', 'Shown under Files.'],
             ] as const
           ).map(([value, label, hint]) => (
             <label key={value} className="flex cursor-pointer items-start gap-3">
@@ -1504,7 +1456,7 @@ function DerivedRow({ book, item }: { book: BookDetail; item: DerivedItem | Shar
   const sub = [
     by,
     ...(past
-      ? ['Goes past where you are']
+      ? ['Past your place']
       : [
           derivedKindLabel(item.kind),
           isReadableDerived(item) ? undefined : item.format.toUpperCase(),
@@ -1570,7 +1522,7 @@ function EditDetailsDialog({
       qc.setQueryData(qk.book(book.id), b);
       void qc.invalidateQueries({ queryKey: ['library'] });
       onClose();
-      say('Details saved.');
+      say('Saved.');
     },
     onError: (e) => setErrors({ form: errorMessage(e) }),
   });
@@ -1611,8 +1563,9 @@ function EditDetailsDialog({
         onSubmit={(e) => {
           e.preventDefault();
           const errs: typeof errors = {};
-          if (!title.trim()) errs.title = 'Add a title.';
-          if (year.trim() && !/^-?\d{1,4}$/.test(year.trim())) errs.year = 'Use a year like 1865.';
+          if (!title.trim()) errs.title = 'Enter a title.';
+          if (year.trim() && !/^-?\d{1,4}$/.test(year.trim()))
+            errs.year = 'Enter a year, for example 1865.';
           setErrors(errs);
           if (!Object.keys(errs).length) save.mutate();
         }}
@@ -1638,7 +1591,7 @@ function EditDetailsDialog({
             aria-describedby="ed-authors-hint"
           />
           <p id="ed-authors-hint" className="text-caption text-text-muted">
-            Separate several authors with commas.
+            Separate authors with commas.
           </p>
         </div>
         <div className="field">
@@ -1690,13 +1643,13 @@ function DeleteDialog({
       void qc.invalidateQueries({ queryKey: ['library'] });
       void qc.invalidateQueries({ queryKey: ['study'] });
       await navigate({ to: '/', search: {} });
-      say(`Moved “${book.title}” to the trash.`, 'Undo', () => {
+      say(`Moved “${book.title}” to trash.`, 'Undo', () => {
         void api
           .restoreBook(book.id)
           .then(() => {
             void qc.invalidateQueries({ queryKey: ['library'] });
             void qc.invalidateQueries({ queryKey: ['study'] });
-            say(`Put “${book.title}” back.`);
+            say(`Restored “${book.title}”.`);
           })
           .catch((e: unknown) => say(errorMessage(e)));
       });
@@ -1712,7 +1665,7 @@ function DeleteDialog({
         <>
           <span className="flex-1" />
           <button type="button" className="btn btn-primary" onClick={onClose} data-autofocus>
-            Keep it
+            Cancel
           </button>
           <button
             type="button"
@@ -1726,18 +1679,10 @@ function DeleteDialog({
       }
     >
       <p className="text-body">
-        “{book.title}” by {authorLine(book.authors)} leaves your library. It waits in the trash with
-        its reading and listening places, flashcards and shelves, so you can put it back.
+        “{book.title}” leaves your library. You can restore it from the trash, with its places,
+        cards and shelves.
       </p>
-      <p className="mt-3 text-caption text-text-muted">
-        Find it in Settings → Trash. The original files in your sources aren’t touched.
-      </p>
-      {book.shared && (
-        <p className="mt-3 text-body">
-          Nobody else here sees it while it’s in the trash. Once it’s deleted for good:{' '}
-          {othersKeep(1).replace(/^W/, 'w')}
-        </p>
-      )}
+      {book.shared && <p className="mt-3 text-body">{SHARED_IN_TRASH}</p>}
     </Dialog>
   );
 }
@@ -1763,7 +1708,7 @@ function ShelfDialog({
     onSuccess: (_r, v) => {
       void qc.invalidateQueries({ queryKey: ['library'] });
       const name = allShelves(shelves.data).find((s) => s.id === v.id)?.name ?? 'the shelf';
-      say(v.add ? `Added to ${name}.` : `Took it off ${name}.`);
+      say(v.add ? `Added to ${name}.` : `Removed from ${name}.`);
     },
     onError: (e) => say(errorMessage(e)),
   });

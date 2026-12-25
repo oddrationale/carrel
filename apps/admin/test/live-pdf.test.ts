@@ -16,11 +16,11 @@ const READER = `<!doctype html><meta charset="utf-8"><style>
 const how = location.pathname.split('/').pop();
 const main = document.querySelector('main');
 const says = {
-  locked: 'This PDF is locked with a password, and Carrel can’t open those.',
-  damaged: 'The file is damaged, or it isn’t really a PDF.',
-  away: 'The server couldn’t be reached.',
+  locked: 'This PDF has a password. Carrel can’t open it.',
+  damaged: 'The file is damaged or is not a PDF.',
+  away: 'Can’t reach the server.',
 }[how];
-if (says) main.innerHTML = '<div role="alert"><p>This book couldn’t be opened</p><p>' + says + '</p></div>';
+if (says) main.innerHTML = '<div role="alert"><p>Can’t open this book</p><p>' + says + '</p></div>';
 else {
   const box = document.createElement('div');
   box.className = 'carrel-pdf';
@@ -98,7 +98,7 @@ describe.concurrent('looking at a PDF', { timeout: 30_000 }, () => {
     ['empty', 'The pages are empty.'],
     ['stuck', 'It didn’t scroll.'],
     ['undrawn', 'pages on the screen were drawn'],
-    ['away', 'The server couldn’t be reached.'],
+    ['away', 'Can’t reach the server.'],
   ])('fails when it is %s', async (how, why) => {
     await expect(look(how)).rejects.toThrow(why);
   });

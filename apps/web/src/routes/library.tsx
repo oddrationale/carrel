@@ -43,7 +43,6 @@ import {
   PASSAGE_BOOK_PAGE_SIZE,
   searchBooksHeading,
   searchResultIds,
-  SEARCH_SELECT_ALL_NOTE,
   SHELF_LIBRARIES,
   shelfGroups,
   shelfSharedLine,
@@ -84,7 +83,6 @@ import { InstallHint } from '../components/InstallHint';
 import { MenuButton } from '../components/Menu';
 import { useSnack } from '../components/Snackbar';
 import { isIOS } from '../lib/ios';
-import { useRunsServer } from '../lib/me';
 import { useOwnPref, type Left } from '../lib/where-left';
 import { useKeepPlace } from '../lib/use-where-left';
 import { authorLine, clock, plural } from '../lib/format';
@@ -402,9 +400,8 @@ function ChoosingFor({ shelf }: { shelf: Shelf }) {
           Choose books for {shelf.name}
         </h2>
         <p className="text-caption text-text-muted">
-          For a run of books, tick the first, then Shift-click or touch and hold the last.
-          {shelf.shared &&
-            ' Everyone here sees this shelf. You’ll be asked before anything of yours is shared.'}
+          To select several in a row, select the first, then Shift-click or hold the last.
+          {shelf.shared && ' Everyone can see this shelf.'}
         </p>
       </div>
       <button type="button" className="btn btn-sm flex-none" onClick={() => selection?.end()}>
@@ -431,7 +428,7 @@ function useSearchReach() {
   const options = [
     ...(shelfId ? [{ value: 'shelf' as const, label: 'This shelf' }] : []),
     ...(library && two ? [{ value: 'library' as const, label: LIBRARY_NAMES[library] }] : []),
-    { value: 'all' as const, label: 'Everywhere' },
+    { value: 'all' as const, label: LIBRARY_NAMES.all },
   ];
   // (A shelf that isn't there any more has no library: then it stays the shelf, with nothing on it.)
   const me = useQuery(meQuery).data?.user.id;
@@ -525,7 +522,7 @@ function PlaceHeading() {
             onClick={close}
           >
             <LibraryGlyph size={20} />
-            {libraries.two ? LIBRARY_NAMES.all : 'All books'}
+            {LIBRARY_NAMES.all}
           </Link>
           <LibraryNav onNavigate={close} />
         </nav>
@@ -545,7 +542,6 @@ function WithSelectionBar({ children }: { children: ReactNode }) {
 }
 
 function Home() {
-  const runs = useRunsServer();
   const search = libraryRoute.useSearch();
   const choosing = !!search.add;
   const home = useQuery(libraryHomeOptions);
@@ -558,7 +554,7 @@ function Home() {
   if (home.isError)
     return (
       <WithSelectionBar>
-        <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
+        <EmptyState title="Can’t load your library">{errorMessage(home.error)}</EmptyState>
       </WithSelectionBar>
     );
   const h = home.data;
@@ -574,7 +570,7 @@ function Home() {
                 Upload books
               </Link>
               <Link to="/settings/trash" className="btn">
-                Open the trash
+                Open trash
               </Link>
             </div>
           }
@@ -596,9 +592,7 @@ function Home() {
             </Link>
           }
         >
-          {runs === false
-            ? 'Upload EPUBs, PDFs or audiobooks that you have on this device.'
-            : 'Upload EPUBs, PDFs or audiobooks from this device, or put them in a watched folder on your server.'}
+          Upload EPUBs, PDFs or audiobooks.
         </EmptyState>
       </WithSelectionBar>
     );
@@ -644,16 +638,10 @@ function Home() {
               </BookSelectionOrder>
             </section>
           )}
-          {h.ownCount === 0 && (
-            <p className="max-w-[65ch] text-caption text-text-muted" data-testid="none-of-ones-own">
-              Books that people here share show up here. You can upload your own too. Only you see
-              those, until you share them.
-            </p>
-          )}
         </>
       )}
       {/* (Always in the same place: the filter dialog is its, and stays open while filters come and go.) */}
-      <AllBooks two={hasTwoLibraries(h, undefined)} total={h.total} />
+      <AllBooks total={h.total} />
     </>
   );
 }
@@ -698,13 +686,7 @@ function SortSelect() {
         >
           {SORTS.map((s) => (
             <option key={s.value} value={s.value}>
-              {s.value === 'title'
-                ? 'Sorted by title'
-                : s.value === 'author'
-                  ? 'Sorted by author'
-                  : s.value === 'opened'
-                    ? 'Recently opened first'
-                    : 'Recently added first'}
+              {`Sort: ${s.label}`}
             </option>
           ))}
         </select>
@@ -809,7 +791,7 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
   if (home.isError)
     return (
       <WithSelectionBar>
-        <EmptyState title="Your library couldn’t be loaded">{errorMessage(home.error)}</EmptyState>
+        <EmptyState title="Can’t load your library">{errorMessage(home.error)}</EmptyState>
       </WithSelectionBar>
     );
   const { ownCount = 0, sharing = [] } = home.data;
@@ -817,7 +799,7 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
     return ownCount ? (
       <AllBooks
         title={LIBRARY_NAMES.mine}
-        about="Books you added. Others see one only if you share it."
+
         total={ownCount}
         query={{ whose }}
       />
@@ -825,22 +807,22 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
       <WithSelectionBar>
         <EmptyState
           icon={<LibraryIcon size={28} />}
-          title="No books of your own yet"
+          title="No books yet"
           action={
             <Link to="/settings/sources" className="btn btn-primary">
               Upload books
             </Link>
           }
         >
-          Only you see the books that you add, until you share them.
+          Only you can see books you upload, until you share them.
         </EmptyState>
       </WithSelectionBar>
     );
   if (!sharing.length)
     return (
       <WithSelectionBar>
-        <EmptyState icon={<Users size={28} />} title="Nothing is shared yet">
-          Share a book from its ⋯ menu, and everyone here sees it.
+        <EmptyState icon={<Users size={28} />} title="No shared books yet">
+          To share a book, open its ⋯ menu.
         </EmptyState>
       </WithSelectionBar>
     );
@@ -875,7 +857,7 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
       )}
       <AllBooks
         title={LIBRARY_NAMES.shared}
-        about="Everyone here sees these books."
+
         total={(one ? [one] : people).reduce((n, p) => n + p.bookCount, 0)}
         query={{ whose }}
       />
@@ -884,16 +866,12 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
 }
 
 function AllBooks({
-  two,
-  title = two ? LIBRARY_NAMES.all : 'All books',
-  about,
+  title,
   total,
   query = {},
 }: {
-  /** Whether there are two libraries, so "all" says of what */
-  two?: boolean;
+  /** The library, where it is one of two and this is its page */
   title?: string;
-  about?: string;
   total: number;
   query?: Pick<BooksQuery, 'whose' | 'sharedBy'>;
 }) {
@@ -915,7 +893,7 @@ function AllBooks({
         <div className="min-w-0">
           <h2 id="all-h" className="text-title">
             {/* A phone has the library's name at the top of the page already. */}
-            {about ? (
+            {title ? (
               <>
                 <span className="max-md:sr-only">{title} · </span>
                 <span className="font-normal text-text-muted max-md:text-text">{count}</span>
@@ -925,14 +903,13 @@ function AllBooks({
               </>
             ) : (
               <>
-                {title}{' '}
+                {LIBRARY_NAMES.all}{' '}
                 {count !== undefined && (
                   <span className="font-normal text-text-muted">· {count}</span>
                 )}
               </>
             )}
           </h2>
-          {about && <p className="text-caption text-text-muted">{about}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SortSelect />
@@ -952,7 +929,7 @@ function AllBooks({
           <NothingMatches />
         )
       ) : (
-        <EmptyState title="These books couldn’t be loaded">{errorMessage(books.error)}</EmptyState>
+        <EmptyState title="Can’t load these books">{errorMessage(books.error)}</EmptyState>
       )}
       {books.hasNextPage && (
         <ShowMoreBooks
@@ -1042,9 +1019,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
     mutationFn: () => api.deleteShelf(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['library'] });
-      say(
-        `Deleted the shelf “${name}”. The books stay in ${shelf?.shared ? 'the' : 'your'} library.`,
-      );
+      say(`Deleted “${name}”.`);
       void navigate({ to: '/', search: { view: 'shelves' } });
     },
     onError: (e) => say(errorMessage(e)),
@@ -1055,14 +1030,14 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
     return search.saved ? null : (
       <WithSelectionBar>
         <EmptyState
-          title="This shelf isn’t here"
+          title="Shelf not found"
           action={
             <Link to="/" search={{ view: 'shelves' }} className="btn btn-primary">
-              See your shelves
+              Go to Shelves
             </Link>
           }
         >
-          It may have been deleted.
+          It may be deleted.
         </EmptyState>
       </WithSelectionBar>
     );
@@ -1109,14 +1084,14 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
               ) : (
                 <Lock size={16} strokeWidth={1.75} className="flex-none" aria-hidden />
               )}
-              {shelfSharedLine(shelf) ?? 'Only you see it'}
+              {shelfSharedLine(shelf) ?? 'Only you'}
             </p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {kind === 'shelf' && shelf && !choosing && (
             <Link to="/" search={{ add: id }} className="btn btn-sm" data-choose>
-              <Plus size={18} aria-hidden /> Choose from library
+              <Plus size={18} aria-hidden /> Add books
             </Link>
           )}
           {kind !== 'series' && <SortSelect />}
@@ -1155,7 +1130,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
       {books.isPending ? (
         <PageLoading />
       ) : books.isError && !books.data ? (
-        <EmptyState title="These books couldn’t be loaded">{errorMessage(books.error)}</EmptyState>
+        <EmptyState title="Can’t load these books">{errorMessage(books.error)}</EmptyState>
       ) : items.length ? (
         <BooksView
           items={items}
@@ -1169,11 +1144,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
       ) : kind === 'author' ? (
         <EmptyState title="No books by this author" />
       ) : (
-        <EmptyState title="No books on this shelf yet">
-          {shelf?.shared
-            ? 'Anyone here can add shared books, here or from a book’s ⋯ menu.'
-            : 'Choose some from your library, or add one from its ⋯ menu.'}
-        </EmptyState>
+        <EmptyState title="No books on this shelf yet" />
       )}
       {books.hasNextPage && (
         <ShowMoreBooks
@@ -1198,7 +1169,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
           <>
             <span className="flex-1" />
             <button type="button" className="btn" onClick={() => setConfirm(false)}>
-              Keep it
+              Cancel
             </button>
             <button
               type="button"
@@ -1211,7 +1182,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
           </>
         }
       >
-        <p className="muted">{deleteShelfText(shelf ?? {})}</p>
+        <p className="muted">{deleteShelfText(shelf ?? {})} This can’t be undone.</p>
       </Dialog>
       {kind === 'shelf' && (
         <ShelfNameDialog
@@ -1235,9 +1206,7 @@ function SeriesView() {
   const series = useQuery({ queryKey: qk.series, queryFn: api.series });
   if (series.isPending) return <PageLoading />;
   if (series.isError)
-    return (
-      <EmptyState title="The series couldn’t be loaded">{errorMessage(series.error)}</EmptyState>
-    );
+    return <EmptyState title="Can’t load series">{errorMessage(series.error)}</EmptyState>;
   const items = series.data.items;
   if (!items.length) return <EmptyState title="No series yet" />;
   return (
@@ -1330,9 +1299,7 @@ function ShelvesView({ whose }: { whose?: ShelfLibrary }) {
   const navigate = useNavigate();
   if (shelves.isPending) return <PageLoading />;
   if (shelves.isError)
-    return (
-      <EmptyState title="Your shelves couldn’t be loaded">{errorMessage(shelves.error)}</EmptyState>
-    );
+    return <EmptyState title="Can’t load shelves">{errorMessage(shelves.error)}</EmptyState>;
   return (
     <div className="flex flex-col gap-8">
       {shelfGroups(shelves.data, whose).map((group, i) => (
@@ -1358,9 +1325,7 @@ function ShelvesView({ whose }: { whose?: ShelfLibrary }) {
             <EmptyState
               title={group.whose === 'shared' ? 'No shared shelves yet' : 'No shelves yet'}
             >
-              {group.whose === 'shared'
-                ? 'Everyone here sees a shared shelf, and can put shared books on it.'
-                : 'Make a shelf, then add books to it here or from a book’s ⋯ menu.'}
+              {group.whose === 'shared' && 'Everyone can see a shared shelf and add shared books.'}
             </EmptyState>
           ) : (
             <div className="-mx-4 grid sm:grid-cols-2">
@@ -1443,7 +1408,7 @@ export function ShelfNameDialog({
       void qc.invalidateQueries({ queryKey: ['library'] });
       onClose();
       if (shelf) return say(`Renamed to “${s.name}”.`);
-      say(`Made the shelf “${s.name}”.`);
+      say(`Created “${s.name}”.`);
       onCreated?.(s.id);
     },
     onError: (e) => setErr(errorMessage(e)),
@@ -1465,7 +1430,7 @@ export function ShelfNameDialog({
             className="btn btn-primary"
             disabled={create.isPending}
           >
-            {shelf ? 'Save' : 'Make shelf'}
+            {shelf ? 'Save' : 'Create'}
           </button>
         </>
       }
@@ -1475,7 +1440,7 @@ export function ShelfNameDialog({
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!name.trim()) return setErr('Give the shelf a name.');
+          if (!name.trim()) return setErr('Enter a name.');
           create.mutate();
         }}
       >
@@ -1487,7 +1452,6 @@ export function ShelfNameDialog({
             value={name}
             onChange={(e) => (setName(e.target.value), setErr(null))}
             aria-invalid={!!err}
-            placeholder="Books about the sea"
           />
           {err && <p className="err">{err}</p>}
         </div>
@@ -1583,7 +1547,7 @@ function SearchResults({ q }: { q: string }) {
   const bar = (
     <BookSelectionBar
       total={count}
-      allNote={SEARCH_SELECT_ALL_NOTE}
+
       all={async (current) =>
         legacyIds
           ? (await everyBook({}, current)).filter((book) => legacyIds.has(book.id))
@@ -1601,7 +1565,7 @@ function SearchResults({ q }: { q: string }) {
   if (!data)
     return (
       <>
-        <EmptyState title="Search didn’t work">{errorMessage(res.error)}</EmptyState>
+        <EmptyState title="Can’t search">{errorMessage(res.error)}</EmptyState>
         {bar}
       </>
     );
@@ -1614,7 +1578,7 @@ function SearchResults({ q }: { q: string }) {
       <>
         <EmptyState
           icon={<Search size={26} />}
-          title={`Nothing matches “${q}”${where}${filtered ? ' with these filters' : ''}`}
+          title={`No results for “${q}”${where}${filtered ? ' with these filters' : ''}`}
           action={
             <div className="flex flex-wrap justify-center gap-2">
               {filtered && (
@@ -1630,14 +1594,13 @@ function SearchResults({ q }: { q: string }) {
                     void navigate({ search: (s) => ({ ...s, in: 'all' }), replace: true })
                   }
                 >
-                  Search everywhere
+                  Search all books
                 </button>
               )}
             </div>
           }
         >
-          Try another word, or check the spelling. Search looks in titles, authors and the text of
-          your ebooks.
+          Check the spelling or try another word.
         </EmptyState>
         {bar}
       </>
@@ -1655,7 +1618,7 @@ function SearchResults({ q }: { q: string }) {
           className="btn btn-sm btn-text self-start"
           onClick={() => void matching.refetch()}
         >
-          Try loading the result count again
+          Reload count
         </button>
       )}
       {!!data.series?.length && (
@@ -1714,7 +1677,7 @@ function SearchResults({ q }: { q: string }) {
                 />
               ))}
               {res.isFetchNextPageError && (
-                <p className="text-caption text-text-muted">More books couldn’t be loaded.</p>
+                <p className="text-caption text-text-muted">Can’t load more books.</p>
               )}
               {res.hasNextPage && (
                 <button
@@ -1750,7 +1713,7 @@ function AudioPassage({ passage: p, book }: { passage: Passage; book?: BookSumma
           await audio.load(p.editionId, { startMs, autoplay: true });
           await navigate({ to: '/listen/$editionId', params: { editionId: p.editionId } });
         } catch (e) {
-          say(errorMessage(e, 'The audiobook couldn’t be loaded.'));
+          say(errorMessage(e, 'Can’t load the audiobook.'));
         }
       }}
       aria-label={`Play ${book?.title ?? 'the audiobook'} from ${clock(startMs)}`}
@@ -1880,7 +1843,7 @@ function PassageGroup({
               const count = found.passageTotalsByBook[0]?.total ?? 0;
               setOpened({ passages: items, total: Math.max(items.length, count) });
             } catch (err) {
-              say(errorMessage(err, 'The passages couldn’t be loaded.'));
+              say(errorMessage(err, 'Can’t load the passages.'));
             } finally {
               setLoading(false);
             }

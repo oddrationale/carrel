@@ -41,9 +41,8 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     // (A tick made for other files isn't for these.)
     if (files.length) tick.clear();
     setFiles([]);
-    if (others.length) return setError(`Not a kind of file Carrel knows: ${others[0].name}.`);
-    if (books.length > 1)
-      return setError('Choose one ebook, or the files of one audiobook, at a time.');
+    if (others.length) return setError(`File type not supported: ${others[0].name}.`);
+    if (books.length > 1) return setError('Choose one ebook, or all files of one audiobook.');
     setError(null);
     setFiles(books[0].files);
   };
@@ -86,24 +85,24 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
       setFraction(null);
       return setError(
         e instanceof ApiError && e.code === 'duplicate'
-          ? 'This book has that file already.'
+          ? 'This file is already in this book.'
           : errorMessage(e),
       );
     }
     void queryClient.invalidateQueries({ queryKey: ['library'] });
     if (done.state === 'cancelled') return;
     if (done.state === 'left')
-      return say('The file was added before you cancelled. You can remove it from its ⋯ menu.');
+      return say('The file was already added. You can delete it under Files.');
     onClose();
     say(
       done.notShared === 'refused'
-        ? 'Added, but it couldn’t be shared. Only you see it.'
+        ? 'Added, but not shared. Only you can see it.'
         : done.notShared
-          ? 'Added, but it isn’t known whether it was shared. The book’s page says it once there is an answer.'
+          ? 'Added. Check the book’s page to see if it is shared.'
           : done.shared || ownShare
-            ? 'Added. Everyone here sees it.'
+            ? 'Added. Everyone can see it.'
             : book.sharedBy || book.shared
-              ? 'Added. Only you see it.'
+              ? 'Added. Only you can see it.'
               : 'Added.',
     );
   };
@@ -112,7 +111,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
     <Dialog
       open
       onClose={onClose}
-      title="Add a file"
+      title="Add file"
       footer={
         <>
           <span className="flex-1" />
@@ -132,9 +131,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
       }
     >
       <div className="flex flex-col gap-4">
-        <p className="text-body">
-          Another format of “{book.title}”, or a recording of it: an EPUB, a PDF or an audiobook.
-        </p>
+        <p className="text-body">Choose an EPUB, PDF or audiobook of “{book.title}”.</p>
         <input
           ref={input}
           type="file"
@@ -186,23 +183,18 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
               disabled={busy}
               onChange={(e) => tick.set(e.target.checked, [], book.id)}
             />
-            <span>
-              <span className="block text-body">Share it with everyone here</span>
-              <span className="block text-caption text-text-muted">
-                Otherwise only you see it. You can change this later.
-              </span>
-            </span>
+            <span className="text-body">Share with everyone</span>
           </label>
         )}
         {busy && (
           <div>
-            <ProgressBar fraction={fraction} label="Sending" />
+            <ProgressBar fraction={fraction} label="Uploading" />
             <p className="mt-2 text-caption text-text-muted" role="status">
               {waiting
-                ? 'Waiting for the connection. It goes on by itself.'
+                ? 'Waiting for connection…'
                 : fraction < 1
-                  ? 'Sending. Keep this page open.'
-                  : 'Adding it. This can take a moment.'}
+                  ? 'Uploading. Keep this tab open.'
+                  : 'Adding…'}
             </p>
           </div>
         )}

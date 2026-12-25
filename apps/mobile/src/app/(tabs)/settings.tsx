@@ -8,7 +8,7 @@ import {
 } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, View } from 'react-native';
 
@@ -35,7 +35,7 @@ import { onPhone } from '@/offline';
 import { useOffline } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme, type ThemePreference } from '@/theme/ThemeProvider';
-import { ago, bytes } from '@/lib/format';
+import { ago, bytes, plural } from '@/lib/format';
 import { displayHost, normalizeServerUrl } from '@/lib/url';
 import { connectError } from '@/lib/connectError';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -47,15 +47,16 @@ const APPEARANCE: { value: ThemePreference; label: string; detail?: string }[] =
 ];
 const NEW_CARDS = [10, 20, 30] as const;
 
-function plural(n: number, one: string, many = `${one}s`) {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
 /** "Just you", "3 people, 1 invited" */
 function peopleLine(d: PeopleResponse) {
   const here = d.people.filter((p) => !p.removedAt).length;
   const invited = d.invitations.length ? `, ${d.invitations.length} invited` : '';
   return `${here === 1 ? 'Just you' : `${here} people`}${invited}`;
+}
+
+/** A row that opens another screen. */
+function link(title: string, to: Href, caption?: string) {
+  return <ListRow title={title} caption={caption} chevron onPress={() => router.push(to)} />;
 }
 
 export default function SettingsScreen() {
@@ -71,7 +72,7 @@ export default function SettingsScreen() {
   const runsServer = useRunsServer();
   const sources = useSources();
   const people = usePeople();
-  const home = useLibraryHome();
+  const trashCount = useLibraryHome().data?.trashCount;
   const tokens = useAccessTokens();
   const devices = useDevices();
   const snack = useSnackbar();
@@ -84,7 +85,8 @@ export default function SettingsScreen() {
   const level = status.data?.apiLevel ?? client.serverLevel();
   const takesReports = level === undefined || level >= REPORTS_SINCE;
   const host = session ? displayHost(session.serverUrl) : '';
-  const connected = status.isSuccess;
+  const connection = status.isSuccess ? 'Connected' : status.isError ? 'Can’t reach' : 'Connecting';
+  const dot = status.isSuccess ? 'bg-primary' : status.isError ? 'bg-warning' : 'bg-track';
   const folderCount = sources.data?.length;
   const s = settings.data;
   const zone = s?.timeZone;
@@ -126,12 +128,11 @@ export default function SettingsScreen() {
     setAddressErr(null);
     try {
       const result = await moveServer(url);
+      setSheet(null);
       if (result === 'moved') {
-        setSheet(null);
         snack.show(`Connected to ${displayHost(url)}`);
         return;
       }
-      setSheet(null);
       Alert.alert(
         'Sign in again?',
         `${displayHost(url)} needs you to sign in. Sign out here first?`,
@@ -191,18 +192,9 @@ export default function SettingsScreen() {
           title="Server"
           caption={
             <View className="flex-row items-center gap-1.5">
-              <View
-                className={`h-2 w-2 rounded-full ${connected ? 'bg-primary' : status.isError ? 'bg-warning' : 'bg-track'}`}
-              />
+              <View className={`h-2 w-2 rounded-full ${dot}`} />
               <Text variant="caption" muted numberOfLines={1} className="flex-shrink">
-                {session?.ended
-                  ? 'Signed out'
-                  : connected
-                    ? 'Connected'
-                    : status.isError
-                      ? 'Can’t reach'
-                      : 'Connecting'}{' '}
-                · {host}
+                {session?.ended ? 'Signed out' : connection} · {host}
               </Text>
             </View>
           }
@@ -214,39 +206,23 @@ export default function SettingsScreen() {
           <ListRow title="Sign in again" tone="primary" onPress={() => router.push('/sign-in')} />
         ) : null}
 
-        {people.data ? (
-          <ListRow
-            title="People"
-            caption={peopleLine(people.data)}
-            chevron
-            onPress={() => router.push('/people')}
-          />
-        ) : null}
+        {people.data ? link('People', '/people', peopleLine(people.data)) : null}
 
         <GroupLabel>Library</GroupLabel>
         <AttentionRow />
-        <ListRow
-          title="Upload books"
-          caption={runsServer && folderCount ? plural(folderCount, 'watched folder') : undefined}
-          chevron
-          onPress={() => router.push('/sources')}
-        />
-        <ListRow
-          title="Downloads"
-          caption={
-            books.length ? `${plural(books.length, 'book')} · ${bytes(booksSize)}` : 'No downloads'
-          }
-          chevron
-          onPress={() => router.push('/downloads')}
-        />
-        {home.data?.trashCount !== undefined ? (
-          <ListRow
-            title="Trash"
-            caption={home.data.trashCount ? plural(home.data.trashCount, 'book') : 'Empty'}
-            chevron
-            onPress={() => router.push('/trash')}
-          />
-        ) : null}
+        {link(
+          'Upload books',
+          '/sources',
+          runsServer && folderCount ? plural(folderCount, 'watched folder') : undefined,
+        )}
+        {link(
+          'Downloads',
+          '/downloads',
+          books.length ? `${plural(books.length, 'book')} · ${bytes(booksSize)}` : 'No downloads',
+        )}
+        {trashCount !== undefined
+          ? link('Trash', '/trash', trashCount ? plural(trashCount, 'book') : 'Empty')
+          : null}
 
         <GroupLabel>Study</GroupLabel>
         <ListRow
@@ -267,12 +243,7 @@ export default function SettingsScreen() {
         ) : null}
 
         <GroupLabel>Agents</GroupLabel>
-        <ListRow
-          title="Connections"
-          caption={connectionsCaption}
-          chevron
-          onPress={() => router.push('/connections')}
-        />
+        {link('Connections', '/connections', connectionsCaption)}
 
         <GroupLabel>App</GroupLabel>
         <ListRow
@@ -281,17 +252,12 @@ export default function SettingsScreen() {
           chevron
           onPress={() => setSheet('appearance')}
         />
-        <ListRow
-          title="Devices and password"
-          caption={
-            devices.data ? `Signed in on ${plural(devices.data.items.length, 'device')}` : ' '
-          }
-          chevron
-          onPress={() => router.push('/devices')}
-        />
-        {takesReports ? (
-          <ListRow title={REPORT_WORDS.title} chevron onPress={() => router.push('/report')} />
-        ) : null}
+        {link(
+          'Devices and password',
+          '/devices',
+          devices.data ? `Signed in on ${plural(devices.data.items.length, 'device')}` : ' ',
+        )}
+        {takesReports ? link(REPORT_WORDS.title, '/report') : null}
         <ListRow title="Sign out" tone="danger" onPress={confirmSignOut} />
 
         {settings.isError && !session?.ended ? (
@@ -316,7 +282,6 @@ export default function SettingsScreen() {
         visible={sheet === 'newCards'}
         onClose={() => setSheet(null)}
         title="New cards per day"
-
         options={NEW_CARDS.map((n) => ({
           value: n,
           label: String(n),
@@ -357,7 +322,6 @@ export default function SettingsScreen() {
             keyboardType="url"
             returnKeyType="done"
             onSubmitEditing={() => void saveServer()}
-
             error={addressErr}
           />
         </View>

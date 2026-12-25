@@ -4,7 +4,7 @@
  * and none says or changes anything of them.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { shareBook } from '../src/services/sharing.js';
+import { hideEdition, shareBook, shareEdition } from '../src/services/sharing.js';
 import { samplesOf, SAMPLED_TOOLS } from './access-samples.js';
 import {
   agentAgrees,
@@ -329,8 +329,8 @@ describe('who sees each file, as get_book says it', () => {
   it('names the owner to someone whose shared file the owner hides', async () => {
     const own = await said('other');
     expect(lineOf(own, id.wombat)).toMatch(/ · seen by: Only you$/);
-    await asOther('PUT', `/editions/${id.wombat}/sharing`, { shared: true });
-    await asOwner('PUT', `/editions/${id.wombat}/hidden`, { hidden: true });
+    await shareEdition(other.ctx, id.wombat, true);
+    await hideEdition(owner.ctx, id.wombat, true);
     const book = await said('other');
     expect(lineOf(book, id.wombat)).toContain(` · seen by: You and ${owner.name}`);
     expect(await said('third')).not.toContain('seen by:');
@@ -342,7 +342,7 @@ describe('who sees each file, as get_book says it', () => {
       '/uploads?name=own.epub',
       epub('Own', 'Someone', ['A line.']),
     );
-    await asThird('POST', '/books', { files: [{ upload: mine }] });
+    await asThird('POST', '/books', { files: [mine] });
     const found = await agentSays(world('third').p, 'search_library', { titles: ['Own'] });
     const book = await agentSays(world('third').p, 'get_book', {
       book_id: /\[([0-9a-f]{8})\]/.exec(found)![1],

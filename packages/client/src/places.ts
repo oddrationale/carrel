@@ -309,6 +309,53 @@ export function createPlaceKeeper({
 }
 
 /**
+ * Sends places, for `put` of the keeper. Listening goes on for a while after the connection is lost, and they can go
+ * somewhere else in it meanwhile. That only counts if nobody listened on another device `since` it was lost (by the
+ * server's clock). If someone did, their place is the answer.
+ */
+export function createPlaceSender({
+  read,
+  write,
+}: {
+  read: (editionId: string) => Promise<Progress | null>;
+  write: (editionId: string, body: PutProgressRequest, leaving: boolean) => Promise<Progress>;
+}) {
+  /** What the server last took from this device, by edition: coming from there it isn't news. */
+  const taken = new Map<string, number>();
+  /** Whether it was reached after `since`, and not on this device. */
+  const isElsewhere = (progress: Progress, since: number) =>
+    Date.parse(progress.updatedAt) > Math.max(since, taken.get(progress.editionId) ?? 0);
+  return {
+    isElsewhere,
+    async send(
+      editionId: string,
+      body: PutProgressRequest,
+      since: number | undefined,
+      leaving = false,
+    ): Promise<Progress> {
+      let sent = body;
+      if (since !== undefined && leaving) {
+        // A page that closes can't ask first. With this time a place from elsewhere is the later one.
+        const at = Math.min(since, Date.parse(body.clientUpdatedAt));
+        sent = { ...body, clientUpdatedAt: new Date(at).toISOString() };
+      } else if (since !== undefined) {
+        const there = await read(editionId);
+        if (there && isElsewhere(there, since)) return there;
+      }
+      const progress = await write(editionId, sent, leaving);
+      const at = Date.parse(progress.updatedAt);
+      if (
+        at === Date.parse(sent.clientUpdatedAt) &&
+        progress.locator.audioMs === sent.locator.audioMs &&
+        progress.fraction === sent.fraction
+      )
+        taken.set(editionId, Math.max(at, taken.get(editionId) ?? 0));
+      return progress;
+    },
+  };
+}
+
+/**
  * Tells reading from only looking. Give it every place the reader reports; it says whether that one is to be
  * saved. Opening a book isn't reading. `visit`: it was opened at a search hit or a link, and the saved place
  * stays until they have read on from there.

@@ -1,5 +1,6 @@
 import {
   createPlaceKeeper,
+  createPlaceSender,
   type Progress,
   type PlaceStore,
   type UnsavedPlace,
@@ -56,15 +57,45 @@ const store: PlaceStore = {
   },
 };
 
-const sender = apiWith(() => ({ signal: AbortSignal.timeout(15_000) }));
-const lastSender = apiWith(() => ({ keepalive: true }));
+// (Behind the lock screen an iPhone can put the page to sleep as soon as nothing plays.)
+const inTime = apiWith(() => ({
+  signal: AbortSignal.timeout(15_000),
+  keepalive: document.hidden,
+}));
+const lastRequest = apiWith(() => ({ keepalive: true }));
 
-/** The reading places of ebooks. (The audio player has its own, which also watches for other devices.) */
+/** Where the server says they are now, or an error after a while. */
+export const readPlace = inTime.progress;
+
+export const placeSender = createPlaceSender({
+  read: readPlace,
+  write: (editionId, body, leaving) =>
+    (leaving ? lastRequest : inTime).putProgress(editionId, body),
+});
+/** Audiobooks whose waiting place was reached after the connection was lost, and when that was. */
+const cuts = new Map<string, number>();
+export function setInterrupted(editionId: string, since: number | null) {
+  if (since === null) cuts.delete(editionId);
+  else cuts.set(editionId, since);
+}
+
+let onSaved: ((progress: Progress) => void) | null = null;
+/** For the audio player: the server has answered a place, with what counts now. */
+export function setPlaceSavedHandler(fn: (progress: Progress) => void) {
+  onSaved = fn;
+}
+
+/** Reading and listening places on their way to the server. */
 export const places = createPlaceKeeper({
   store,
   clock,
-  put: (editionId, body, leaving) => (leaving ? lastSender : sender).putProgress(editionId, body),
+  put: (editionId, body, leaving) =>
+    placeSender.send(editionId, body, cuts.get(editionId), leaving),
   onOtherPerson: () => leave(),
+  onSaved: (progress) => {
+    cuts.delete(progress.editionId);
+    onSaved?.(progress);
+  },
 });
 
 let onOtherPerson: (() => void) | null = null;

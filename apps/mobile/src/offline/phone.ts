@@ -2,6 +2,7 @@ import {
   ApiError,
   createHowSure,
   createPlaceKeeper,
+  createPlaceSender,
   createServerClock,
   type Answer,
   type BookDetail,
@@ -149,13 +150,7 @@ export function openPhone({
   const told = createToldPlaces(access.disk, userId && folderOf(userId));
   /** The last answer to `placesOfBooks`, and what it went by. */
   let ofBooks: { by: readonly unknown[]; places: Map<string, PlaceInBook> } | undefined;
-  /** What the server last took from this phone, by edition: coming from there it isn't news. */
-  const taken = new Map<string, number>();
   const savedListeners = new Set<(progress: Progress) => void>();
-  /** Whether it was reached after `since` (by the server's clock), and not on this phone. */
-  const isElsewhere = (progress: Progress, since: number) =>
-    Date.parse(progress.updatedAt) > Math.max(since, taken.get(progress.editionId) ?? 0);
-
   /** A listening place that was reached in an older copy, by the times of the one that is here now. */
   const asOnServer = (editionId: string, body: PutProgressRequest): PutProgressRequest => {
     const { inFile, ...locator }: AudioPlace = body.locator;
@@ -167,30 +162,25 @@ export function openPhone({
     return { ...body, locator: { ...locator, audioMs }, fraction };
   };
 
+  const signedIn = () => {
+    if (!server) throw new Error('Not signed in');
+    return server.client;
+  };
+  const sender = createPlaceSender({
+    read: async (editionId) => {
+      const there = await signedIn().progress(editionId);
+      if (access.closed) throw new Error('Someone else can be signed in by now.');
+      return there;
+    },
+    write: (editionId, body) => signedIn().putProgress(editionId, body),
+  });
+
   /** Reading and listening places on their way to the server. */
   const places = createPlaceKeeper({
     store: placeFile.store,
     clock,
-    put: async (editionId, body) => {
-      if (!server) throw new Error('Not signed in');
-      const { client } = server;
-      const since = placeFile.cutSince(editionId);
-      if (since !== undefined) {
-        const there = await client.progress(editionId);
-        if (access.closed) throw new Error('Someone else can be signed in by now.');
-        if (there && isElsewhere(there, since)) return there;
-      }
-      const sent = asOnServer(editionId, body);
-      const progress = await client.putProgress(editionId, sent);
-      const at = Date.parse(progress.updatedAt);
-      if (
-        at === Date.parse(sent.clientUpdatedAt) &&
-        progress.locator.audioMs === sent.locator.audioMs &&
-        progress.fraction === sent.fraction
-      )
-        taken.set(editionId, Math.max(at, taken.get(editionId) ?? 0));
-      return progress;
-    },
+    put: (editionId, body) =>
+      sender.send(editionId, asOnServer(editionId, body), placeFile.cutSince(editionId)),
     onSaved: (progress) => {
       placeFile.setCut(progress.editionId, undefined);
       placeFile.heard(progress, true);
@@ -252,7 +242,7 @@ export function openPhone({
     },
     /** Where they were last, as far as this phone knows. */
     lastPlace: (editionId: string) => placeFile.last(editionId),
-    isElsewhere,
+    isElsewhere: sender.isElsewhere,
     /**
      * Listening that lost its connection: since when, by the server's clock. Where they went meanwhile only counts
      * if nobody listened on another device since then. `undefined`: it had a connection, or didn't need one.

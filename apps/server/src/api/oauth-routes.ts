@@ -67,7 +67,7 @@ export function oauthRoutes(app: AppCtx) {
   // parameters, and `state` has to go back to the app exactly as it came.
   r.get('/oauth/authorize', needs(ANYONE), (c) => {
     const query = new URL(c.req.url).search.slice(1);
-    if (query.length > MAX_QUERY) return c.text('That request is too long.', 400);
+    if (query.length > MAX_QUERY) return c.text('The request is too long.', 400);
     c.header('Cache-Control', 'no-store');
     return c.redirect(`/connect?request=${Buffer.from(query).toString('base64url')}`, 302);
   });
@@ -146,7 +146,7 @@ export function oauthApiRoutes(app: AppCtx) {
         origin !== new URL(app.config.publicUrl).origin &&
         !app.config.corsOrigins.includes(origin)
       )
-        throw forbidden('Approve this on your own Carrel address.');
+        throw forbidden('Open this page at your own Carrel address to approve it.');
       c.header('Cache-Control', 'no-store');
       return c.json(await decideRequest(ctxOf(c), c.req.valid('json')), 200);
     },

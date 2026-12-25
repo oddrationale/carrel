@@ -111,7 +111,7 @@ export async function listDevices(ctx: PersonCtx, current: string): Promise<Devi
 export async function signOutDevice(ctx: PersonCtx, id: string): Promise<void> {
   const gone = await ctx.sql`
     delete from sessions where id = ${id}::uuid and user_id = ${ctx.viewer.userId}::uuid`;
-  if (!gone.count) throw notFound('That device is already signed out.');
+  if (!gone.count) throw notFound('This device is already signed out.');
 }
 
 /** Sign out everywhere but here. */
@@ -170,8 +170,8 @@ export async function needPasswords(app: AppCtx, oldApp = false): Promise<void> 
     403,
     'passwords_off',
     oldApp
-      ? 'Passwords are turned off on this server. Close Carrel and open it again, twice if needed, to get the version that signs in by email. Or use a one-time code.'
-      : 'Passwords are turned off on this server. Get a code by email instead.',
+      ? 'Passwords are turned off on this server. To sign in by email, update Carrel: close and reopen it. Or use a one-time code.'
+      : 'Passwords are turned off on this server. Sign in with a code by email.',
   );
 }
 
@@ -201,14 +201,13 @@ export async function turnPasswordsOff(ctx: PersonCtx, leaveOut: string[] = []):
     const [me] = await tx`
       select 1 from users where id = ${ctx.viewer.userId}::uuid
         and email_confirmed_at is not null and email_used_at is not null`;
-    if (!me)
-      throw conflict('Sign in by email once first, so you know that it works.', 'email_not_tried');
+    if (!me) throw conflict('Sign in by email once first.', 'email_not_tried');
     const out = await tx<{ id: string; name: string }[]>`
       select id, name from users where removed_at is null and email_confirmed_at is null order by created_at`;
     if (out.some((u) => !leaveOut.includes(u.id)))
       throw conflict(
-        `Without passwords, ${out.map((u) => u.name).join(', ')} couldn’t sign in any more: no confirmed email address. ` +
-          'Ask them to confirm one first (Settings, Devices and password).',
+        `${out.map((u) => u.name).join(', ')} can’t sign in without a password: no confirmed email address. ` +
+          'Ask them to confirm it first in Settings → Devices and password.',
         'people_left_out',
       );
     await tx`insert into settings (key, value) values ('passwords', '"off"'::jsonb)
@@ -241,7 +240,7 @@ export async function changePassword(
   },
 ): Promise<void> {
   const { userId } = ctx.viewer;
-  const wrong = () => badRequest('That isn’t your current password.', 'wrong_password');
+  const wrong = () => badRequest('Wrong current password.', 'wrong_password');
   const [u] = await ctx.sql<{ password_hash: string }[]>`
     select password_hash from users where id = ${userId}::uuid`;
   if (!u || !(await verifyPassword(req.currentPassword, u.password_hash))) throw wrong();
@@ -295,7 +294,7 @@ export async function makeDeviceCode(ctx: PersonCtx, session: string): Promise<O
     const [active] = await tx`select 1 from users u join sessions s on s.user_id = u.id
       where u.id = ${userId}::uuid and u.removed_at is null and s.id = ${session}::uuid
         and ${unexpired(ctx)} for update of u for share of s`;
-    if (!active) throw new HttpError(401, 'signed_out', 'Sign in again to make a code.');
+    if (!active) throw new HttpError(401, 'signed_out', 'Sign in again to create a code.');
     return newCodeFor(tx, userId, { kind: 'device', minutes: DEVICE_CODE_MINUTES, session });
   });
   return asOneTimeCode(ctx, made);
@@ -312,13 +311,13 @@ export async function makeHelpCode(
   checkRunsServer(ctx);
   if (userId.toLowerCase() === ctx.viewer.userId)
     throw badRequest(
-      'This is for someone else. Make a code for another device of your own instead.',
+      'This link is for other people. For yourself, create a code in Settings → Devices and password.',
     );
   const { email, ...made } = await ctx.sql.begin(async (tx) => {
     const [u] = await tx<{ email: string | null }[]>`
       select case when email_confirmed_at is not null then email end as email from users
       where id = ${userId}::uuid and removed_at is null for update`;
-    if (!u) throw notFound('Nobody here has that id.');
+    if (!u) throw notFound('Person not found.');
     await tx`update users set helped_at = clock_timestamp() where id = ${userId}::uuid`;
     return {
       ...(await newCodeFor(tx, userId, { kind: 'recovery', minutes: HELP_HOURS * 60 })),
@@ -366,8 +365,8 @@ export async function redeemCode(
   const useless = () =>
     badRequest(
       /^\d{3}\s?\d{3}$/.test(typed)
-        ? 'A 6-digit code only works on the screen where you asked for the email. Go back there, or open the link in the email.'
-        : 'That code doesn’t work. It may be mistyped, used or expired.',
+        ? 'Enter the 6-digit code on the screen where you asked for it, or open the link in the email.'
+        : 'This code is wrong, used or expired.',
       'bad_code',
     );
   const [found] = await app.sql<{ id: string; user_id: string; kind: string }[]>`
@@ -376,14 +375,14 @@ export async function redeemCode(
       and expires_at > now()`;
   if (found?.kind === 'invitation')
     throw badRequest(
-      `This code is an invitation. To accept it, open ${invitationLink(app.config.publicUrl)} in a browser and enter it there.`,
+      `This is an invitation code. Open ${invitationLink(app.config.publicUrl)} in a browser and enter it there.`,
       'is_invitation',
     );
   if (!found) throw useless();
   // (Whoever changes the password has to know it, or have been let in by someone who may.)
   if (found.kind === 'device' && req.newPassword)
     throw badRequest(
-      'With a code from another device you can’t choose a new password. Leave it empty.',
+      'You can’t set a new password with a code from another device. Leave the password empty.',
       'no_new_password',
     );
   const done = await useCode(app, found, req.newPassword ?? null, device);

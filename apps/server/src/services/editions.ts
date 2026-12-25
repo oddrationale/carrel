@@ -94,7 +94,7 @@ async function probeAudio(file: string, name: string): Promise<ProbeResult> {
   try {
     p = await ffprobe(file);
   } catch {
-    throw badRequest(`Carrel couldn’t read “${inQuotes(name)}” as audio.`, 'unreadable');
+    throw badRequest(`Can’t read “${inQuotes(name)}” as audio.`, 'unreadable');
   }
   if (!p.durationMs || p.noAudio)
     throw badRequest(`“${inQuotes(name)}” has no audio Carrel can play.`, 'unreadable');
@@ -236,7 +236,7 @@ export async function createEdition(
   const [dup] =
     await sql`select 1 from editions e where e.book_id = ${bookId}::uuid and e.content_hash = ${contentHash}
       and ${showsEdition(ctx, 'e')}`;
-  if (dup) throw conflict('This book already has that file.', 'duplicate');
+  if (dup) throw conflict('This file is already in this book.', 'duplicate');
   let extent = req.extent ?? 'full';
   if (req.sourceEditionId) {
     const [src] = await sql<{ extent: EditionExtent }[]>`
@@ -605,7 +605,7 @@ export async function updateEdition(
       await lockBookOf(q, async () => (await changeEdition(now, editionId)).book_id);
       if (await takesFromOthers(now, editionId, { extent: req.extent }))
         throw conflict(
-          'Others would be left without the book itself. Stop sharing the book first, or show another file.',
+          'This is the only file that others can open. Stop sharing the book first, or share another file.',
           'last_shared',
         );
     }
@@ -687,7 +687,7 @@ export async function coverFromShown(ctx: PersonCtx, editionId: string): Promise
 export async function assertStaysOpenToOthers(ctx: Ctx, editionId: string): Promise<void> {
   if (await takesFromOthers(ctx, editionId, 'gone'))
     throw conflict(
-      'This is the only file others can open in this book. Stop sharing the book first, or show another file.',
+      'This is the only file that others can open. Stop sharing the book first, or share another file.',
       'last_shared',
     );
 }
@@ -836,7 +836,7 @@ export async function removeEdition(
       await sql`select 1 from derived_items where book_id = ${book}::uuid order by id for update`;
       if (await isOnlyEdition(now, editionId))
         throw conflict(
-          'This is the book’s only edition. Move the book to the trash instead.',
+          'This book has no other ebook or audiobook. Move the book to trash instead.',
           'last_edition',
         );
       await assertStaysOpenToOthers(now, editionId);

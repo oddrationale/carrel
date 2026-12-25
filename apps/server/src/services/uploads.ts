@@ -46,11 +46,7 @@ export const LIMITS = { waitingBytes: 20 * 1024 ** 3, freeBytes: 2 * 1024 ** 3 }
 const LOOK_AT_DISK_EVERY = 4 * 1024 * 1024;
 
 const diskFull = () =>
-  new HttpError(
-    507,
-    'disk_full',
-    'The server’s disk is nearly full, so it takes no new files. Tell whoever runs it.',
-  );
+  new HttpError(507, 'disk_full', 'The server’s disk is almost full. Tell your admin.');
 
 // Allow for concurrent writes that may not yet show in statfs, including copies from staging.
 let reserved = 0;
@@ -196,7 +192,7 @@ function memberLimits(ctx: PersonCtx, dir: string) {
         throw new HttpError(
           413,
           'too_much_waiting',
-          'The files you’ve sent but not added yet take too much room. Add some of them first, or wait a day: then they’re cleared.',
+          'Too many uploaded files are not added yet. Add some of them, or try again tomorrow.',
         );
       await disk.take(bytes);
     },
@@ -218,7 +214,7 @@ const tooLarge = (app: AppCtx) =>
   new HttpError(
     413,
     'too_large',
-    `That file is larger than ${Math.round(mostBytes(app) / 1024 / 1024)} MB, the most this server accepts.`,
+    `This file is too large. The maximum is ${Math.round(mostBytes(app) / 1024 / 1024)} MB.`,
   );
 
 /** All at once, so that a server that stops never leaves half a record. */
@@ -271,7 +267,7 @@ export async function receiveUpload(
     }
     if (size === 0) {
       await rm(partial, { force: true });
-      throw badRequest('That file is empty.');
+      throw badRequest('This file is empty.');
     }
     const sha256 = hash.digest('hex');
     await rename(partial, path.join(dir, id));
@@ -291,7 +287,7 @@ export async function receiveUpload(
 
 // ---------------------------------------------------------------------------- in pieces
 
-const NOT_FOUND = 'That upload wasn’t found. Upload the file again.';
+const NOT_FOUND = 'Upload not found. Upload the file again.';
 
 /** What is known of a file the viewer sent, or is sending. */
 async function recordOf(ctx: Ctx, id: string): Promise<OnRecord> {
@@ -382,7 +378,7 @@ export async function startUpload(
 ): Promise<UploadProgress> {
   const name = cleanUploadName(req.name);
   const { sizeBytes, key } = req;
-  if (!sizeBytes) throw badRequest('That file is empty.');
+  if (!sizeBytes) throw badRequest('This file is empty.');
   if (sizeBytes > mostBytes(ctx)) throw tooLarge(ctx);
   const dir = uploadDirOf(ctx);
   await mkdir(dir, { recursive: true });
@@ -516,7 +512,7 @@ export async function finishUpload(ctx: PersonCtx, id: string): Promise<Upload> 
 /** A file the viewer sent. */
 export async function getUpload(ctx: Ctx, id: string): Promise<StoredUpload> {
   const meta = await recordOf(ctx, id);
-  if (!meta.sha256) throw badRequest('That file hasn’t arrived whole yet.', 'not_complete');
+  if (!meta.sha256) throw badRequest('The upload isn’t finished.', 'not_complete');
   let file = path.join(uploadDirOf(ctx), id);
   // (Adding a file used to move it first. Work that was interrupted then finds it there.)
   if (!existsSync(file) && meta.movedTo) file = meta.movedTo;

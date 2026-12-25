@@ -55,7 +55,7 @@ export async function previewed(ctx: PersonCtx, req: PreviewRequest): Promise<Pr
   } catch (e) {
     if (e instanceof Previewed) return e;
     if ((e as { code?: string }).code === '55P03')
-      throw conflict('This is being changed just now. Try again in a moment.', 'busy');
+      throw conflict('This is being changed. Try again in a moment.', 'busy');
     throw e;
   }
   throw new Error(`The preview of ${req.operation} didn’t stop.`);

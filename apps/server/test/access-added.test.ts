@@ -725,7 +725,9 @@ describe('a file that someone shared on another’s book', () => {
     }
     // What came with the book goes with it, though its owner can hide it (sharing.test.ts).
     for (const p of [owner, other])
-      await expect(shareEdition(p.ctx, library.ebook, true)).rejects.toThrow('came with the book');
+      await expect(shareEdition(p.ctx, library.ebook, true)).rejects.toThrow(
+        'shared when you share the book',
+      );
     await expect(hideEdition(other.ctx, library.ebook, true)).rejects.toThrow('Only the person');
     expect(await everyRow()).toEqual(rows);
 
@@ -1179,7 +1181,7 @@ describe('two at once', () => {
     // Each of the two was not the last when it was asked for. The second one is when its turn comes.
     const [first, last] = await inTurn(split(a), split(b));
     expect(first).toMatchObject({ id: expect.any(String) });
-    expect(String(last)).toMatch(/409 .*only edition/);
+    expect(String(last)).toMatch(/409 .*no other ebook or audiobook/);
     expect(await own()).toEqual([b]);
     await inOnePiece();
   });
@@ -1200,7 +1202,7 @@ describe('two at once', () => {
     await asOwner('DELETE', `/books/${library.book}`);
     const restore = () => asOwner('POST', `/trash/${library.book}/restore`);
     const [, gone] = await inTurn(restore, () => asOwner('DELETE', `/trash/${library.book}`));
-    expect(String(gone)).toMatch(/404 .*isn’t in the trash/);
+    expect(String(gone)).toMatch(/404 .*is not in the trash/);
     expect(await all()).toEqual(BEFORE);
     await inOnePiece();
   });

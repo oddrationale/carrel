@@ -230,5 +230,5 @@ export async function parseFile<K extends ParseKind>(
 /** Why an ebook wasn't added, for the person who added it. */
 export const unreadable = (e: unknown, name: string) =>
   e instanceof TooBigError
-    ? `“${inQuotes(name)}” is too big for Carrel to open.`
-    : `Carrel couldn’t read “${inQuotes(name)}”.`;
+    ? `“${inQuotes(name)}” is too large to open.`
+    : `Can’t read “${inQuotes(name)}”.`;

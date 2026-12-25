@@ -244,7 +244,7 @@ describe('a shared book that someone else reads', () => {
       ['DELETE', `/editions/${only!.id}`],
       ['POST', `/editions/${only!.id}/separate`],
     ] as const)
-      await expect(asOwner(method, url), url).rejects.toThrow(/^409 .*only edition/);
+      await expect(asOwner(method, url), url).rejects.toThrow(/^409 .*no other ebook or audiobook/);
     expect(await everyRow()).toEqual(before);
     // Whoever added to it can take theirs away again.
     await asOther('DELETE', `/editions/${added.edition}`);

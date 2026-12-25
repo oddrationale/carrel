@@ -28,8 +28,7 @@ export function mailSender(app: AppCtx) {
   /** Send now, and wait for it for a while: whoever asked is looking at the screen. */
   async function sendNow(to: string, m: Mail, forOwner: boolean) {
     const mail = mailer();
-    if (!mail.take('known'))
-      throw tooMany('Carrel has sent enough emails for today. Try again tomorrow.');
+    if (!mail.take('known')) throw tooMany('The daily email limit is reached. Try again tomorrow.');
     let timer: ReturnType<typeof setTimeout>;
     try {
       await Promise.race([
@@ -41,9 +40,7 @@ export function mailSender(app: AppCtx) {
       throw new HttpError(
         502,
         'email_failed',
-        forOwner
-          ? `The email couldn’t be sent. ${e.message}`
-          : 'The email couldn’t be sent. Whoever runs this server can see why in Settings.',
+        forOwner ? `Can’t send the email. ${e.message}` : 'Can’t send the email. Tell your admin.',
       );
     } finally {
       clearTimeout(timer!);

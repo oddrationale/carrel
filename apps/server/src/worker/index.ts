@@ -130,7 +130,7 @@ export async function runScan(
         const other = await overlapping(ctx, root, src.user_id);
         if (other)
           throw new Error(
-            `This folder overlaps with “${other.label}”, whose books go to ${other.person}. Nothing is added from it until it doesn’t.`,
+            `This folder overlaps with “${other.label}”, whose books go to ${other.person}. No books are added from it.`,
           );
         // The saved path was canonical when added. Never follow a replacement link,
         // even to a folder that no other source currently names.

@@ -100,7 +100,7 @@ describe('the owner’s files on a shared book', () => {
 
   it('can only be hidden while it is shared', async () => {
     await stopSharingBook(owner.ctx, library.book);
-    await refused(hide(library.extra), /^400 .*Only you see this book/);
+    await refused(hide(library.extra), /^400 .*This book is private/);
   });
 
   it('keep one that others can open', async () => {
@@ -109,7 +109,7 @@ describe('the owner’s files on a shared book', () => {
     // Neither a file that only they see, nor one that someone else added, stands in for it.
     const theirs = await addTo(asOther, library.book, 'c.epub', 'Pip’s copy');
     await shareEdition(other.ctx, theirs, true);
-    await refused(hide(library.audiobook), /^409 .*only file others can open/);
+    await refused(hide(library.audiobook), /^409 .*only file that others can open/);
     await refused(asOwner('DELETE', `/editions/${library.audiobook}`), /^409 .*only file/);
     await refused(asOwner('POST', `/editions/${library.audiobook}/separate`), /^409 .*only file/);
     expect(await files(asOther)).toContain(library.audiobook);
@@ -122,7 +122,7 @@ describe('the owner’s files on a shared book', () => {
   it('don’t take something under Study for the book', async () => {
     await ctx.sql`update editions set extent = 'companion' where id = ${library.extra}::uuid`;
     await hide(library.ebook);
-    await refused(hide(library.audiobook), /^409 .*only file others can open/);
+    await refused(hide(library.audiobook), /^409 .*only file that others can open/);
   });
 
   it('can’t be shared while all of them are hidden', async () => {

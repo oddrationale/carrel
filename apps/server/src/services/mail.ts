@@ -51,7 +51,7 @@ export class Mailer {
   /** Send to one address, which must be a plain one. Throws a MailError that says what to look at. */
   async send(to: string, mail: Mail): Promise<void> {
     if (EmailAddress.safeParse(to).data !== to.toLowerCase())
-      throw new MailError('That isn’t an email address.');
+      throw new MailError('Enter a valid email address.');
     const { host, port, auth, from, ca, timeoutMs = 20_000 } = this.config;
     const here = ['localhost', '127.0.0.1', '::1'].includes(host);
     const transport = nodemailer.createTransport({
@@ -106,14 +106,13 @@ function whatToLookAt(e: NodemailerError): string {
   if (['ETIMEDOUT', 'EABORT'].includes(e.code ?? '')) return silent;
   const tls = /certificate|self.signed|altname|\btls\b|\bssl\b/i.test(e.message);
   if (e.code === 'EAUTH' || e.code === 'ENOAUTH')
-    return `The mail server didn’t accept the sign-in${status}. Check SMTP_USER and SMTP_PASSWORD.`;
+    return `The mail server refused the sign-in${status}. Check SMTP_USER and SMTP_PASSWORD.`;
   if (e.code === 'ETLS' || (tls && !e.responseCode))
-    return 'There is no safe connection to the mail server: it has no encryption, or its certificate doesn’t fit. Check SMTP_HOST and SMTP_PORT (465 or 587).';
-  if (e.command === 'RCPT TO')
-    return `The mail server didn’t accept the address it should go to${status}.`;
+    return 'The mail server has no encryption or a wrong certificate. Check SMTP_HOST and SMTP_PORT (465 or 587).';
+  if (e.command === 'RCPT TO') return `The mail server refused the recipient’s address${status}.`;
   if (e.responseCode && ['MAIL FROM', 'DATA'].includes(e.command ?? ''))
-    return `The mail server didn’t take the email${status}. Check that MAIL_FROM is an address your provider lets you send from, and that you’re within its limits.`;
-  if (e.code === 'EDNS') return 'The mail server wasn’t found. Check SMTP_HOST.';
+    return `The mail server refused the email${status}. Check that your provider allows the address in MAIL_FROM, and check its sending limits.`;
+  if (e.code === 'EDNS') return 'Can’t find the mail server. Check SMTP_HOST.';
   if (['ECONNECTION', 'ESOCKET'].includes(e.code ?? '')) return silent;
-  return `The mail server didn’t take the email${status}.`;
+  return `The mail server refused the email${status}.`;
 }

@@ -37,8 +37,7 @@ function kindOf(ups: StoredUpload[]): Pick<Unit, 'kind' | 'format'> {
   const exts = ups.map((u) => extOf(u.name));
   const ebook = EBOOK_EXT[exts[0]!];
   if (ebook) {
-    if (ups.length > 1)
-      throw badRequest('An ebook is one file. Add each book, or each edition, on its own.');
+    if (ups.length > 1) throw badRequest('An ebook is one file. Add ebooks one at a time.');
     return { kind: 'ebook', format: ebook };
   }
   const bad = ups.find((u) => !AUDIO_EXT.has(extOf(u.name)));

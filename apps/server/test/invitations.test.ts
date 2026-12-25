@@ -352,7 +352,7 @@ describe('the address of an invitation', () => {
     await call('DELETE', `people/${other.id}`, undefined, as());
     const r = await send({ name: 'Pip', email: other.email });
     expect(r).toMatchObject({ status: 409, code: 'email_taken' });
-    expect(r.message).toContain('bring them back');
+    expect(r.message).toContain('restore them');
   });
 
   it('gets one invitation at a time, also when two are made at once', async () => {
@@ -522,7 +522,7 @@ describe('mailed', () => {
     const link = linkOf(got);
     const code = link.split('#')[1]!;
     expect(link).toBe(`${ORIGIN}/invite#${code}`);
-    expect(textOf(got)).toContain(`it’s ${code}`);
+    expect(textOf(got)).toContain(`enter ${code}`);
     expect(htmlOf(got)).toContain(`href="${link}"`);
     // Who invited them, and who is here, isn't in it.
     for (const s of [owner.name, owner.email, other.name, 'Queequeg', MARK])

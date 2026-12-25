@@ -94,22 +94,18 @@ export const callerKey = (app: AppCtx, c: Context) =>
 /** Refuse what another website made this browser send. */
 export function onlyOwnPages(app: AppCtx, c: Context) {
   if (!fromOwnPages(c.req.raw.headers, app.config))
-    throw new HttpError(
-      403,
-      'other_site',
-      'This came from another website, so Carrel didn’t do it.',
-    );
+    throw new HttpError(403, 'other_site', 'Carrel blocked a request from another website.');
 }
 
 function checkRole(needs: Needs, user: Pick<Person, 'role'>) {
   if (needs.who === 'owner' && user.role !== 'owner')
-    throw forbidden('Only the person who runs this server can do this.');
+    throw forbidden('Only the admin can do this.');
 }
 
 function checkToken(needs: Needs, who: TokenIdentity) {
   if (needs.token === 'never') throw forbidden('Access tokens can’t do this. Use the Carrel app.');
   if (needs.token === 'write' && who.scope !== 'write')
-    throw forbidden('This access token can only read. Make one that can also change things.');
+    throw forbidden('This access token is Read only. Create one with Full access.');
 }
 
 /**
@@ -170,11 +166,7 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
         needs.link &&
         (await checkLink(app, linkKey, needs.link, linkResource(pattern, c.req.path)));
       if (!who)
-        throw new HttpError(
-          401,
-          'bad_link',
-          'This link has expired or isn’t valid. Get a new one.',
-        );
+        throw new HttpError(401, 'bad_link', 'This link is invalid or expired. Get a new one.');
       if (who.token) {
         c.set('accessToken', who.token);
         return go(who.user, { kind: 'token', id: who.token.tokenId });
@@ -198,15 +190,15 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
       const who = await checkAccessToken(app, token);
       if (!who) {
         if (!badTokens.hit(callerKey(app, c)))
-          throw new HttpError(429, 'rate_limited', 'Too many attempts. Wait a minute.');
-        throw unauthorized('This access token isn’t valid. It may have been revoked.');
+          throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 1 minute and try again.');
+        throw unauthorized('This access token is invalid or revoked.');
       }
       checkToken(needs, who);
       c.set('accessToken', who);
       return go(who.user, { kind: 'token', id: who.tokenId });
     }
     const session = await checkSession(app, token);
-    if (!session) throw unauthorized('Your session has ended. Sign in again.');
+    if (!session) throw unauthorized('You’re signed out. Sign in again.');
     inUse.saw(callerKey(app, c));
     c.set('sessionId', session.sessionId);
     c.set('token', token);
@@ -235,7 +227,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
   const tryCode = (c: Context) => {
     const key = callerKey(app, c);
     if (!wrongCodes.hit(key))
-      throw new HttpError(429, 'rate_limited', 'Too many tries. Wait a minute and try again.');
+      throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 1 minute and try again.');
     return { right: () => wrongCodes.undo(key) };
   };
   const cookie = (c: Context, name: string, value: string, path: string) =>
@@ -310,14 +302,14 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       onlyOwnPages(app, c);
       const tried = tryCode(c);
       const alreadySetUp = () =>
-        new HttpError(409, 'already_set_up', 'This server already has an owner.');
+        new HttpError(409, 'already_set_up', 'This server already has an admin.');
       if (!(await setupNeeded())) throw alreadySetUp();
       const body = c.req.valid('json');
       if (!sameCode(body.code, app.setupCode))
         throw new HttpError(
           400,
           'bad_setup_code',
-          'That isn’t the setup code. It’s in the server’s log, and starting the server again prints a new one.',
+          'Wrong setup code. Find it in the server’s log. To get a new one, restart the server.',
         );
       tried.right();
       const hash = await hashPassword(body.password);
@@ -393,11 +385,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       // A family may all have the same network address. A signed browser cookie
       // gives the owner's returning browser its own limit, still five tries a minute.
       if (!loginLimiter.hit(browser && u.role === 'owner' ? `browser:${browser}` : place)) {
-        throw new HttpError(
-          429,
-          'rate_limited',
-          'Too many sign-in attempts. Wait a minute and try again.',
-        );
+        throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 1 minute and try again.');
       }
       // The same for an email without an account, so the answer doesn't tell which ones have one.
       const counter = browser
@@ -409,7 +397,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
         throw new HttpError(
           429,
           'too_many_failures',
-          'Too many failed sign-ins for this account. Wait 15 minutes, or use a browser you’ve signed in with before.',
+          'Too many failed sign-ins. Wait 15 minutes, or use a browser where you signed in before.',
         );
       }
       const ok = u
@@ -421,7 +409,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       if (!u || !token) {
         // Not the email: people type their password there by mistake.
         log.warn('failed sign-in', { address });
-        throw new HttpError(401, 'invalid_credentials', 'That email and password don’t match.');
+        throw new HttpError(401, 'invalid_credentials', 'Wrong email or password.');
       }
       failures.undo(counter);
       return c.json(signedIn(c, device, token, u), 200);

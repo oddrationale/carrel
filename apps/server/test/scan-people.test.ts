@@ -182,7 +182,7 @@ describe('a scan', () => {
     expect(await looks(ahab)).toEqual([]);
     expect((await looks(starbuck)).sort()).toEqual([
       'The Grey Northern Ocean: Two copies of this ebook',
-      'bad.epub: Couldn’t open this file',
+      'bad.epub: Can’t open this file',
     ]);
   });
 

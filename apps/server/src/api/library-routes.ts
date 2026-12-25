@@ -720,7 +720,7 @@ export function libraryRoutes() {
       const id = c.req.param('id');
       const version = DerivedItemQuery.safeParse(c.req.query());
       if (!IdParam.safeParse({ id }).success || !version.success)
-        return c.json({ error: { code: 'not_found', message: 'That item wasn’t found.' } }, 404);
+        return c.json({ error: { code: 'not_found', message: 'Item not found.' } }, 404);
       const out = await derivedContent(ctxOf(c), id, version.data.version);
       const disposition = `inline; filename*=UTF-8''${encodeURIComponent(out.name)}`;
       if ('body' in out)

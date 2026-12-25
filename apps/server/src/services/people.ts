@@ -106,7 +106,7 @@ async function lockPerson(tx: postgres.TransactionSql, id: string) {
   const [u] = await tx<{ role: Role; removed_at: Date | null }[]>`
     select role, removed_at
     from users where id = ${id}::uuid for update`;
-  if (!u) throw notFound('Nobody here has that id.');
+  if (!u) throw notFound('Person not found.');
   return u;
 }
 
@@ -114,11 +114,7 @@ export async function removePerson(ctx: PersonCtx, id: string): Promise<void> {
   checkRunsServer(ctx);
   await ctx.sql.begin(async (tx) => {
     const u = await lockPerson(tx, id);
-    if (u.role === 'owner')
-      throw conflict(
-        'Whoever runs the server can’t be removed: someone has to look after it.',
-        'runs_server',
-      );
+    if (u.role === 'owner') throw conflict('The admin can’t be removed.', 'runs_server');
     if (u.removed_at) return;
     await tx`update users set removed_at = clock_timestamp() where id = ${id}::uuid`;
     await signOutEverywhere(tx, id);
@@ -142,7 +138,10 @@ export async function bringBack(ctx: PersonCtx, id: string): Promise<void> {
     const [kept] = await tx`select 1 from users where id=${id}::uuid and deleting_at is null
       and removed_at > clock_timestamp() - ${retention(tx)}`;
     if (!kept)
-      throw conflict(`That was more than ${KEPT_DAYS} days ago, so it’s too late.`, 'too_late');
+      throw conflict(
+        `This person was removed more than ${KEPT_DAYS} days ago and can’t be restored.`,
+        'too_late',
+      );
     // (Nothing can have been added since. If something was, it doesn't come to life now.)
     await signOutEverywhere(tx, id);
     // The trash didn't get older meanwhile: its books have as many days left as they had.

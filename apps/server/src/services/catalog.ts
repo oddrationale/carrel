@@ -153,17 +153,17 @@ export async function deleteBook(
     await expected?.first?.(tx);
     const book = (await lockBooks(tx, id)).get(id);
     // (It may have been restored just now.)
-    if (!book?.deleted_at) throw notFound('That book isn’t in the trash.');
+    if (!book?.deleted_at) throw notFound('This book is not in the trash.');
     if (expected) {
       if (
         expected.ownerId !== book.owner_id ||
         (expected.before && book.deleted_at >= expected.before)
       )
-        throw notFound('That book isn’t in the trash.');
+        throw notFound('This book is not in the trash.');
       if (expected.before) {
         const [here] =
           await tx`select 1 from users where id = ${book.owner_id}::uuid and removed_at is null for share`;
-        if (!here) throw notFound('That book isn’t in the trash.');
+        if (!here) throw notFound('This book is not in the trash.');
       }
       await expected.check?.(tx);
     }
@@ -368,7 +368,7 @@ async function putOn(now: PersonCtx, shelfId: string, bookIds: string[]) {
     const book = await holdBook(now, id);
     if (shelf.shared && !book.shared)
       throw conflict(
-        `“${inQuotes(book.title)}” isn’t shared, so it can’t go on a shelf that everyone sees. Share the book first, or put it on a shelf of your own.`,
+        `“${inQuotes(book.title)}” is not shared. Share it first, or add it to one of your own shelves.`,
         'not_shared',
       );
   }
@@ -457,7 +457,7 @@ export async function resolveNeedsLook(
     select * from needs_look n where n.id = ${id}::uuid and ${ownNeedsLook(ctx, 'n')}`;
   if (!n) throw notFound('Item not found.');
   if (n.kind === 'unreadable' || n.kind === 'missing_details') {
-    if (action === 'merge') throw badRequest('This item cannot be merged.');
+    if (action === 'merge') throw badRequest('This item can’t be merged.');
   }
   if (action === 'merge') {
     if (n.kind === 'uncertain_match') {
@@ -470,7 +470,7 @@ export async function resolveNeedsLook(
           const [open] = await now.sql`
             select 1 from needs_look n where n.id = ${id}::uuid and n.status = 'open'
               and n.edition_id = ${n.edition_id}::uuid and ${ownNeedsLook(now, 'n')} for update`;
-          if (!open) throw conflict('This was settled already.', 'settled');
+          if (!open) throw conflict('Already resolved.', 'settled');
         });
     }
     await sql`update needs_look set status = 'resolved', resolved_at = now() where id = ${id}::uuid`;

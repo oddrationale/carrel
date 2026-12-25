@@ -99,7 +99,7 @@ export async function backupFile(
   const row = await getBackup(ctx, id);
   if (!row || row.status !== 'done' || !row.file_name) throw notFound('Backup not found.');
   const abs = path.join(ctx.config.backupDir, path.basename(row.file_name));
-  if (!existsSync(abs)) throw notFound('This backup’s file is no longer on the server.');
+  if (!existsSync(abs)) throw notFound('The backup file is no longer on the server.');
   return { abs, name: row.file_name };
 }
 

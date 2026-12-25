@@ -345,8 +345,8 @@ describe('a file on someone else’s book', () => {
         expect(await ask(as, added.draft).catch(String)).toBe(gone);
     }
     for (const as of [asOther, asThird]) await refused(hiding(as, added.audio), /^403 /);
-    // What came with the book goes with it: its owner can only hide it.
-    await refused(sharing(asOwner, library.ebook), /^400 .*came with the book/);
+    // What shared when you share the book goes with it: its owner can only hide it.
+    await refused(sharing(asOwner, library.ebook), /^400 .*shared when you share the book/);
     await refused(hiding(asThird, library.ebook), /^403 /);
     expect(await everyRow()).toEqual(rows);
   });
@@ -371,7 +371,7 @@ describe('a file on someone else’s book', () => {
       [true, [file, stop]],
     ] as const) {
       const done = await inTurn(...work);
-      if (!first) expect(String(done[1])).toMatch(/400 .*came with the book/);
+      if (!first) expect(String(done[1])).toMatch(/400 .*shared when you share the book/);
       expect(await titles(asThird)).toEqual([]);
       expect(await ctx.sql`select 1 from editions where shared_at is not null`).toHaveLength(0);
       await inOnePiece();
@@ -552,7 +552,7 @@ describe('agents', () => {
     await set(owner, added.audio, true);
     expect(await sees(asThird, added.audio)).toBe(true);
 
-    // What came with the book, a file that isn't shown to them, and a reader who added nothing.
+    // What shared when you share the book, a file that isn't shown to them, and a reader who added nothing.
     expect(await set(owner, library.extra, true)).toBe('It’s like that already.');
     await refused(set(owner, added.draft, true), /Edition not found/);
     await refused(set(third, added.audio, false), /can’t change who sees this file/);

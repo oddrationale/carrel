@@ -371,7 +371,7 @@ async function changeWhoSees<E extends SetEditionSharingEffects | SetEditionHidd
 /** What came with a book goes with it: only a file that someone added is shared by itself. */
 async function checkAdded(ctx: PersonCtx, id: string): Promise<void> {
   const [e] = await ctx.sql`select 1 from editions where id = ${id}::uuid and added_by is not null`;
-  if (!e) throw badRequest('This came with the book, so it’s shared when the book is.');
+  if (!e) throw badRequest('This file is shared when you share the book.');
 }
 
 /**
@@ -382,7 +382,7 @@ async function checkCanBeHidden(ctx: PersonCtx, id: string, hide: boolean): Prom
   const [e] = await ctx.sql`
     select 1 from editions e join books b on b.id = e.book_id where e.id = ${id}::uuid
       and (e.added_by is not null or b.shared_at is not null or (${!hide} and e.hidden_at is not null))`;
-  if (!e) throw badRequest('Only you see this book, so nobody else sees its files.');
+  if (!e) throw badRequest('This book is private. Share the book first.');
 }
 
 const editionOf = (
@@ -437,7 +437,7 @@ export async function hideEdition(
       await checkCanBeHidden(now, id, on);
       if (on && (await takesFromOthers(now, id, 'hidden')))
         throw conflict(
-          'This is the only file others can open in this book. Stop sharing the book instead, or show another file first.',
+          'This is the only file that others can open. Stop sharing the book first, or share another file.',
           'last_shared',
         );
       stays = !on && (await takesFromOthers(now, id, 'hidden_again'));
@@ -519,13 +519,10 @@ export const shareDerived = (
     input: { shared: on },
     effects: async (now, book, item) => {
       if (!shareable(item.kind))
-        throw badRequest('A transcript or read-along is shared with its files, not by itself.');
+        throw badRequest('Transcripts and read-alongs are shared with their files.');
       await changeDerived(now, id);
       const onShared = !!(book.shared || book.sharedBy);
-      if (on && !onShared)
-        throw badRequest(
-          'Only you see this book, so nobody else would see this. Share the book first.',
-        );
+      if (on && !onShared) throw badRequest('This book is private. Share the book first.');
       return {
         operation: 'setDerivedSharing',
         book: namedBook(book),

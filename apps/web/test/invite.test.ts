@@ -50,7 +50,12 @@ async function openInvitation({
       return code === refusedCode
         ? answer(route, {
             status: 400,
-            json: { error: { code: 'bad_code', message: 'That invitation doesn’t work.' } },
+            json: {
+              error: {
+                code: 'bad_code',
+                message: 'This invitation is wrong, used, deleted or expired.',
+              },
+            },
           })
         : answer(route, { json: details });
     }
@@ -98,7 +103,10 @@ test('a new link replaces the pending code and a refused code is forgotten on re
     await page.waitForURL(url);
     await page.reload();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await page.getByRole('alert').getByText('That invitation doesn’t work.').waitFor();
+    await page
+      .getByRole('alert')
+      .getByText('This invitation is wrong, used, deleted or expired.')
+      .waitFor();
     expect(looked).toEqual([second]);
     const code = page.getByLabel('Invitation code');
     expect(await code.inputValue()).toBe(second);
@@ -120,7 +128,10 @@ test('a mistyped code stays in the field so it can be corrected', async () => {
     const next = page.getByRole('button', { name: 'Continue', exact: true });
     await code.fill(typo);
     await next.click();
-    await page.getByRole('alert').getByText('That invitation doesn’t work.').waitFor();
+    await page
+      .getByRole('alert')
+      .getByText('This invitation is wrong, used, deleted or expired.')
+      .waitFor();
     expect(await code.inputValue()).toBe(typo);
     expect(await page.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
 

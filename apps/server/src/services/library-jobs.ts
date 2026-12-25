@@ -118,7 +118,7 @@ async function queueJob(
     // Count and insert under the same lock. Removal takes it before cancelling queued work.
     const [here] =
       await tx`select 1 from users where id=${ctx.viewer.userId}::uuid and removed_at is null for update`;
-    if (!here) throw new HttpError(410, 'gone', 'The person who asked for this is gone.');
+    if (!here) throw new HttpError(410, 'gone', 'The person who started this was removed.');
     if (ctx.viewer.role !== 'owner') {
       const [n] = await tx<{ waiting: number }[]>`
       select count(*)::int as waiting from jobs j where j.kind = 'import' and j.status = 'queued' and ${ownJob(ctx, 'j')}`;
@@ -126,7 +126,7 @@ async function queueJob(
         throw new HttpError(
           429,
           'too_many_jobs',
-          `${MOST_WAITING} of your files are waiting to be added. Wait until some are done.`,
+          `${MOST_WAITING} of your files are still being added. Wait until some are done.`,
         );
     }
     const [job] = await tx<{ id: string }[]>`
@@ -157,7 +157,7 @@ async function sendJob(app: AppCtx, jobId: string): Promise<void> {
 /** The person a job runs for: whoever asked, as they are now. */
 async function whoAsked(app: AppCtx, userId: string | null): Promise<PersonCtx> {
   const person = userId && (await personById(app, userId));
-  if (!person) throw new HttpError(410, 'gone', 'The person who asked for this is gone.');
+  if (!person) throw new HttpError(410, 'gone', 'The person who started this was removed.');
   return forPerson(app, person, { kind: 'server', task: 'job' });
 }
 
@@ -201,7 +201,8 @@ export async function runLibraryJob(ctx: SystemCtx, jobId: string): Promise<void
         jobId,
         error: e instanceof Error ? (e.stack ?? e.message) : String(e),
       });
-    const message = e instanceof HttpError ? e.message : 'Something went wrong on the server.';
+    const message =
+      e instanceof HttpError ? e.message : 'Something went wrong on the server. Try again.';
     await sql`update jobs set status = 'failed', error = ${message}, finished_at = now() where id = ${jobId}::uuid`;
   }
   await announceJob(ctx, jobId);
@@ -214,7 +215,7 @@ const MAX_TRIES = 2;
 export async function resumeLibraryJobs(ctx: SystemCtx): Promise<void> {
   const failed = await ctx.sql<{ id: string }[]>`
     update jobs set status = 'failed', finished_at = now(),
-      error = 'Carrel stopped twice while adding this, so it won’t try again. The file may be damaged.'
+      error = 'Can’t add this file. It may be damaged.'
     where kind = 'import' and status = 'running' and (payload->>'tries')::int >= ${MAX_TRIES} returning id`;
   for (const r of failed) {
     log.warn('gave up on a library job that stopped the worker twice', { jobId: r.id });
@@ -248,14 +249,14 @@ export async function stopLibraryJob(
   if (!before) throw notFound('Job not found.');
   if (['done', 'failed', 'cancelled'].includes(before.status))
     return { job: before, stopped: false };
-  if (before.kind !== 'import') throw badRequest('This job can’t be stopped.', 'not_cancellable');
+  if (before.kind !== 'import') throw badRequest('This can’t be stopped.', 'not_cancellable');
   const rows = await ctx.sql`
     update jobs set status = 'cancelled', finished_at = now()
     where id = ${jobId}::uuid and kind = 'import' and status = 'queued' returning id`;
   const job = await seeJob(ctx, jobId);
   if (!job) throw notFound('Job not found.');
   if (!rows.length && job.status === 'running')
-    throw conflict('This job is already being finished and can’t be stopped.', 'too_late');
+    throw conflict('This is almost done and can’t be stopped.', 'too_late');
   if (rows.length) void announceJob(ctx, jobId);
   return { job, stopped: rows.length > 0 };
 }

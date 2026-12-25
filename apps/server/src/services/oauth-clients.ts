@@ -47,7 +47,7 @@ const cache = new Map<string, { at: number; client: OAuthClient }>();
 export async function oauthClient(id: string): Promise<OAuthClient> {
   if (id.length > 300 || !CLIENT_ID.test(id))
     throw badRequest(
-      'Carrel doesn’t know this app. Claude, ChatGPT, Claude Code and Codex can sign in; other agents can use an access token (Settings, Connections).',
+      'Only Claude, ChatGPT, Claude Code and Codex can sign in. For other agents, create an access token in Settings → Connections.',
       'unknown_client',
     );
   const hit = cache.get(id);
@@ -59,8 +59,7 @@ export async function oauthClient(id: string): Promise<OAuthClient> {
     log.warn('could not read an app’s OAuth metadata', { client: id, error: String(e) });
     if (hit) return hit.client;
     const known = Object.hasOwn(KNOWN, id) ? KNOWN[id] : undefined;
-    if (!known)
-      throw badRequest('Carrel couldn’t check who this app is. Try again.', 'client_unavailable');
+    if (!known) throw badRequest('Can’t check which app this is. Try again.', 'client_unavailable');
     return parse(id, { client_id: id, ...known });
   }
   if (cache.size >= 100) cache.clear();

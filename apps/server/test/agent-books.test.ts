@@ -153,14 +153,14 @@ describe('the trash', () => {
       { restore: true },
       'null',
       /Restored 2 books/,
-      /“Lost[^\n]*: That book isn’t in the trash/,
+      /“Lost[^\n]*: This book is not in the trash/,
     ],
     [
       'delete_for_good',
       { what: 'books' },
       'null',
       /Permanently deleted 2 books/,
-      /“Lost[^\n]*: That book isn’t in the/,
+      /“Lost[^\n]*: This book is not in the/,
     ],
   ])('%s %j counts only what it did itself', async (tool, how, meanwhile, summary, left) => {
     const inTrash = meanwhile === 'null';

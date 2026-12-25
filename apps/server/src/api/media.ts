@@ -78,7 +78,11 @@ export function mediaRoutes(app: AppCtx) {
       } catch (e) {
         if (e instanceof HttpError || c.req.raw.signal.aborted) throw e;
         log.warn('the storage bucket did not send a file', { fileId: id, error: String(e) });
-        throw new HttpError(502, 'storage_error', 'The storage bucket didn’t send this file.');
+        throw new HttpError(
+          502,
+          'storage_error',
+          'Can’t get this file from the storage bucket. Try again.',
+        );
       }
     },
   );

@@ -90,17 +90,17 @@ async function readRequest(
   app: AppCtx,
   request: string,
 ): Promise<AuthRequest | { redirectTo: string }> {
-  if (!oauthAvailable(app)) throw badRequest('Signing in from apps needs an https address.');
+  if (!oauthAvailable(app)) throw badRequest('To connect apps, the server needs an https address.');
   const q = new URLSearchParams(Buffer.from(request, 'base64url').toString('utf8'));
   const names = [...q.keys()];
   const repeated = names.find((k, i) => k !== 'resource' && names.indexOf(k) !== i);
-  if (repeated) throw badRequest('This request isn’t valid. Start again from the app.');
+  if (repeated) throw badRequest('This request is invalid. Start again from the app.');
 
   const client = await oauthClient(q.get('client_id') ?? '');
   const redirectUri = q.get('redirect_uri') ?? '';
   if (!redirectAllowed(client, redirectUri))
     throw badRequest(
-      `${client.name} asked to be answered at an address it doesn’t list, so Carrel stopped here.`,
+      `Carrel blocked this request. ${client.name} used an unknown return address.`,
       'bad_redirect',
     );
 
@@ -161,7 +161,7 @@ export async function decideRequest(
         error_description: 'The user said no.',
       }),
     };
-  if (!d.scope || !r.scopes.includes(d.scope)) throw badRequest('Choose what the app can do.');
+  if (!d.scope || !r.scopes.includes(d.scope)) throw badRequest('Choose Read only or Full access.');
   const [n] = await ctx.sql<{ n: number }[]>`
     select count(*)::int as n from access_tokens where user_id = ${ctx.viewer.userId}::uuid`;
   if ((n?.n ?? 0) >= MAX_TOKENS)
@@ -255,7 +255,7 @@ async function exchangeCode(app: AppCtx, f: URLSearchParams): Promise<TokenAnswe
   // Used twice: somebody else has it, so whatever it made ends too. (Outside the transaction, which
   // holds the code's row: revoking locks the two the other way round.)
   if (copied) await app.sql`delete from access_tokens where id = ${copied}::uuid`;
-  if (!made) throw new OAuthProblem('invalid_grant', 'This code isn’t valid. Connect again.');
+  if (!made) throw new OAuthProblem('invalid_grant', 'This code is invalid. Connect again.');
   return made;
 }
 

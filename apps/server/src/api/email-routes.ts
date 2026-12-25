@@ -112,12 +112,10 @@ export function emailRoutes(
       const by = askedBy(c, email, person?.id);
       const returningOwner = person?.owner && by.key.startsWith('browser:');
       if (!asksFrom.hit(returningOwner ? by.key : callerKey(app, c)))
-        throw tooMany('Too many emails asked for from here. Wait a while and try again.');
+        throw tooMany('Too many emails. Try again later.');
       if (!(by.known ? asksByKnown : asksByStrangers).hit(by.key)) {
         log.warn('email not sent: enough to this address for now');
-        throw tooMany(
-          'That address has been sent enough emails for now. Use the newest one, or wait a while.',
-        );
+        throw tooMany('Too many emails to this address. Use the newest one, or try again later.');
       }
       const made = await makeEmailCode(app, {
         kind: 'email',
@@ -227,10 +225,10 @@ export function emailRoutes(
         throw new HttpError(
           403,
           'sign_in_again',
-          'To change your address, sign out here and in again first. That shows it’s you.',
+          'To change your address, sign out and sign in again first.',
         );
       if (!asksInApp.hit(userId))
-        throw tooMany('That’s enough emails for now. Use the newest one, or wait an hour.');
+        throw tooMany('Too many emails. Use the newest one, or wait 1 hour.');
       const made = await makeEmailCode(app, { kind: 'address', email, userId, request });
       await sendNow(
         email,

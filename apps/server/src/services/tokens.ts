@@ -84,7 +84,7 @@ export async function createAccessToken(
 export async function revokeAccessToken(ctx: PersonCtx, id: string): Promise<void> {
   const res = await ctx.sql`
     delete from access_tokens where id = ${id}::uuid and user_id = ${ctx.viewer.userId}::uuid`;
-  if (res.count === 0) throw notFound('That token wasn’t found.');
+  if (res.count === 0) throw notFound('Token not found.');
 }
 
 // ---------------------------------------------------------------------------- checking a token

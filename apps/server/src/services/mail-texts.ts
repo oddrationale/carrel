@@ -63,13 +63,13 @@ export const signInMail = (config: For, m: { code: string; link: string; minutes
   compose(config, {
     about: 'sign-in',
     subject: `Your Carrel verification code: ${m.code}`,
-    intro: 'Your Carrel verification code for signing in:',
+    intro: 'Your verification code to sign in to Carrel:',
     code: m.code,
-    what: 'Enter it where you typed your address, or open this link and press “Sign in”:',
+    what: 'Enter this code in Carrel, or use this link to sign in:',
     link: { label: 'Sign in to Carrel', url: m.link },
     notes: [
-      `Either works once, for ${m.minutes} minutes. Don’t pass them on.`,
-      'If you didn’t ask for this, you don’t have to do anything.',
+      `The code and the link work once, for ${m.minutes} minutes. Don’t share them.`,
+      'If you didn’t ask for this, ignore this email.',
     ],
   });
 
@@ -77,23 +77,23 @@ export const confirmMail = (config: For, m: { code: string; minutes: number }) =
   compose(config, {
     about: 'address',
     subject: `Carrel address verification code: ${m.code}`,
-    intro: 'Your verification code to confirm this address for Carrel:',
+    intro: 'Your verification code to confirm your email address:',
     code: m.code,
-    what: 'Enter it in Carrel, where you asked for this email.',
+    what: 'Enter this code in Carrel.',
     notes: [
-      `It works once, for ${m.minutes} minutes.`,
-      'If you didn’t ask for this, you don’t have to do anything.',
+      `The code works once, for ${m.minutes} minutes.`,
+      'If you didn’t ask for this, ignore this email.',
     ],
   });
 
 export const addressChangedMail = (config: For) =>
   compose(config, {
     about: 'address changed',
-    subject: 'Your address for Carrel was changed',
+    subject: 'Your Carrel email address was changed',
     intro:
-      'You now sign in to Carrel with another email address. This one doesn’t work for that any more, and gets no more email from Carrel.',
+      'You now sign in to Carrel with another email address. You can’t sign in with this one any more.',
     notes: [
-      'If that wasn’t you, someone else is using your account. Whoever runs the server can make you a one-time link; sign in with it, sign out your other devices and change the address back.',
+      'If you didn’t change it, someone else is using your account. Ask your admin for a sign-in link. Then sign out your other devices and change the address back.',
     ],
   });
 
@@ -102,12 +102,12 @@ export const invitationMail = (config: For, m: { code: string; link: string; day
     about: 'invitation',
     subject: 'Your invitation to Carrel',
     intro:
-      'You’re invited to Carrel, a place for your own ebooks and audiobooks. Open this link to make your account:',
-    link: { label: 'Accept the invitation', url: m.link },
+      'You’re invited to Carrel, a library for ebooks and audiobooks. Open this link to create your account:',
+    link: { label: 'Accept invitation', url: m.link },
     notes: [
-      `If the page asks for a code, it’s ${m.code}.`,
-      `The invitation works once, for ${m.days} days. It’s for you alone: whoever opens it first gets the account.`,
-      'If you don’t know who this is from, you don’t have to do anything.',
+      `If the page asks for a code, enter ${m.code}.`,
+      `The invitation works once, for ${m.days} days. Don’t share it.`,
+      'If you didn’t expect this, ignore this email.',
     ],
   });
 
@@ -116,24 +116,22 @@ export const invitedMail = (config: For, m: { code: string; minutes: number }) =
   compose(config, {
     about: 'address',
     subject: `Carrel address verification code: ${m.code}`,
-    intro:
-      'Someone is making an account at Carrel with this address. Your verification code to confirm that it’s you:',
+    intro: 'Your verification code to create a Carrel account with this address:',
     code: m.code,
-    what: 'Enter it on the page with your invitation.',
+    what: 'Enter this code on the invitation page.',
     notes: [
-      `It works once, for ${m.minutes} minutes.`,
-      'If that wasn’t you, you don’t have to do anything.',
+      `The code works once, for ${m.minutes} minutes.`,
+      'If you didn’t ask for this, ignore this email.',
     ],
   });
 
 export const helpMail = (config: For) =>
   compose(config, {
     about: 'sign-in link made',
-    subject: 'A sign-in link was made for your Carrel account',
+    subject: 'New sign-in link for your Carrel account',
     intro:
-      'Whoever runs your Carrel server has made a one-time link that signs in to your account, to pass on to you. It works for a day.',
+      'Your admin created a link that signs in to your Carrel account. It works once, for 24 hours.',
     notes: [
-      'If you asked for it, everything is fine.',
-      'If you didn’t, ask them about it, and look in Carrel under Settings, Devices for one that isn’t yours. You can sign it out there.',
+      'If you didn’t ask for it, tell your admin and check your devices in Settings → Devices and password.',
     ],
   });

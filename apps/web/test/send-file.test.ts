@@ -22,7 +22,7 @@ function serverWith({
   let requests = 0;
   const state = (id: string) => {
     const u = uploads.get(id);
-    if (!u) throw new ApiError(404, 'not_found', 'That upload wasn’t found.');
+    if (!u) throw new ApiError(404, 'not_found', 'Upload not found.');
     return {
       id,
       name: u.name,

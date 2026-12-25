@@ -68,6 +68,10 @@ const noPdfText = (text: string) =>
 const noSeenBy = (text: string) =>
   text.replace(/^Who can see it: .*\n/m, '').replace(/ · who can see it: .*$/gm, '');
 
+/** Errors in the short words they have now. */
+export const shorterErrors = (message: unknown) =>
+  message === 'That item wasn’t found.' ? 'Item not found.' : message;
+
 export const NEW_WORDS: Record<string, Reworded> = {
   // (Since there are shelves of the shared library, 0.10, it says whose these are.)
   'tool library_overview': {
@@ -109,7 +113,7 @@ export const NEW_WORDS: Record<string, Reworded> = {
     now: noPdfText,
   },
   'tool read_text': { old: shortAbove, now: noPdfText },
-  'tool get_notes': { old: shortAbove },
+  'tool get_notes': { old: each(shortAbove, (t) => String(shorterErrors(t))) },
   // It says of each card when it is due.
   'tool get_deck': {
     old: each(short, cards, more(/^“[^”]*”: ([\d,]+) cards?/)),

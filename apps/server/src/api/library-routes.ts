@@ -523,8 +523,8 @@ export function libraryRoutes() {
       'x-carrel': { effect: 'delete', idempotent: true },
       tags: ['sharing'],
       description:
-        'Let everyone on this server see books of yours, or keep them to yourself again. Highlights, ' +
-        'flashcards and places are never shared, and summaries and notes only one by one. When you stop, ' +
+        'Let everyone on this server see books of yours, or keep them to yourself again. ' +
+        'Flashcards and places are never shared, and summaries and notes only one by one. When you stop, ' +
         'whoever added files, notes or cards to a book ' +
         'goes on with those in a book of their own; sharing it again doesn’t bring them back. 404 or 403 when one ' +
         'of them isn’t yours, and then nothing changes. `failed` has those that couldn’t be changed just now. ' +

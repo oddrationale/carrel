@@ -19,7 +19,6 @@ import {
   Lock,
   Pencil,
   Plus,
-  Quote,
   RefreshCw,
   Trash2,
   Users,
@@ -591,37 +590,6 @@ function JumpPrompt({
         <X size={18} />
       </button>
     </div>
-  );
-}
-
-function NotesRow({ book }: { book: BookDetail }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        className="row -mx-4 !w-auto"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-      >
-        <span className="lead">
-          <Quote size={22} strokeWidth={1.75} />
-        </span>
-        <span className="grow !flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1">
-          <span className="text-body">Notes and highlights</span>
-          <WhoSees book={book} seen={ONLY_YOU} always />
-        </span>
-        <span className="trail">
-          None yet
-          <ChevronDown size={20} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
-        </span>
-      </button>
-      {open && (
-        <p className="mb-2 ml-10 rounded-[12px] bg-surface-2 px-4 py-3 text-caption text-text-muted">
-          Highlights and notes from this book will appear here.
-        </p>
-      )}
-    </>
   );
 }
 
@@ -1288,7 +1256,6 @@ function StudySection({ book }: { book: BookDetail }) {
             <ChevronRight size={20} />
           </span>
         </Link>
-        <NotesRow book={book} />
         {canChangeBook(book) && (
           <button
             type="button"

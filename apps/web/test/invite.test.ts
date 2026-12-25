@@ -68,7 +68,7 @@ async function openInvitation({
 test('the invitation is ready after a reload and is used only after confirmation', async () => {
   const { page, looked, accepted } = await openInvitation();
   try {
-    const code = page.getByLabel('Code from your invitation');
+    const code = page.getByLabel('Invitation code');
     await page.reload();
     const next = page.getByRole('button', { name: 'Continue', exact: true });
     await next.waitFor();
@@ -78,11 +78,11 @@ test('the invitation is ready after a reload and is used only after confirmation
     expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBeNull();
 
     await next.click();
-    await page.getByRole('heading', { name: 'Make your library' }).waitFor();
+    await page.getByRole('heading', { name: 'Create your account' }).waitFor();
     expect(looked).toEqual([first]);
     expect(accepted).toEqual([]);
-    await page.getByLabel('Choose a password').fill('fictional-password');
-    await page.getByRole('button', { name: 'Make my library' }).click();
+    await page.getByLabel('Password').fill('fictional-password');
+    await page.getByRole('button', { name: 'Create account' }).click();
     await page.waitForURL('**/welcome');
     expect(accepted).toEqual([first]);
     expect(await page.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
@@ -100,7 +100,7 @@ test('a new link replaces the pending code and a refused code is forgotten on re
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await page.getByRole('alert').getByText('That invitation doesn’t work.').waitFor();
     expect(looked).toEqual([second]);
-    const code = page.getByLabel('Code from your invitation');
+    const code = page.getByLabel('Invitation code');
     expect(await code.inputValue()).toBe(second);
     expect(await page.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
     await page.reload();
@@ -116,7 +116,7 @@ test('a mistyped code stays in the field so it can be corrected', async () => {
   const typo = 'ABCD-EFGH-JKMM';
   const { page, looked } = await openInvitation({ link: null, refusedCode: typo });
   try {
-    const code = page.getByLabel('Code from your invitation');
+    const code = page.getByLabel('Invitation code');
     const next = page.getByRole('button', { name: 'Continue', exact: true });
     await code.fill(typo);
     await next.click();
@@ -128,7 +128,7 @@ test('a mistyped code stays in the field so it can be corrected', async () => {
     await code.press('Backspace');
     await code.press('N');
     await next.click();
-    await page.getByRole('heading', { name: 'Make your library' }).waitFor();
+    await page.getByRole('heading', { name: 'Create your account' }).waitFor();
     expect(looked).toEqual([typo, first]);
   } finally {
     await page.close();

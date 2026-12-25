@@ -315,7 +315,7 @@ it('never shows or counts a private book, whatever is in the table', async () =>
   const client = await connectAs(owner.writeToken);
   const asked = await use(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf });
   expect(asked.text).toMatch(
-    /^Nothing was changed.*“For everyone” with 1 book is deleted. It goes for everyone/s,
+    /^Nothing was changed.*“For everyone” with 1 book is deleted. Everyone loses this shelf/s,
   );
   expect(await shows('other')).toEqual([library.book]);
   const said = await useAgreed(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf });

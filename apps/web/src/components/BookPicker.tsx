@@ -148,7 +148,7 @@ function Picker({ onClose, title, note, without, own, authors, busy, multiple, o
             <Spinner />
           </div>
         ) : all.isError ? (
-          <p className="px-6 pt-4 text-caption text-danger">Your books couldn’t be loaded.</p>
+          <p className="px-6 pt-4 text-caption text-danger">Can’t load your books.</p>
         ) : !groups.length ? (
           <p className="px-6 pt-4 text-caption text-text-muted">
             {q ? 'No books match.' : 'No other books.'}

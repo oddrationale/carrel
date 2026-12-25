@@ -48,7 +48,7 @@ export function ListenPage() {
     if (a.editionId !== editionId || at !== undefined) {
       audio
         .load(editionId, { autoplay: false, ...(at !== undefined ? { startMs: at } : {}) })
-        .catch((e) => setError(errorMessage(e, 'This audiobook couldn’t be loaded.')));
+        .catch((e) => setError(errorMessage(e, 'Can’t load this audiobook.')));
     }
   }, [editionId, at]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -89,7 +89,7 @@ export function ListenPage() {
   if (error) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
-        <p className="text-title">This audiobook couldn’t be loaded</p>
+        <p className="text-title">Can’t load this audiobook</p>
         <p className="muted">{error}</p>
         <Link to="/" search={{}} className="btn btn-primary">
           Go to Library
@@ -198,7 +198,7 @@ export function ListenPage() {
           {jump && (
             <div className="tonal-card flex items-center gap-2 py-2 pr-2 pl-4">
               <p className="min-w-0 flex-1 text-caption">
-                <span className="font-medium">You read further in the ebook</span>
+                <span className="font-medium">You’re further in the ebook</span>
                 <span className="text-text-muted"> · {jump.label}</span>
               </p>
               <button
@@ -355,11 +355,7 @@ export function ListenPage() {
           audio.setSleep(v);
           setSheet(null);
           if (v !== 'off')
-            say(
-              v === 'chapter'
-                ? 'Stopping at the end of this chapter.'
-                : `Stopping in ${v} minutes.`,
-            );
+            say(v === 'chapter' ? 'Stops at the end of this chapter.' : `Stops in ${v} minutes.`);
         }}
         onClose={() => setSheet(null)}
       />

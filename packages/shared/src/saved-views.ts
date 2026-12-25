@@ -29,11 +29,11 @@ export function goneFromView(
 ): string | undefined {
   const isGone = (id: string | undefined, all: readonly { id: string }[] | undefined) =>
     !!id && !!all && !all.some((x) => x.id === id);
-  if (isGone(shelf, known.shelves)) return 'The shelf this view looks at has been deleted.';
-  if (isGone(author, known.authors)) return 'There are no books by this view’s author any more.';
+  if (isGone(shelf, known.shelves)) return 'This view’s shelf was deleted.';
+  if (isGone(author, known.authors)) return 'This view’s author has no books now.';
   if (series && known.series && !known.series.some((s) => sameSeries(s.name, series)))
-    return 'There are no books in this view’s series any more.';
+    return 'This view’s series has no books now.';
   if (addedBy !== known.me && isGone(addedBy, known.people))
-    return 'The person this view looks for shares no books here any more.';
+    return 'This view’s person no longer shares books.';
   return undefined;
 }

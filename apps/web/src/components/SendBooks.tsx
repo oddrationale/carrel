@@ -48,11 +48,11 @@ export function SendBooks({ jobs }: { jobs: Job[] }) {
   return (
     <section aria-label="From this device" className="mt-4 flex flex-col gap-4">
       <p className="text-body">
-        Choose EPUBs, PDFs or audiobooks. Your files stay where they are; Carrel keeps a copy.
-        <span className="hidden pointer-fine:inline"> You can also drop them on this page.</span>
+        Choose EPUBs, PDFs or audiobooks
+        <span className="hidden pointer-fine:inline">, or drop them on this page</span>.
       </p>
       <p className="text-caption text-text-muted">
-        Audiobooks in several files: choose all the files of one book together, one book at a time.
+        If an audiobook has several files, choose them all together. Add one such book at a time.
       </p>
       <input
         ref={input}
@@ -76,7 +76,7 @@ export function SendBooks({ jobs }: { jobs: Job[] }) {
       </button>
       {others.length > 0 && (
         <p className="text-caption text-warning" role="alert">
-          Not a kind of file Carrel knows: {others.slice(0, 5).join(', ')}
+          File type not supported: {others.slice(0, 5).join(', ')}
           {others.length > 5 ? ` and ${others.length - 5} more` : ''}.
         </p>
       )}
@@ -99,15 +99,15 @@ export function SendBooks({ jobs }: { jobs: Job[] }) {
                 className="btn btn-sm btn-text"
                 onClick={() => clearSending(overJobs)}
               >
-                Clear the list
+                Clear list
               </button>
             )}
           </div>
           {busy && (
             <p className="text-caption text-text-muted">
               {isIOS
-                ? 'Keep Carrel open until they’re sent. Sending pauses when the screen locks or you open another app, and goes on when you come back.'
-                : 'Keep this page open until they’re sent. You can go on using Carrel meanwhile.'}
+                ? 'Keep Carrel open. Uploads pause when you leave the app or lock the screen.'
+                : 'Keep this tab open until the upload is done.'}
             </p>
           )}
         </>
@@ -127,14 +127,14 @@ function SendingRow({
   const added = s.state === 'added' || job?.status === 'done';
   const bookId = s.bookId ?? job?.bookId;
   const text = failed
-    ? (s.text ?? job?.error ?? 'It couldn’t be added.')
+    ? (s.text ?? job?.error ?? 'Can’t add this book.')
     : added
       ? (s.text ?? 'Added.')
       : s.state === 'waiting'
         ? 'Waiting'
         : s.state === 'sending'
-          ? `${s.offline ? 'Waiting for the connection' : 'Sending'} · ${Math.floor((s.fraction ?? 0) * 100)}%`
-          : (s.text ?? 'Adding it to your library…');
+          ? `${s.offline ? 'Waiting for connection' : 'Uploading'} · ${Math.floor((s.fraction ?? 0) * 100)}%`
+          : (s.text ?? 'Adding…');
   return (
     <li className="flex min-h-[72px] items-center gap-4 px-4 py-3">
       <span className="flex w-6 flex-none justify-center">
@@ -150,7 +150,7 @@ function SendingRow({
         <p className="truncate text-body">{s.name}</p>
         <p className={`text-caption ${failed ? 'text-warning' : 'text-text-muted'}`}>{text}</p>
         {s.state === 'sending' && (
-          <ProgressBar className="mt-2" fraction={s.fraction ?? 0} label={`Sending ${s.name}`} />
+          <ProgressBar className="mt-2" fraction={s.fraction ?? 0} label={`Uploading ${s.name}`} />
         )}
       </div>
       {s.again && (

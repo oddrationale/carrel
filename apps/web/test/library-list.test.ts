@@ -281,7 +281,7 @@ test('a view is saved, a taken name asks first, and it can be renamed and delete
     await dialog.getByRole('textbox', { name: 'Name' }).fill('to listen to');
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
     await dialog.getByText('You already have a view called that.').waitFor();
-    await dialog.getByRole('button', { name: 'Replace it' }).click();
+    await dialog.getByRole('button', { name: 'Replace' }).click();
     await page.getByRole('heading', { name: 'View: to listen to' }).waitFor();
     expect(sent.map((s) => s.body)).toEqual([
       { name: 'to listen to', filters: { has: 'audiobook' }, sort: 'title' },
@@ -305,7 +305,7 @@ test('a view is saved, a taken name asks first, and it can be renamed and delete
       .getByRole('dialog', { name: 'Delete this view?' })
       .getByRole('button', { name: 'Delete', exact: true })
       .click();
-    await page.getByText('Deleted the view “Listening”.').waitFor();
+    await page.getByText('Deleted “Listening”.').waitFor();
     expect(sent.at(-1)).toEqual({ how: 'delete', body: old.id });
     expect(where(page).get('saved')).toBeNull();
     expect(await nav.getByRole('link', { name: 'Listening' }).count()).toBe(0);
@@ -326,16 +326,16 @@ test('a view opens from under the libraries, and one of a shelf that is gone say
     await page.getByRole('button', { name: 'Remove filter: No audiobook' }).waitFor();
 
     await nav.getByRole('link', { name: 'Old shelf' }).click();
-    await page.getByText('The shelf this view looks at has been deleted.').waitFor();
+    await page.getByText('This view’s shelf was deleted.').waitFor();
     // Once is enough.
-    expect(await page.getByText('This shelf isn’t here').count()).toBe(0);
+    expect(await page.getByText('Shelf not found').count()).toBe(0);
     expect(where(page).get('saved')).toBe(gone.id);
     await page.getByRole('button', { name: 'Delete view', exact: true }).click();
     await page
       .getByRole('dialog', { name: 'Delete this view?' })
       .getByRole('button', { name: 'Delete', exact: true })
       .click();
-    await page.getByText('Deleted the view “Old shelf”.').waitFor();
+    await page.getByText('Deleted “Old shelf”.').waitFor();
     expect(sent).toEqual([{ how: 'delete', body: gone.id }]);
   } finally {
     await close();
@@ -417,10 +417,7 @@ test('a saved view keeps its order however it is opened', async () => {
     await page.goBack();
     await expect.poll(() => sort.inputValue()).toBe('opened');
     // Elsewhere, the order one had chosen there.
-    await nav
-      .getByRole('link', { name: /All books/ })
-      .first()
-      .click();
+    await page.getByRole('link', { name: 'All books' }).first().click();
     await expect.poll(() => sort.inputValue()).toBe('title');
   } finally {
     await close();
@@ -517,7 +514,7 @@ test('a shared book with files that only its owner sees says so in the list', as
       try {
         await rows(page, 4);
         const currents = page.getByTestId('book-row').filter({ hasText: 'Currents' });
-        expect(await currents.innerText()).toContain('1 file: only you see it');
+        expect(await currents.innerText()).toContain('1 file only you see');
         expect(await page.getByText('only you see').count()).toBe(1);
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
@@ -571,7 +568,7 @@ test('after books are shared, the list says nothing of who sees them until the s
     });
     await page.getByRole('button', { name: 'Select', exact: true }).click();
     await row('Anchors').click();
-    await page.getByRole('button', { name: 'Share with everyone here…' }).click();
+    await page.getByRole('button', { name: 'Share with everyone…' }).click();
     await page.getByTestId('sharing-yes').click();
     await page.getByRole('dialog').waitFor({ state: 'detached' });
     await expect.poll(() => row('Anchors').innerText()).not.toMatch(/Only you|Everyone/);

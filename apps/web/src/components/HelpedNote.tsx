@@ -27,15 +27,13 @@ export function HelpedNote() {
       <KeyRound size={22} strokeWidth={1.75} className="mt-0.5 flex-none" aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="text-body">
-          Whoever runs this server made a link that signs in to your account,{' '}
-          {ago(me.data.helpedAt)}.
+          Your admin made a sign-in link for your account {ago(me.data.helpedAt)}.
         </p>
         <p className="mt-1 text-caption">
-          If you asked for it, everything is fine. If you didn’t, ask them about it, and look for a
-          device that isn’t yours.
+          If you didn’t ask for it, tell your admin and check your devices.
         </p>
         <Link to="/settings/devices" className="btn btn-sm btn-text -ml-3">
-          Look at my devices
+          Check devices
         </Link>
       </div>
       <button
@@ -43,7 +41,7 @@ export function HelpedNote() {
         className="iconbtn -mt-2"
         onClick={() => seen.mutate()}
         disabled={seen.isPending}
-        aria-label="Close, and don’t show this again on this device"
+        aria-label="Dismiss"
       >
         <X size={20} />
       </button>

@@ -99,10 +99,10 @@ let now: AbortController | undefined;
 /** What went wrong, in the words of someone adding their own book. */
 function why(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === 'duplicate') return 'You have this one already.';
-    if (e.code === 'in_trash') return 'This one is in your trash. You can restore it there.';
+    if (e.code === 'duplicate') return 'This book is already in your library.';
+    if (e.code === 'in_trash') return 'This book is in the trash. You can restore it there.';
   }
-  return lostConnection(e) ? 'The connection didn’t come back.' : errorMessage(e);
+  return lostConnection(e) ? 'Connection lost. Try again.' : errorMessage(e);
 }
 const lostConnection = (e: unknown) =>
   e instanceof ApiError && (e.status === 0 || e.status === 408);
@@ -151,7 +151,7 @@ async function add(s: Sending, signal: AbortSignal): Promise<Partial<Sending>> {
         state: 'added',
         bookId: book!.id,
         text: book!.joined
-          ? `Added to ${book!.title}, which you have already.${book!.onlyYou ? ' Only you see the new file.' : ''}`
+          ? `Added to your book ${book!.title}.${book!.onlyYou ? ' Only you can see the new file.' : ''}`
           : `Added ${book!.title}.`,
       };
     } catch (e) {
@@ -160,10 +160,10 @@ async function add(s: Sending, signal: AbortSignal): Promise<Partial<Sending>> {
         throw new ApiError(
           400,
           'unsure',
-          'The connection was lost while this was being added. Look in your library in a moment, and send it again if it isn’t there.',
+          'Connection lost. Check if the book is in your library before you try again.',
         );
       if (!(e instanceof ApiError && e.code === 'too_many_jobs')) throw e;
-      change(s.id, { text: 'Waiting for the ones before it.' });
+      change(s.id, { text: 'Waiting' });
       await wait(15_000);
     }
   }

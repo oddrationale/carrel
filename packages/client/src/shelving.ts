@@ -4,7 +4,7 @@ import { ApiError, type CarrelClient } from './index.js';
 
 /** Of some that were chosen for a shared shelf: by the lists they aren't shared, but the server says they are. */
 export const sharedElsewhere = (n: number): string =>
-  n === 1 ? 'One of them is shared already.' : `${n} of them are shared already.`;
+  `${n} ${n === 1 ? 'is' : 'are'} already shared.`;
 
 /** Some went on, and then it failed. */
 class PartlyShelved extends Error {
@@ -74,7 +74,7 @@ export async function whyNotShelved(
     const gone = here ? bookIds.filter((id) => !ids.has(id)) : [];
     if (gone.length)
       return {
-        text: `${some}${gone.length === 1 ? 'One book isn’t' : `${gone.length} books aren’t`} in your library any more, so ${added ? 'the others weren’t' : 'nothing was'} added. Try again for the rest.`,
+        text: `${some}${gone.length === 1 ? '1 book is' : `${gone.length} books are`} no longer in your library. Try again to add the others.`,
         gone,
         notShared: false,
       };

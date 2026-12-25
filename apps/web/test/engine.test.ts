@@ -692,7 +692,7 @@ describe('a dropped stream', () => {
       error:
         status === 401
           ? 'Sign in again to keep listening.'
-          : 'This part of the audiobook couldn’t be played.',
+          : 'Can’t play this part of the audiobook.',
     });
   });
 

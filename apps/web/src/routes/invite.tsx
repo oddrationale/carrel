@@ -61,7 +61,7 @@ export function InvitePage() {
   async function look(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!code.trim()) return setError('Enter the code from your invitation.');
+    if (!code.trim()) return setError('Enter the invitation code.');
     setBusy(true);
     try {
       const details = await api.lookAtInvitation(code);
@@ -77,14 +77,11 @@ export function InvitePage() {
 
   if (draft) return <Accept draft={draft} onDraft={keep} onUseless={refused} />;
   return (
-    <AuthFrame
-      title="You’re invited to Carrel"
-      sub="A place for your own ebooks and audiobooks, in the browser and on your phone."
-    >
+    <AuthFrame title="You’re invited to Carrel" sub="Your ebooks and audiobooks, on any device.">
       <form className="flex flex-col gap-5" onSubmit={look} noValidate>
         {!(fromLink && !error) && (
           <div className="field">
-            <label htmlFor="code">Code from your invitation</label>
+            <label htmlFor="code">Invitation code</label>
             <input
               id="code"
               {...CODE_INPUT}
@@ -103,14 +100,14 @@ export function InvitePage() {
         )}
         <SignedInAs />
         <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
-          {busy ? 'One moment…' : 'Continue'}
+          {busy ? 'Loading…' : 'Continue'}
         </button>
         <Link
           to="/login"
           search={{ redirect: undefined }}
           className="btn btn-text -my-2 self-center"
         >
-          I have an account already
+          I have an account
         </Link>
       </form>
     </AuthFrame>
@@ -123,8 +120,7 @@ function SignedInAs() {
   if (!me.data?.user) return null;
   return (
     <p className="text-caption text-text-muted" data-testid="signed-in-as">
-      {me.data.user.name} is signed in in this browser. If you accept the invitation here, it’s your
-      account that is open afterwards.
+      Accepting this invitation signs out {me.data.user.name}.
     </p>
   );
 }
@@ -186,9 +182,8 @@ function Accept({
 
   function right(): boolean {
     const errs: typeof errors = {};
-    if (!name.trim()) errs.name = 'Add your name.';
-    if (!/^\S+@\S+\.\S+$/.test(address))
-      errs.email = 'Enter your email address, like you@example.com.';
+    if (!name.trim()) errs.name = 'Enter your name.';
+    if (!/^\S+@\S+\.\S+$/.test(address)) errs.email = 'Enter a valid email address.';
     if (details.password && password.length < 10) errs.password = 'Use at least 10 characters.';
     setErrors(errs);
     return !Object.keys(errs).length;
@@ -205,7 +200,7 @@ function Accept({
         ...(request ? { request } : {}),
       });
       edit({ request: made.request });
-      if (again) setNote('Another email is on its way.');
+      if (again) setNote('Email sent.');
     } catch (err) {
       await failed(err);
     } finally {
@@ -246,8 +241,7 @@ function Accept({
         title="Check your email"
         sub={
           <>
-            A code is on its way to <span className="break-words text-text">{address}</span>. It
-            shows that the address is yours.
+            We sent a code to <span className="break-words text-text">{address}</span>.
           </>
         }
       >
@@ -260,17 +254,17 @@ function Accept({
             // (After a reload the password has to be typed again: it isn't kept.)
             if (details.password && password.length < 10) return back();
             if (digits.replace(/\D/g, '').length !== 6)
-              return setErrors({ digits: 'Enter the 6 digits from the email.' });
+              return setErrors({ digits: 'Enter the 6-digit code.' });
             void accept();
           }}
         >
           <EmailCodeField value={digits} onChange={setDigits} error={errors.digits} />
           <p className="text-caption text-text-muted" role="status">
-            {note ?? 'It works for 15 minutes. If nothing arrives, look in your spam folder.'}
+            {note ?? 'The code works for 15 minutes. If it doesn’t arrive, check your spam folder.'}
           </p>
           {errors.form && <FormError>{errors.form}</FormError>}
           <button type="submit" className="btn btn-primary btn-block" disabled={!!busy}>
-            {busy === 'accept' ? 'Making your library…' : 'Make my library'}
+            {busy === 'accept' ? 'Creating account…' : 'Create account'}
           </button>
           <div className="-my-2 flex flex-col items-center">
             <button
@@ -279,10 +273,10 @@ function Accept({
               onClick={() => void sendEmail(true)}
               disabled={!!busy}
             >
-              {busy === 'email' ? 'Asking for it…' : 'Send another email'}
+              {busy === 'email' ? 'Sending…' : 'Send again'}
             </button>
             <button type="button" className="btn btn-text" onClick={back} disabled={!!busy}>
-              Go back
+              Back
             </button>
           </div>
         </form>
@@ -292,7 +286,7 @@ function Accept({
   const noWay = needsCode && !details.canSend;
   return (
     <AuthFrame
-      title="Make your library"
+      title="Create your account"
       sub={`On ${details.serverName === 'Carrel' ? location.host : details.serverName}`}
     >
       <form
@@ -322,7 +316,7 @@ function Accept({
           )}
         </div>
         <div className="field">
-          <label htmlFor="email">Your email address</label>
+          <label htmlFor="email">Email</label>
           <input
             id="email"
             className="input"
@@ -336,15 +330,12 @@ function Accept({
             aria-describedby="email-note"
           />
           <p id="email-note" className={errors.email ? 'err' : 'text-caption text-text-muted'}>
-            {errors.email ??
-              (needsCode && details.canSend
-                ? 'You sign in with it. A code goes there first.'
-                : 'You sign in with it.')}
+            {errors.email ?? 'You use this address to sign in.'}
           </p>
         </div>
         {details.password && (
           <div className="field">
-            <label htmlFor="password">Choose a password</label>
+            <label htmlFor="password">Password</label>
             <input
               id="password"
               className="input"
@@ -365,23 +356,19 @@ function Accept({
         )}
         <div className="rounded-[12px] bg-surface-2 px-4 py-3 text-caption" data-testid="who-sees">
           <p>
-            Your library is yours: nobody else here sees your books or notes in Carrel until you
-            share them, and never your places or cards. Books that others share show up in it too.
-          </p>
-          <p className="mt-2">
-            Whoever runs this server looks after its files and backups, though, and can reach
-            everything in them, yours too. Use it if you trust them with that.
+            Other people can’t see your books or notes until you share them. The admin of this
+            server can access all files and backups, including yours.
           </p>
         </div>
         {noWay && (
           <FormError>
-            This server can’t send email now, so it can’t check an address. Ask whoever invited you
-            to try again later, or for an invitation with your address in it.
+            This server can’t send email now, so it can’t confirm your address. Ask for an
+            invitation with your address in it.
           </FormError>
         )}
         {errors.form && <FormError>{errors.form}</FormError>}
         <button type="submit" className="btn btn-primary btn-block" disabled={!!busy || noWay}>
-          {busy ? 'One moment…' : needsCode ? 'Email me a code' : 'Make my library'}
+          {busy ? 'Loading…' : needsCode ? 'Email me a code' : 'Create account'}
         </button>
       </form>
     </AuthFrame>
@@ -391,35 +378,23 @@ function Accept({
 /** After accepting: getting Carrel onto one's own phone, in the way that works on it. */
 export function WelcomePage() {
   const me = useQuery(meQuery);
-  const home = useQuery({ queryKey: qk.home, queryFn: api.libraryHome });
+
   const android = /Android/.test(navigator.userAgent);
   return (
-    <AuthFrame
-      title={`Welcome, ${me.data?.user.name ?? 'you'}`}
-      sub={
-        !home.data
-          ? 'Your library is ready.'
-          : home.data.total
-            ? 'Your library is ready. Books that people here share are in it already.'
-            : 'Your library is ready. It’s empty for now.'
-      }
-    >
+    <AuthFrame title={me.data ? `Welcome, ${me.data.user.name}` : 'Welcome'}>
       <div className="flex flex-col gap-6" data-testid="welcome">
         {isIOS && !isStandalone ? (
           <>
             <section className="flex flex-col gap-3">
-              <h2 className="text-heading">Put Carrel on your home screen</h2>
-              <p className="text-caption text-text-muted">
-                It has its own icon then, and keeps playing when you leave it.
-              </p>
+              <h2 className="text-heading">Add Carrel to your home screen</h2>
+
               <InstallSteps />
             </section>
             <section className="flex flex-col gap-3">
-              <h2 className="text-heading">Sign in there</h2>
+              <h2 className="text-heading">Sign in</h2>
               <p className="text-body">
-                The icon opens Carrel apart from this browser, so it asks you to sign in once more.
-                Make a code here and copy it. Then open Carrel from its icon, choose “Use a one-time
-                code” and paste it.
+                Create a code here and copy it. Open Carrel from the new icon, choose “Use a
+                one-time code” and paste it.
               </p>
               <DeviceCode />
             </section>
@@ -429,53 +404,50 @@ export function WelcomePage() {
             <section className="flex flex-col items-start gap-3">
               <h2 className="text-heading">Get the Android app</h2>
               <p className="text-body">
-                On the download page, scroll to Assets and tap the file that ends in .apk. Open your
-                phone’s Files app, go to Downloads, and tap the file.
+                On the download page, open Assets and tap the file that ends in .apk. Then open the
+                file from your Downloads.
               </p>
               <a className="btn btn-sm" href={APP} target="_blank" rel="noreferrer">
-                <ExternalLink size={18} /> Go to the download
+                <ExternalLink size={18} /> Download page
               </a>
               <p className="text-body">
-                If Android asks for permission to install, tap Settings and turn on Allow from this
-                source. Go back and tap Install.
+                If Android blocks the install, tap Settings, turn on Allow from this source, then go
+                back and tap Install.
               </p>
             </section>
             <section className="flex flex-col gap-3">
-              <h2 className="text-heading">Sign in there</h2>
-              <p className="text-body">Open Carrel and paste this address into Server address.</p>
+              <h2 className="text-heading">Sign in</h2>
+              <p className="text-body">Open the app and enter this server address.</p>
               <Address />
               <p className="text-body">
-                Tap Continue, then come back to this page to make a code. In the app, choose “Use a
-                one-time code” and enter the code.
+                Tap Continue. Create a code here. In the app, choose “Use a one-time code” and enter
+                it.
               </p>
               <DeviceCode />
             </section>
-            <p className="text-caption text-text-muted">
-              You can also read and listen in this browser.
-            </p>
           </>
         ) : (
           <section className="flex flex-col gap-3">
             <h2 className="text-heading">On your phone</h2>
             <p className="text-body">
-              On an iPhone or iPad, open this address in Safari. On Android, there is{' '}
+              On iPhone or iPad, open this address in Safari. On Android,{' '}
               <a className="text-primary underline" href={APP} target="_blank" rel="noreferrer">
-                an app
+                get the app
               </a>
-              , or use the browser.
+              .
             </p>
             <Address />
             <p className="text-body">
-              To sign in there, choose “Use a one-time code” and enter one that you make here.
+              To sign in, choose “Use a one-time code” and enter a code from here.
             </p>
             <DeviceCode />
           </section>
         )}
         <p className="text-caption text-text-muted">
-          You find all this again in Settings, under Devices and password.
+          You can do this later in Settings → Devices and password.
         </p>
         <Link to="/" search={{}} className="btn btn-primary btn-block">
-          Open my library
+          Open library
         </Link>
       </div>
     </AuthFrame>

@@ -25,7 +25,7 @@ export function MovedSharing({
       {into.shared && (
         <label className="mt-2 flex min-h-10 cursor-pointer items-center gap-3 text-body text-text">
           <input type="checkbox" checked={share} onChange={(e) => onShare(e.target.checked)} />
-          Share {from.length > 1 ? 'them' : 'it'} with everyone here
+          Share with everyone
         </label>
       )}
     </>

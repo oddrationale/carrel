@@ -85,8 +85,8 @@ function TimeZoneRow({ zone, onChange }: { zone: string; onChange: (zone: string
       title="Time zone"
       sub={
         <>
-          Your study day starts at midnight in {timeZoneLabel(zone)}.
-          {here && ` This device is set to ${timeZoneLabel(here)}.`}
+          {timeZoneLabel(zone)}
+          {here && ` · This device: ${timeZoneLabel(here)}`}
         </>
       }
     >
@@ -96,7 +96,7 @@ function TimeZoneRow({ zone, onChange }: { zone: string; onChange: (zone: string
           className="btn btn-sm w-full sm:w-auto"
           onClick={() => onChange(here)}
         >
-          Use this device’s time zone
+          Use device time zone
         </button>
       )}
     </Row>
@@ -162,10 +162,10 @@ export function SettingsPage() {
     <div className="mx-auto flex max-w-[760px] flex-col gap-2">
       <h1 className="text-display">Settings</h1>
 
-      <Section title="Home server">
+      <Section title="Server">
         <Row
           icon={<Server size={22} strokeWidth={1.75} />}
-          title={status.data?.serverName || 'Your Carrel server'}
+          title={status.data?.serverName || 'Carrel'}
           sub={
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-2 w-2 rounded-full bg-[#2f9e6f]" aria-hidden />{' '}
@@ -209,7 +209,7 @@ export function SettingsPage() {
           </span>
           {needCount > 0 && (
             <span className="tag tag-warn">
-              {needCount} need{needCount === 1 ? 's' : ''} a look
+              {needCount} need{needCount === 1 ? 's' : ''} attention
             </span>
           )}
           <ChevronRight size={20} className="text-text-muted" />
@@ -251,14 +251,9 @@ export function SettingsPage() {
       </Section>
 
       <Section title="Study">
-        <Row
-          icon={<Layers size={22} strokeWidth={1.75} />}
-          title="New cards a day"
-          sub="Reviews of cards you’ve seen are never capped."
-          id="ncpd"
-        >
+        <Row icon={<Layers size={22} strokeWidth={1.75} />} title="New cards per day" id="ncpd">
           <Segmented<NewCardsPerDay>
-            label="New cards a day"
+            label="New cards per day"
             className="w-full sm:w-[220px]"
             value={s.newCardsPerDay}
             onChange={(v) => patch.mutate({ newCardsPerDay: v })}
@@ -278,7 +273,6 @@ export function SettingsPage() {
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-body text-text-muted">Export to Anki</p>
-            <p className="text-caption text-text-muted">Save cards as an .apkg file</p>
           </div>
           <span className="tag">Coming soon</span>
         </div>
@@ -304,11 +298,7 @@ export function SettingsPage() {
       </Section>
 
       <Section title="App">
-        <Row
-          icon={<Palette size={22} strokeWidth={1.75} />}
-          title="Appearance"
-          sub={s.theme === 'system' ? 'Follows your device' : undefined}
-        >
+        <Row icon={<Palette size={22} strokeWidth={1.75} />} title="Appearance">
           <Segmented<Theme>
             label="Appearance"
             className="w-full sm:w-[280px]"
@@ -325,11 +315,7 @@ export function SettingsPage() {
           />
         </Row>
         {canInstall && (
-          <Row
-            icon={<Smartphone size={22} strokeWidth={1.75} />}
-            title="Home screen"
-            sub="Give Carrel its own icon"
-          >
+          <Row icon={<Smartphone size={22} strokeWidth={1.75} />} title="Add to Home Screen">
             <button
               type="button"
               className="btn btn-sm"

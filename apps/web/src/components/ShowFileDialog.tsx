@@ -68,7 +68,7 @@ export function ShowFileDialog({
           <p role="alert">{errorMessage(preview.error)}</p>
         ) : (
           <p className="flex items-center gap-2 text-caption text-text-muted" role="status">
-            <Spinner className="!h-4 !w-4" label="" /> Checking who will see it…
+            <Spinner className="!h-4 !w-4" label="" /> Loading…
           </p>
         )}
       </div>

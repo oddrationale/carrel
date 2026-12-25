@@ -1,4 +1,4 @@
-import { othersKeep, type TrashItem } from '@carrel/client';
+import { OTHERS_KEEP, type TrashItem } from '@carrel/client';
 import { router } from 'expo-router';
 import { ActivityIndicator, Alert, FlatList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -47,7 +47,7 @@ export default function TrashScreen() {
         onPress: () =>
           Alert.alert(
             'Delete for good?',
-            `“${b.title}” and its places and flashcards are deleted, with Carrel’s copy on your server. This can’t be undone.${b.shared ? `\n\nYou shared it. ${othersKeep(1)}` : ''}`,
+            `“${b.title}” and its files, places, notes and cards are deleted. This can’t be undone.${b.shared ? `\n\nYou shared it. ${OTHERS_KEEP}` : ''}`,
             [
               { text: 'Keep it', style: 'cancel' },
               {
@@ -71,7 +71,7 @@ export default function TrashScreen() {
       'Empty the trash?',
       `${plural(items.length, 'book')} and their places and flashcards are deleted for good. This can’t be undone.${
         shared
-          ? `\n\n${shared === items.length ? 'You shared' : `You shared ${shared} of`} them. ${othersKeep(2)}`
+          ? `\n\n${shared === items.length ? 'You shared' : `You shared ${shared} of`} them. ${OTHERS_KEEP}`
           : ''
       }`,
       [

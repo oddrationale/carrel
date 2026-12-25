@@ -425,7 +425,7 @@ async function openPdf(bookUrl: string) {
     window.carrel.reader = pdf.reader;
     early.forEach(handle);
   } catch {
-    const message = 'The PDF reader couldn’t be loaded. Try again.';
+    const message = 'Can’t load the PDF reader. Try again.';
     showStatus(message);
     post({ type: 'error', message, problem: 'failed' });
   }

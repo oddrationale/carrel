@@ -343,7 +343,7 @@ const tests = {
     assert.ok(openings >= 3, `${openings} openings`);
     assert.ok(most <= 2, `${most} workers`);
     await t.waitFor(() => t.page.workers().length === 1, 'the old ones to go');
-    assert.equal(await t.page.getByText('can’t be shown').count(), 0);
+    assert.equal(await t.page.getByText('Can’t show page').count(), 0);
     assert.equal(await t.page.getByText('Waiting for the connection…').isVisible(), false);
     assert.equal((await t.msgs('error')).length, 0);
     await t.close();

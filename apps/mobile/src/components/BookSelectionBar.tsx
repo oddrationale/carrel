@@ -35,40 +35,29 @@ import { Text } from './Text';
 export function BookSelectionBar({
   total = 0,
   all,
-  allNote,
   shelf,
   bottom = 0,
 }: {
   total?: number;
   all?: (current: () => boolean) => Promise<readonly BookSummary[]>;
-  allNote?: string;
   shelf?: Shelf;
   bottom?: number;
 }) {
   const selection = useBookSelection();
   return selection?.state.active ? (
-    <ActiveBar
-      total={total}
-      all={all}
-      allNote={allNote}
-      shelf={shelf}
-      bottom={bottom}
-      selection={selection}
-    />
+    <ActiveBar total={total} all={all} shelf={shelf} bottom={bottom} selection={selection} />
   ) : null;
 }
 
 function ActiveBar({
   total,
   all,
-  allNote,
   shelf,
   bottom,
   selection,
 }: {
   total: number;
   all?: (current: () => boolean) => Promise<readonly BookSummary[]>;
-  allNote?: string;
   shelf?: Shelf;
   bottom: number;
   selection: NonNullable<ReturnType<typeof useBookSelection>>;
@@ -184,11 +173,6 @@ function ActiveBar({
       {away && (
         <Text variant="caption" muted className="px-2 pb-1">
           {NEEDS_CONNECTION}
-        </Text>
-      )}
-      {!!total && allNote && (
-        <Text variant="caption" muted className="px-2 pb-1">
-          {allNote}
         </Text>
       )}
       {destination ? (

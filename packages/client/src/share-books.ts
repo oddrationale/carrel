@@ -12,7 +12,7 @@ export type BooksShared = ManyShared & {
 
 /** After sharing some of them, or stopping, got no answer from Carrel. */
 export const BOOKS_NOT_KNOWN =
-  'Your server didn’t answer, so it isn’t known whether this was done. Check the connection, then try again.';
+  'The server didn’t answer. Your change may not be saved. Check your connection and try again.';
 
 /** Shares these books, or stops, however many they are. */
 export async function shareBooks(

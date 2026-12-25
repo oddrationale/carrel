@@ -60,10 +60,7 @@ export function ConnectionsPage() {
         </Link>
       </div>
       <h1 className="text-display">Connections</h1>
-      <p className="max-w-[60ch] text-body text-text-muted">
-        Let an AI agent you already use look things up in your library, make flashcards, write notes
-        and look after your books.
-      </p>
+      <p className="max-w-[60ch] text-body text-text-muted">Connect an AI agent to your library.</p>
 
       <section aria-labelledby="mcp-h">
         <h2 id="mcp-h" className="group-label">
@@ -98,7 +95,7 @@ export function ConnectionsPage() {
           ))}
           <div className="flex min-h-[72px] items-center gap-4 py-3 pr-3 pl-4">
             <p className="min-w-0 flex-1 text-caption text-text-muted">
-              For scripts, and for agents that can’t sign in.
+              For scripts and agents that can’t sign in.
             </p>
             <button
               type="button"
@@ -262,7 +259,7 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
     setMade(null);
   };
   const submit = () => {
-    if (!name.trim()) return setErr('Give the token a name.');
+    if (!name.trim()) return setErr('Enter a name.');
     setErr(null);
     create.mutate();
   };
@@ -272,7 +269,7 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
       <Dialog
         open={open}
         onClose={close}
-        title={`“${made.item.name}” is ready`}
+        title={`“${made.item.name}” created`}
         width={600}
         footer={
           <>
@@ -284,7 +281,7 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
         }
       >
         <div className="flex flex-col gap-3">
-          <p className="text-body">Copy the token now. Carrel can’t show it again.</p>
+          <p className="text-body">Copy the token now. You can’t see it again.</p>
           <div data-testid="token-secret">
             <CodeBox code={made.token} label="the token" />
           </div>
@@ -332,7 +329,7 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
           <input
             id="token-name"
             className="input"
-            placeholder="Script on my laptop"
+
             value={name}
             maxLength={100}
             autoComplete="off"
@@ -371,7 +368,7 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
         <>
           <span className="flex-1" />
           <button type="button" className="btn btn-primary" onClick={onClose} data-autofocus>
-            Keep it
+            Cancel
           </button>
           <button
             type="button"
@@ -386,8 +383,7 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
       }
     >
       <p className="text-body">
-        {app ? 'It loses' : 'Agents using it lose'} access right away. The cards and notes they made
-        stay.
+        {app ? 'It loses' : 'Agents that use it lose'} access immediately. Cards and notes stay.
       </p>
     </Dialog>
   );

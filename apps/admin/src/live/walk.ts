@@ -214,7 +214,7 @@ export async function plainPage(
 async function openReader(page: Page, base: string, editionId: string, query = '') {
   await page.goto(`${base}/read/${editionId}${query}`);
   const place = page.getByTestId('reader-footer').filter({ hasText: /% of book/ });
-  const failed = page.getByText('This book couldn’t be opened');
+  const failed = page.getByText(/Can’t open this book|This book couldn’t be opened/);
   await place.or(failed).first().waitFor({ timeout: 40_000 });
   must(!(await failed.isVisible()), 'The reader says the book couldn’t be opened.');
 }
@@ -313,11 +313,11 @@ export async function pdf(
 ): Promise<{ skip?: string; broken?: boolean }> {
   await page.goto(`${base}/read/${editionId}?href=${encodeURIComponent('#page=1')}`);
   const place = page.getByTestId('reader-footer').filter({ hasText: /^Page \d+ of \d+/ });
-  const failed = page.getByText('This book couldn’t be opened');
+  const failed = page.getByText(/Can’t open this book|This book couldn’t be opened/);
   await place.or(failed).first().waitFor({ timeout: 40_000 });
   if (await failed.isVisible()) {
     const why = (await failed.locator('..').innerText()).replace(/\s+/g, ' ');
-    if (/locked with a password/.test(why)) return { skip: 'is locked' };
+    if (/has a password|locked with a password/.test(why)) return { skip: 'is locked' };
     if (/damaged|more pages than/.test(why))
       return { skip: 'is damaged or too long', broken: true };
     throw new Error(`The reader says: ${why}`);

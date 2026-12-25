@@ -5,8 +5,8 @@ export const CHUNK = 64 * 1024;
 /** Fetched at once from both ends: the last bytes of a PDF say where everything is. */
 const FIRST = CHUNK * 2;
 const LAST = CHUNK * 2;
-export const DAMAGED = 'The file is damaged, or it isn’t really a PDF.';
-const WHOLE = 'It is a large file, and your server can’t send it in parts.';
+export const DAMAGED = 'The file is damaged or is not a PDF.';
+const WHOLE = 'This file is too large to open here.';
 const PAUSES = [500, 1500, 4000, 8000, 15_000];
 
 export class PdfError extends Error {
@@ -21,7 +21,7 @@ export class PdfError extends Error {
 }
 
 const signedOut = (cause?: unknown) =>
-  new PdfError('signed-out', 'You’re signed out. Sign in, then open the book again.', { cause });
+  new PdfError('signed-out', 'You’re signed out. Sign in and open the book again.', { cause });
 
 export interface SourceOptions {
   url: string;
@@ -162,7 +162,7 @@ export class PdfSource {
     void res.body?.cancel();
     if (res.status === 401 || res.status === 403) throw signedOut();
     if (res.status === 404 || res.status === 410)
-      throw new PdfError('missing', 'The file isn’t on the server any more.');
+      throw new PdfError('missing', 'The file is no longer on the server.');
     if (res.status === 416) throw new PdfError('damaged', DAMAGED);
     throw new Error(`HTTP ${res.status}`);
   }
@@ -177,7 +177,7 @@ export class PdfSource {
           this.#stop.signal.throwIfAborted();
           if (error instanceof PdfError) throw error;
           if (!this.patient && tries >= 3)
-            throw new PdfError('connection', 'The server couldn’t be reached.', { cause: error });
+            throw new PdfError('connection', 'Can’t reach the server.', { cause: error });
           if (tries >= 1) this.#setLate(me, true);
           await this.#pause(PAUSES[Math.min(tries, PAUSES.length - 1)]!);
         }

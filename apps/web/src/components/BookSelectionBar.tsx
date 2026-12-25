@@ -18,30 +18,28 @@ import { useSnack } from './Snackbar';
 export function BookSelectionBar({
   total = 0,
   all,
-  allNote,
   shelf,
 }: {
   total?: number;
   all?: (current: () => boolean) => Promise<BookSummary[]>;
-  allNote?: string;
+
   shelf?: Shelf;
 }) {
   const selection = useBookSelection();
   return selection?.state.active ? (
-    <ActiveBar total={total} all={all} allNote={allNote} shelf={shelf} selection={selection} />
+    <ActiveBar total={total} all={all} shelf={shelf} selection={selection} />
   ) : null;
 }
 
 function ActiveBar({
   total,
   all,
-  allNote,
   shelf,
   selection,
 }: {
   total: number;
   all?: (current: () => boolean) => Promise<BookSummary[]>;
-  allNote?: string;
+
   shelf?: Shelf;
   selection: NonNullable<ReturnType<typeof useBookSelection>>;
 }) {
@@ -87,7 +85,7 @@ function ActiveBar({
       const books = await all(current);
       if (current()) dispatch({ type: 'add', books });
     } catch (err) {
-      if (current()) say(errorMessage(err, 'Couldn’t select these books. Try again.'));
+      if (current()) say(errorMessage(err, 'Can’t select these books. Try again.'));
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -178,7 +176,7 @@ function ActiveBar({
             className="btn btn-sm"
             onClick={() => setAsk({ share: true, books: share.applicable, note: share.note })}
           >
-            Share with everyone here…
+            Share with everyone…
           </button>
         )}
         {!destination && canShare && stop.applicable.length > 0 && (
@@ -197,11 +195,8 @@ function ActiveBar({
         )}
         {!destination && canRemove && (
           <button type="button" className="btn btn-sm" onClick={() => setShelfAction('remove')}>
-            Take off shelf…
+            Remove from shelf…
           </button>
-        )}
-        {!!total && allNote && (
-          <p className="basis-full px-2 pb-1 text-caption text-text-muted">{allNote}</p>
         )}
       </aside>
       {listing && picked.length > 0 && (

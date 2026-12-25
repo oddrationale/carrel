@@ -234,8 +234,7 @@ describe('a shared shelf', () => {
     expect([...t.shelving.now.shared]).toEqual(['currents']);
     expect(t.gone).toEqual(['anchors']);
     expect(t.shelving.now).toMatchObject({
-      problem:
-        'One book isn’t in your library any more, so nothing was added. Try again for the rest.',
+      problem: '1 book is no longer in your library. Try again to add the others.',
       again: true,
     });
     await t.shelving.addReady();
@@ -266,7 +265,7 @@ describe('a shared shelf', () => {
     t.client.shareBooks.mockRejectedValueOnce(new TypeError('fetch failed'));
     await t.shelving.shareAndAdd();
     expect(t.sent).toEqual([]);
-    expect(t.shelving.now.problem).toMatch(/^Nothing was added to the shelf\. .*isn’t known/);
+    expect(t.shelving.now.problem).toMatch(/^Nothing was added to the shelf\. .*may not be saved/);
     expect(t.onDone).not.toHaveBeenCalled();
   });
 
@@ -346,7 +345,7 @@ describe('any shelf', () => {
     await t.shelving.addReady();
     expect(t.gone).toEqual(['breakers']);
     expect(t.shelving.now.problem).toBe(
-      'One book isn’t in your library any more, so nothing was added. Try again for the rest.',
+      '1 book is no longer in your library. Try again to add the others.',
     );
     await t.shelving.addReady();
     expect(t.sent).toEqual([{ to: 'mine', ids: ['anchors'] }]);

@@ -3,8 +3,8 @@
 /** Under the MCP address. `signIn`: agents can sign in with OAuth (needs an https address). */
 export const connectHint = (signIn: boolean) =>
   signIn
-    ? 'Add this address to Claude, ChatGPT, Claude Code or Codex as an MCP server. You’ll be asked to sign in here and choose what it can do.'
-    : 'Add this address to an agent as an MCP server, with an access token. Signing in instead needs an https address.';
+    ? 'Add this address to Claude, ChatGPT or another agent as an MCP server. Then sign in here.'
+    : 'Add this address to an agent as an MCP server, with an access token.';
 
 /** How a connection gets in: the app signed in, or it uses a token the owner made. */
 export const connectedBy = (kind: 'token' | 'app' | undefined) =>
@@ -22,14 +22,13 @@ export const scopeLabel = (scope: 'read' | 'write') =>
 export const scopeDetail = (scope: 'read' | 'write', runsServer: boolean) =>
   scope === 'write'
     ? [
-        'Look things up, add, change and delete books, notes and cards, and share books.',
-        runsServer &&
-          'You run this server, so also look for new files in its folders and make backups.',
-        'It’s told to ask you before it deletes or shares something. It can’t invite or remove people, connect other agents or change how you sign in.',
+        'Read, add, change, delete and share books, notes and cards.',
+        runsServer && 'Scan watched folders and make backups.',
+        'It is told to ask you before it deletes or shares. It can’t manage people, connections or sign-in.',
       ]
         .filter(Boolean)
         .join('\n')
-    : 'Look things up in your books, notes, shelves and cards. It can’t change anything.';
+    : 'Read your books, notes, shelves and cards. It can’t change anything.';
 
 /** Over the lines that some of the Recent changes keep after the first (TokenActivityItem.summary): what they list. */
 export const detailsLabel = (tool: string) =>

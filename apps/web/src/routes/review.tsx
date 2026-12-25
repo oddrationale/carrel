@@ -216,7 +216,7 @@ export function ReviewPage() {
         )}
         {phase === 'error' && (
           <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
-            <p className="text-heading">Couldn’t load your cards</p>
+            <p className="text-heading">Can’t load your cards</p>
             <p className="muted">{error}</p>
             <button type="button" className="btn btn-primary" onClick={() => void retry()}>
               Try again
@@ -356,11 +356,7 @@ function Done({
           You remembered {done!.firstTry} of {total} on the first try.
         </p>
       )}
-      {!sessionHad && (
-        <p className="text-body text-text-muted">
-          Nothing is due right now. Cards come back here when it’s time.
-        </p>
-      )}
+      {!sessionHad && <p className="text-body text-text-muted">No cards due.</p>}
       {done && done.again > 0 && (
         <p className="text-caption text-text-muted" data-testid="again-line">
           {plural(done.again, 'card')} to try again in 10 minutes.

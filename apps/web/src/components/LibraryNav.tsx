@@ -74,7 +74,7 @@ function NavGroup({
   onNavigate,
 }: {
   title: string;
-  /** With a row for all of its books */
+  /** Its name opens the library. Otherwise it only folds the shelves. */
   library?: 'mine' | 'shared';
   books?: number;
   shelves: Shelf[];
@@ -95,42 +95,59 @@ function NavGroup({
   const long = shelves.length > SHOWN + 1;
   // The shelf one is on shows, folded or past the first ones.
   const shown = shelves.filter((s, i) => current(s.id) || (!folded && (all || !long || i < SHOWN)));
+  const arrow = (
+    <ChevronDown
+      size={18}
+      className={`flex-none text-text-muted transition-transform ${folded ? '-rotate-90' : ''}`}
+      aria-hidden
+    />
+  );
   return (
     <div className="flex flex-col gap-1">
-      <h2>
-        <button
-          type="button"
-          className="nav-heading"
-          aria-expanded={!folded}
-          aria-controls={list}
-          onClick={onToggle}
-        >
-          <ChevronDown
-            size={18}
-            className={`flex-none text-text-muted transition-transform ${folded ? '-rotate-90' : ''}`}
-            aria-hidden
-          />
-          <span className="min-w-0 flex-1 truncate">{title}</span>
-          {folded && shelves.length > 0 && (
-            <span className="text-[13px] font-normal text-text-muted">
-              {plural(shelves.length, 'shelf', 'shelves')}
-            </span>
-          )}
-        </button>
-      </h2>
-      <ul id={list} className="flex flex-col gap-1">
-        {library && !folded && (
-          <li ref={place?.kind === library ? reveal : undefined}>
-            <NavRow
-              search={{ whose: library }}
-              active={place?.kind === library}
-              count={books}
-              onNavigate={onNavigate}
+      {library ? (
+        <h2 className="relative" ref={place?.kind === library ? reveal : undefined}>
+          <NavRow
+            className="nav-library"
+            search={{ whose: library }}
+            active={place?.kind === library}
+            count={books}
+            onNavigate={onNavigate}
+          >
+            <span className="truncate">{title}</span>
+          </NavRow>
+          {shelves.length > 0 && (
+            <button
+              type="button"
+              className="nav-fold"
+              aria-label={`Shelves in ${title}`}
+              aria-expanded={!folded}
+              aria-controls={list}
+              onClick={onToggle}
             >
-              All books<span className="sr-only"> in {title}</span>
-            </NavRow>
-          </li>
-        )}
+              {arrow}
+            </button>
+          )}
+        </h2>
+      ) : (
+        <h2>
+          <button
+            type="button"
+            className="nav-heading"
+            aria-expanded={!folded}
+            aria-controls={list}
+            onClick={onToggle}
+          >
+            {arrow}
+            <span className="min-w-0 flex-1 truncate">{title}</span>
+            {folded && (
+              <span className="text-[13px] font-normal text-text-muted">
+                {plural(shelves.length, 'shelf', 'shelves')}
+              </span>
+            )}
+          </button>
+        </h2>
+      )}
+      <ul id={list} className="flex flex-col gap-1 empty:hidden">
         {shown.map((s) => (
           <li key={s.id} ref={current(s.id) ? reveal : undefined}>
             <NavRow
@@ -153,7 +170,7 @@ function NavGroup({
               aria-controls={list}
               onClick={onAll}
             >
-              {all ? 'Show fewer' : `Show all ${shelves.length} shelves`}
+              {all ? 'Show fewer' : `Show all ${shelves.length}`}
             </button>
           </li>
         )}
@@ -163,6 +180,7 @@ function NavGroup({
 }
 
 function NavRow({
+  className = 'navlink-sub',
   search,
   active,
   count,
@@ -170,6 +188,7 @@ function NavRow({
   onNavigate,
   children,
 }: {
+  className?: string;
   search: { whose?: 'mine' | 'shared'; shelf?: string };
   active: boolean;
   count?: number;
@@ -181,7 +200,7 @@ function NavRow({
     <Link
       to="/"
       search={search}
-      className="navlink navlink-sub"
+      className={`navlink ${className}`}
       title={title}
       // (Which one is current is ours to say: a filter by person is still in the shared library.)
       activeOptions={{ exact: true, includeSearch: true }}

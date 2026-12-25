@@ -229,7 +229,7 @@ export class PdfPage {
     console.warn(`[reader] page ${this.number} can't be shown`, error);
     this.failed = true;
     if (this.#canvas) return;
-    this.#note.textContent = `Page ${this.number} can’t be shown.`;
+    this.#note.textContent = `Can’t show page ${this.number}.`;
     this.#note.removeAttribute('aria-hidden');
   }
 

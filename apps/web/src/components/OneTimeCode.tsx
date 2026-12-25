@@ -31,8 +31,7 @@ export function DeviceCode() {
             <CodeBox code={made.code} label="the code" />
           </div>
           <p className="text-caption text-text-muted">
-            It works once, for 15 minutes, while this device is signed in. Don’t pass it on: it
-            opens your library.
+            Works once, for 15 minutes. Don’t share it.
           </p>
         </>
       )}
@@ -48,7 +47,7 @@ export function DeviceCode() {
         disabled={make.isPending}
         data-testid="make-device-code"
       >
-        {made ? 'Make another' : 'Make a code'}
+        {made ? 'New code' : 'Create code'}
       </button>
     </div>
   );

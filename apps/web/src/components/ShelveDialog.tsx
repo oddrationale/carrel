@@ -5,7 +5,7 @@ import { BOOKS_NOT_KNOWN, sharedElsewhere } from '@carrel/client';
 import { Check } from 'lucide-react';
 import { errorMessage, invalidateLibrary, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
-import { useListSays } from '../lib/how-sure';
+
 import {
   CHANGED_SINCE,
   changedSince,
@@ -48,7 +48,7 @@ export function ShelveDialog({
   onGone?: (ids: string[]) => void;
 }) {
   const say = useSnack();
-  const says = useListSays();
+
   const [review, setReview] = useState(false);
   /** Which are ticked, each with what was on screen then: a tick counts for that and nothing else. */
   const [ticked, setTicked] = useState(new Map<string, SharingBook>());
@@ -126,7 +126,7 @@ export function ShelveDialog({
           .map((b) => b.id)
           .filter((id) => !r.done.includes(id) && !r.left.includes(id));
         if (gone.length) {
-          lost = `${gone.length === 1 ? 'One book isn’t' : `${gone.length} books aren’t`} in your library any more.`;
+          lost = `${plural(gone.length, 'book is', 'books are')} no longer in your library.`;
           setGoneLine(lost);
           ids = ids.filter((id) => !gone.includes(id));
           onGone?.(gone);
@@ -142,7 +142,7 @@ export function ShelveDialog({
           setError(
             r.unknown
               ? `Nothing was added to the shelf. ${BOOKS_NOT_KNOWN}`
-              : `${plural(r.left.length, 'book')} couldn’t be shared, so nothing was added to the shelf.${why}`,
+              : `Can’t share ${plural(r.left.length, 'book')}. Nothing was added to the shelf.${why}`,
           );
           return;
         }
@@ -153,7 +153,7 @@ export function ShelveDialog({
       }
       await putOnShelf(shelf.id, ids);
       const shared = share.filter((b) => ids.includes(b.id) && !already.includes(b.id)).length;
-      const also = shared ? ` Everyone here sees ${shared} more.` : '';
+      const also = shared ? ` Shared ${shared}.` : '';
       say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}${lost && ` ${lost}`}`);
       onDone();
     } catch (e) {
@@ -183,7 +183,7 @@ export function ShelveDialog({
   // Shared from here, and not on the shelf yet: that much is done, and the shelf can be tried again.
   const done = (
     <>
-      {youShared > 0 && <p>You shared {plural(youShared, 'book')}.</p>}
+      {youShared > 0 && <p>Shared {plural(youShared, 'book')}.</p>}
       {othersShared > 0 && <p>{sharedElsewhere(othersShared)}</p>}
     </>
   );
@@ -207,14 +207,13 @@ export function ShelveDialog({
         key="review"
         open
         onClose={close}
-        title={own.length ? 'Share and add to the shelf?' : `Add to ${shelf.name}?`}
+        title={own.length ? 'Share and add to shelf?' : `Add to ${shelf.name}?`}
         footer={
           <>
             {/* (Here, where it's in sight however far down the list one is.) */}
             {unticked && (
               <p className="basis-full text-caption text-warning" role="alert">
-                Some of those you ticked have changed since, so they’re not ticked any more. Look
-                again.
+                Some books changed. Check your selection.
               </p>
             )}
             {error && !(unticked && error === CHANGED_SINCE) && (
@@ -246,7 +245,7 @@ export function ShelveDialog({
               {chosen.length
                 ? `Share ${chosen.length} and add ${ready.length + chosen.length}`
                 : again
-                  ? 'Try the shelf again'
+                  ? 'Try again'
                   : own.length
                     ? 'Share and add'
                     : `Add ${plural(ready.length, 'book')}`}
@@ -264,7 +263,7 @@ export function ShelveDialog({
             ).text.map((t) => <p key={t}>{t}</p>)}
           {!own.length ? null : shown ? (
             <>
-              <p>Under each book is what everyone will see.</p>
+              <p>Everyone will see what is listed under each book.</p>
               {can.length > 0 && (
                 <AgreeButton
                   className="btn btn-sm self-start"
@@ -272,7 +271,7 @@ export function ShelveDialog({
                   to={[shown, all]}
                   onAgree={() => (all ? untick : tick)(can)}
                 >
-                  {all ? 'Untick all' : `Tick all ${can.length}`}
+                  {all ? 'Clear all' : `Select all ${can.length}`}
                 </AgreeButton>
               )}
             </>
@@ -287,7 +286,7 @@ export function ShelveDialog({
             </div>
           ) : (
             <p className="flex items-center gap-2 text-caption text-text-muted" role="status">
-              <Spinner className="!h-4 !w-4" label="" /> Checking what everyone will see…
+              <Spinner className="!h-4 !w-4" label="" /> Loading…
             </p>
           )}
           <ul className="-mx-6 flex flex-col" aria-label="Your books to share">
@@ -320,14 +319,14 @@ export function ShelveDialog({
                   </AgreeButton>
                   {shown && !seen && (
                     <p className="-mt-2 pr-6 pb-2 pl-[60px] text-caption text-text-muted">
-                      This book isn’t in your library any more.
+                      This book is no longer in your library.
                     </p>
                   )}
                   {seen && (
                     <div id={`seen-of-${b.id}`} className="-mt-2 pr-6 pb-2 pl-[60px]">
                       {seen.cannot ? (
                         <p className="text-caption text-text-muted">
-                          Can’t be shared. {NOTHING_TO_SHARE[seen.cannot]}
+                          Can’t share. {NOTHING_TO_SHARE[seen.cannot]}
                         </p>
                       ) : (
                         <SeenOfBook book={seen} />
@@ -368,7 +367,7 @@ export function ShelveDialog({
               onClick={() => setReview(true)}
               data-autofocus={ready.length ? undefined : true}
             >
-              Review what to share…
+              Choose what to share…
             </button>
           )}
           {ready.length > 0 && (
@@ -382,7 +381,7 @@ export function ShelveDialog({
               {running
                 ? 'Adding…'
                 : own.length
-                  ? `Add the ${ready.length} shared`
+                  ? `Add ${ready.length} shared`
                   : `Add ${plural(ready.length, 'book')}`}
             </AgreeButton>
           )}
@@ -392,18 +391,7 @@ export function ShelveDialog({
       <div className="flex flex-col gap-3 text-body">
         {own.length ? (
           <>
-            <p>
-              {/* (They were chosen earlier, and can be shared by now.) */}
-              {own.length === 1 ? 'One of these books ' : `${own.length} of these books `}
-              {own.every(says)
-                ? own.length === 1
-                  ? 'is only yours'
-                  : 'are only yours'
-                : own.length === 1
-                  ? 'wasn’t shared when last checked'
-                  : 'weren’t shared when last checked'}
-              , and a shared shelf takes only shared books. Nothing is shared unless you choose it.
-            </p>
+            <p>A shared shelf can only have shared books. Share these first:</p>
             <ul className="text-text-muted" aria-label="Not shared">
               {own.slice(0, NAMED).map((b) => (
                 <li key={b.id} className="truncate">
@@ -415,11 +403,11 @@ export function ShelveDialog({
           </>
         ) : ready.length ? (
           <p>
-            {plural(ready.length, 'book')} will go on it.
-            {shelf.shared ? ' The shelf changes for everyone here.' : ''}
+            {plural(ready.length, 'book')} selected.
+            {shelf.shared ? ' This changes the shelf for everyone.' : ''}
           </p>
         ) : someGone ? null : (
-          <p>They are all on this shelf already.</p>
+          <p>These books are already on this shelf.</p>
         )}
         {done}
         {goneLine && <p>{goneLine}</p>}

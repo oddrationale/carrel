@@ -890,13 +890,31 @@
   }
   .navlink-sub {
     min-height: 40px;
-    padding-left: 38px;
+    padding-left: 56px;
     font-size: 14px;
+  }
+  /* A library: its name opens it, and the arrow before the name folds its shelves. */
+  .nav-library {
+    padding-left: 44px;
+    color: var(--color-text);
+    font-weight: 600;
+  }
+  .nav-fold {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    width: 44px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+  }
+  .nav-fold:hover {
+    background: var(--color-surface-2);
   }
   .nav-heading {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 14px;
     width: 100%;
     min-height: 40px;
     padding: 0 12px;
@@ -910,8 +928,21 @@
   }
   @media (pointer: coarse) {
     .navlink-sub,
+    .nav-library,
     .nav-heading {
       min-height: 48px;
+    }
+    .nav-library {
+      padding-left: 48px;
+    }
+    .navlink-sub {
+      padding-left: 60px;
+    }
+    .nav-heading {
+      gap: 18px;
+    }
+    .nav-fold {
+      width: 48px;
     }
   }
   .navlink .count {

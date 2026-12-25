@@ -45,7 +45,7 @@ export function PeoplePage() {
   const say = useSnack();
   const back = useMutation({
     mutationFn: (p: PersonOnServer) => api.bringBack(p.id),
-    onSuccess: (_r, p) => say(`${p.name} is back, and can sign in again.`),
+    onSuccess: (_r, p) => say(`Restored ${p.name}.`),
     onError: (e) => say(errorMessage(e)),
     onSettled: () => refresh(qc),
   });
@@ -66,12 +66,9 @@ export function PeoplePage() {
       <h1 className="text-display">People</h1>
 
       <section aria-labelledby="here-h">
-        <h2 id="here-h" className="group-label">
+        <h2 id="here-h" className="sr-only">
           On this server
         </h2>
-        <p className="-mt-1 mb-3 text-caption text-text-muted">
-          Everyone has a library of their own. They see that, and the books that people here share.
-        </p>
         <div className="card divide-y divide-border">
           {here.map((p) => (
             <PersonRow
@@ -111,17 +108,18 @@ export function PeoplePage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body">{i.name}</p>
                   <p className="text-caption break-words text-text-muted">
-                    {i.mailed ? `Sent to ${i.email}` : (i.email ?? 'You passed it on yourself')} ·
-                    works until {day(i.expiresAt)}
+                    {[i.mailed ? `Sent to ${i.email}` : i.email, `Expires ${day(i.expiresAt)}`]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                 </div>
                 <button
                   type="button"
                   className="btn btn-sm btn-text !text-danger"
                   onClick={() => setTakingBack(i)}
-                  aria-label={`Take back the invitation for ${i.name}`}
+                  aria-label={`Delete invitation for ${i.name}`}
                 >
-                  Take back
+                  Delete
                 </button>
               </div>
             ))}
@@ -148,8 +146,8 @@ export function PeoplePage() {
                   <p className="truncate text-body">{p.name}</p>
                   <p className="text-caption text-text-muted">
                     {new Date(p.keptUntil!) > new Date()
-                      ? `You can bring them back until ${day(p.keptUntil!)}. After that, their private data is deleted for good.`
-                      : 'It’s too late to bring them back. Their private data will be deleted for good.'}
+                      ? `Their data will be permanently deleted on ${day(p.keptUntil!)}.`
+                      : 'Their data is being permanently deleted.'}
                   </p>
                 </div>
                 {new Date(p.keptUntil!) > new Date() && (
@@ -158,9 +156,9 @@ export function PeoplePage() {
                     className="btn btn-sm flex-none"
                     onClick={() => back.mutate(p)}
                     disabled={back.isPending}
-                    aria-label={`Bring back ${p.name}`}
+                    aria-label={`Restore ${p.name}`}
                   >
-                    <Undo2 size={18} /> Bring back
+                    <Undo2 size={18} /> Restore
                   </button>
                 )}
               </div>
@@ -171,9 +169,7 @@ export function PeoplePage() {
 
       {inviting && <InviteDialog canSend={canSend} onClose={() => setInviting(false)} />}
       <RemoveDialog person={removing} onClose={() => setRemoving(null)} />
-      {helping && (
-        <HelpDialog person={helping} canSend={canSend} onClose={() => setHelping(null)} />
-      )}
+      {helping && <HelpDialog person={helping} onClose={() => setHelping(null)} />}
       <TakeBackDialog invitation={takingBack} onClose={() => setTakingBack(null)} />
     </div>
   );
@@ -202,17 +198,17 @@ function PersonRow({
       <div className="min-w-0 flex-1">
         <p className="truncate text-body">
           {p.name}
-          {you && <span className="text-text-muted"> (you, running this server)</span>}
+          {you && <span className="text-text-muted"> (you, admin)</span>}
         </p>
         <p className="truncate text-caption text-text-muted">{p.email}</p>
         <p className="text-caption text-text-muted">
-          {p.lastSeenAt ? `Last here ${ago(p.lastSeenAt)}` : 'Signed in nowhere'} ·{' '}
+          {p.lastSeenAt ? `Last active ${ago(p.lastSeenAt)}` : 'Not signed in'} ·{' '}
           {bytes(p.sizeBytes)}
         </p>
         {!you && canSend && !p.emailConfirmed && (
           <p className="flex items-start gap-1.5 text-caption text-warning">
-            <CircleAlert size={15} className="mt-0.5 flex-none" /> Address not confirmed, so they
-            can’t sign in by email yet.
+            <CircleAlert size={15} className="mt-0.5 flex-none" /> Email not confirmed. They can’t
+            sign in by email.
           </p>
         )}
       </div>
@@ -221,7 +217,7 @@ function PersonRow({
           {(close) => (
             <>
               <button role="menuitem" type="button" onClick={() => (close(), onHelp())}>
-                <KeyRound size={20} strokeWidth={1.75} /> Help them sign in
+                <KeyRound size={20} strokeWidth={1.75} /> Create sign-in link
               </button>
               <button
                 role="menuitem"
@@ -257,7 +253,7 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
       }),
     onSuccess: ({ invitation, code }) => {
       if (code) return setMade({ invitation, code });
-      say(`The invitation is on its way to ${invitation.email}.`);
+      say(`Invitation sent to ${invitation.email}.`);
       onClose();
     },
     onError: (e) => {
@@ -272,9 +268,9 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
   const emailNeeded = how === 'mail' || !canSend;
   const submit = () => {
     const errs: typeof errors = {};
-    if (!name.trim()) errs.name = 'Add their name.';
+    if (!name.trim()) errs.name = 'Enter a name.';
     if ((emailNeeded || email.trim()) && !/^\S+@\S+\.\S+$/.test(email.trim()))
-      errs.email = 'Enter an email address, like you@example.com.';
+      errs.email = 'Enter a valid email address.';
     setErrors(errs);
     if (!errs.name && !errs.email) invite.mutate();
   };
@@ -284,7 +280,7 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
       <Dialog
         open
         onClose={onClose}
-        title={`The invitation for ${made.invitation.name}`}
+        title={`Invitation for ${made.invitation.name}`}
         footer={
           <>
             <span className="flex-1" />
@@ -295,13 +291,11 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
         }
       >
         <p className="mb-4 text-body">
-          Send them the link in a message. If they have to type something, the code does the same.
-          Both are shown only now.
+          Send {made.invitation.name} the link or the code. You can’t see them again.
         </p>
         <CodeToPassOn made={made.code} />
         <p className="mt-4 text-caption text-text-muted">
-          It works once, until {day(made.code.expiresAt)}. Whoever accepts it first gets the
-          account, so send it to them alone.
+          Works once, until {day(made.code.expiresAt)}. Don’t share it with anyone else.
         </p>
       </Dialog>
     );
@@ -323,8 +317,8 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
             disabled={invite.isPending}
             data-testid="invite-go"
           >
-            {invite.isPending && <Spinner className="!h-4 !w-4" label="One moment" />}{' '}
-            {how === 'mail' ? 'Send it' : 'Make a link'}
+            {invite.isPending && <Spinner className="!h-4 !w-4" label="Sending" />}{' '}
+            {how === 'mail' ? 'Send' : 'Create link'}
           </button>
         </>
       }
@@ -339,9 +333,8 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
         }}
       >
         <p className="text-body">
-          They get a library of their own, with the books that people here share in it. Nobody sees
-          each other’s other books or unshared notes, and never each other’s places or cards in
-          Carrel.
+          They get their own library and can open the shared books. They can’t see your other books
+          or notes.
         </p>
         <div className="field">
           <label htmlFor="invite-name">Name</label>
@@ -364,18 +357,18 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
         </div>
         {canSend && (
           <Segmented
-            label="How it gets to them"
+            label="Send invitation by"
             value={how}
             onChange={setHow}
             options={[
-              { value: 'mail', label: 'Email it' },
-              { value: 'self', label: 'I’ll pass it on' },
+              { value: 'mail', label: 'Email' },
+              { value: 'self', label: 'Link' },
             ]}
           />
         )}
         <div className="field">
           <label htmlFor="invite-email">
-            {emailNeeded ? 'Their email address' : 'Their email address, if you know it'}
+            {emailNeeded ? 'Email address' : 'Email address (optional)'}
           </label>
           <input
             id="invite-email"
@@ -391,10 +384,7 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
             id="invite-email-note"
             className={errors.email ? 'err' : 'text-caption text-text-muted'}
           >
-            {errors.email ??
-              (how === 'mail'
-                ? 'The invitation goes there, and they sign in with it.'
-                : 'They sign in with it.')}
+            {errors.email ?? 'They use this address to sign in.'}
           </p>
         </div>
         {errors.form && (
@@ -413,7 +403,7 @@ function RemoveDialog({ person, onClose }: { person: PersonOnServer | null; onCl
   const remove = useMutation({
     mutationFn: (p: PersonOnServer) => api.removePerson(p.id),
     onSuccess: (_r, p) => {
-      say(`${p.name} is removed.`);
+      say(`Removed ${p.name}.`);
       onClose();
     },
     onError: (e) => say(errorMessage(e)),
@@ -429,7 +419,7 @@ function RemoveDialog({ person, onClose }: { person: PersonOnServer | null; onCl
         <>
           <span className="flex-1" />
           <button type="button" className="btn btn-primary" onClick={onClose} data-autofocus>
-            Keep them
+            Cancel
           </button>
           <button
             type="button"
@@ -445,17 +435,11 @@ function RemoveDialog({ person, onClose }: { person: PersonOnServer | null; onCl
     >
       <div className="flex flex-col gap-3 text-body">
         <p>
-          They’re signed out and their agents are disconnected now. Waiting imports are cancelled.
-          Downloads stay on their devices.
+          They will be signed out and their agents disconnected. You can restore them until {until}.
         </p>
         <p>
-          You have 30 days to bring them back, until {until}. They’ll need to sign in and connect
-          their agents again.
-        </p>
-        <p>
-          After that, their account, private books, places, notes and cards are deleted for good.
-          Books they shared stay shared and become yours. Files in source folders and copies in
-          backups stay where they are.
+          After that, their account, private books, places, notes and cards are permanently deleted.
+          Their shared books become yours. Copies in backups and watched folders stay.
         </p>
         {person?.onlyTheirs && (
           <p data-testid="only-theirs">{onlyTheirsLine(person.name, person.onlyTheirs)}</p>
@@ -476,7 +460,7 @@ function TakeBackDialog({
   const say = useSnack();
   const take = useMutation({
     mutationFn: (i: Invitation) => api.takeBackInvitation(i.id),
-    onSuccess: (_r, i) => say(`The invitation for ${i.name} doesn’t work any more.`),
+    onSuccess: (_r, i) => say(`Deleted the invitation for ${i.name}.`),
     onError: (e) => say(errorMessage(e)),
     onSettled: () => {
       onClose();
@@ -487,12 +471,12 @@ function TakeBackDialog({
     <Dialog
       open={!!invitation}
       onClose={onClose}
-      title={`Take back the invitation for ${invitation?.name ?? ''}?`}
+      title={`Delete invitation for ${invitation?.name ?? ''}?`}
       footer={
         <>
           <span className="flex-1" />
           <button type="button" className="btn btn-primary" onClick={onClose} data-autofocus>
-            Keep it
+            Cancel
           </button>
           <button
             type="button"
@@ -501,28 +485,18 @@ function TakeBackDialog({
             disabled={take.isPending}
             data-testid="take-back-yes"
           >
-            Take back
+            Delete
           </button>
         </>
       }
     >
-      <p className="text-body">
-        Its link and code stop working. You can invite them again whenever you like.
-      </p>
+      <p className="text-body">The link and code will stop working.</p>
     </Dialog>
   );
 }
 
 /** A way back in for someone who can't sign in. It says first that they will be told. */
-function HelpDialog({
-  person: p,
-  canSend,
-  onClose,
-}: {
-  person: PersonOnServer;
-  canSend: boolean;
-  onClose: () => void;
-}) {
+function HelpDialog({ person: p, onClose }: { person: PersonOnServer; onClose: () => void }) {
   const [made, setMade] = useState<OneTimeCode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const make = useMutation({
@@ -534,7 +508,7 @@ function HelpDialog({
     <Dialog
       open
       onClose={onClose}
-      title={`Help ${p.name} sign in`}
+      title={`Create sign-in link for ${p.name}?`}
       footer={
         <>
           <span className="flex-1" />
@@ -555,7 +529,7 @@ function HelpDialog({
                 data-testid="help-go"
                 data-autofocus
               >
-                Make a link
+                Create link
               </button>
             </>
           )}
@@ -565,23 +539,18 @@ function HelpDialog({
       {made ? (
         <>
           <p className="mb-4 text-body">
-            Send {p.name} the link, or the code to type under “Use a one-time code”. Both are shown
-            only now.
+            Send {p.name} the link or the code. You can’t see them again.
           </p>
           <CodeToPassOn made={made} />
           <p className="mt-4 text-caption text-text-muted">
-            It works once, for a day. It opens their library, so send it to them alone.
+            Works once, for 24 hours. Don’t share it with anyone else.
           </p>
         </>
       ) : (
         <div className="flex flex-col gap-3 text-body">
           <p>
-            This makes a link that signs in to {p.name}’s account once. With it they can choose a
-            new password too.
-          </p>
-          <p>
-            Carrel tells them that you made it: on every device where they are signed in
-            {canSend && p.emailConfirmed ? ', and by email' : ''}.
+            Anyone with this link can sign in as {p.name} once and set a new password. Carrel tells{' '}
+            {p.name} about it.
           </p>
           {error && (
             <p className="text-caption text-danger" role="alert">

@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { othersKeep } from '@carrel/shared';
+import { SHARED_IN_TRASH } from '@carrel/shared';
 import { shareBook, stopSharingBook } from '../src/services/sharing.js';
 import {
   agentAgrees,
@@ -74,7 +74,7 @@ describe('the trash', () => {
     const was = await asOwner('GET', `/books/${library.book}`);
     const words = await asksFirst('move_to_trash', { book_ids: [library.book] });
     expect(words).toContain(`${NIGHTS} leaves your library.`);
-    expect(words).toContain('so you can put it back for 30 days');
+    expect(words).toContain('cards and shelves, for 30 days. Then it is permanently deleted.');
     expect(words).not.toContain('share');
 
     const said = await agreed('move_to_trash', { book_ids: [library.book] });
@@ -82,7 +82,7 @@ describe('the trash', () => {
     expect(await titles()).toEqual([`${MARK} Days`]);
     expect(await lastChange()).toMatchObject({
       tool: 'move_to_trash',
-      summary: `Moved ${NIGHTS} to the trash`,
+      summary: `Moved ${NIGHTS} to trash`,
     });
     expect(await says('list_upkeep', { show: 'trash' })).toMatch(
       /^2 books in the trash.*\n.*Nights.*deleted for good after/,
@@ -95,7 +95,7 @@ describe('the trash', () => {
     const now = await asOwner('GET', `/books/${library.book}`);
     for (const k of ['title', 'shelves', 'deck', 'furthest', 'derived'])
       expect(now[k], k).toEqual(was[k]);
-    expect((await lastChange()).summary).toBe(`Put ${NIGHTS} back from the trash`);
+    expect((await lastChange()).summary).toBe(`Restored ${NIGHTS} from the trash`);
   });
 
   it('says that nobody else sees a shared book there, and that they do again', async () => {
@@ -105,19 +105,21 @@ describe('the trash', () => {
     expect(words).toContain(`2 books leave your library:\n${DAYS}\n${NIGHTS}`.split('\n')[0]);
     expect(words).toContain(`${NIGHTS} · you share it\n`);
     expect(words).toContain(`${DAYS}\n`);
-    expect(words).toContain('You share 1 of them. Nobody else here sees it in the trash.');
-    expect(words).toContain(othersKeep(1).slice(1));
+    expect(words).toContain('You share 1 of them. Others can’t see books in the trash.');
+    expect(words).toContain(SHARED_IN_TRASH);
     await agreed('move_to_trash', both);
     expect(await titles(asOther)).toEqual([]);
     // (One line for what was agreed to in one go, saved with each of them.)
     const { items } = await asOwner('GET', '/access-tokens/activity');
-    expect(items[0].summary.split('\n')).toEqual(['Moved 2 books to the trash', DAYS, NIGHTS]);
+    expect(items[0].summary.split('\n')).toEqual(['Moved 2 books to trash', DAYS, NIGHTS]);
     expect(items.filter((i: any) => i.tool === 'move_to_trash')).toHaveLength(1);
 
     // Putting it back shares it again, so that is asked first, for all of them; a private book needs no question.
     const again = await asksFirst('move_to_trash', { restore: true, ...both });
-    expect(again).toContain(`You share ${NIGHTS}.\nBack in your library, everyone on this server`);
-    expect(again).toContain(`Only you see ${DAYS}.`);
+    expect(again).toContain(
+      `Everyone on this server will see ${NIGHTS} again and can read, listen to and download it.`,
+    );
+    expect(again).toContain(`Only you will see ${DAYS}.`);
     await says('move_to_trash', { restore: true, book_ids: [library.other] });
     expect(await titles()).toEqual([`${MARK} Days`]);
     expect(await titles(asOther)).toEqual([]);
@@ -132,9 +134,9 @@ describe('the trash', () => {
     await ctx.sql`insert into jobs (kind, status, label, user_id, book_id)
       values ('import', 'running', 'Busy', ${ids.owner}::uuid, ${library.other}::uuid)`;
     const said = await agreed('move_to_trash', { book_ids: [library.book, library.other] });
-    expect(said).toContain(`Moved ${NIGHTS} to the trash.`);
+    expect(said).toContain(`Moved ${NIGHTS} to trash.`);
     expect(said).toContain(`Not done:\n${DAYS}: This book has a job in progress.`);
-    expect((await lastChange()).summary).toBe(`Moved ${NIGHTS} to the trash`);
+    expect((await lastChange()).summary).toBe(`Moved ${NIGHTS} to trash`);
     expect(await titles()).toEqual([`${MARK} Days`]);
   });
 
@@ -143,21 +145,21 @@ describe('the trash', () => {
       'move_to_trash',
       {},
       'now()',
-      /Moved 2 books to the trash/,
+      /Moved 2 books to trash/,
       /“Lost[^\n]*: it was like that already/,
     ],
     [
       'move_to_trash',
       { restore: true },
       'null',
-      /Put 2 books back/,
+      /Restored 2 books/,
       /“Lost[^\n]*: That book isn’t in the trash/,
     ],
     [
       'delete_for_good',
       { what: 'books' },
       'null',
-      /Deleted 2 books for good/,
+      /Permanently deleted 2 books/,
       /“Lost[^\n]*: That book isn’t in the/,
     ],
   ])('%s %j counts only what it did itself', async (tool, how, meanwhile, summary, left) => {
@@ -197,7 +199,7 @@ describe('the trash', () => {
     await agreed('delete_for_good', { what: 'books', book_ids: many.map((b) => b.id) });
     const { items } = await asOwner('GET', '/access-tokens/activity');
     const [first, ...names] = items[0].summary.split('\n');
-    expect(first).toBe('Deleted 100 books for good');
+    expect(first).toBe('Permanently deleted 100 books');
     expect(names.sort()).toEqual(many.map((_, i) => `“Old ${i + 1} by Unknown author”`).sort());
     expect(items[1]?.tool).not.toBe('delete_for_good');
   });
@@ -209,7 +211,7 @@ describe('the trash', () => {
       what: 'books',
       book_ids: [library.trashed],
     });
-    expect(words).toContain(`${LOST} and its places, notes and flashcards are deleted`);
+    expect(words).toContain(`${LOST} and its files, places, notes and cards are deleted`);
     expect(words).toContain('This can’t be undone.');
 
     // A book in the library is never deleted like this, nor anything else along with it.
@@ -222,13 +224,13 @@ describe('the trash', () => {
     expect(await rows()).toEqual(before);
 
     expect(await agreed('delete_for_good', { what: 'books', book_ids: [library.trashed] })).toBe(
-      `Deleted ${LOST} for good.`,
+      `Permanently deleted ${LOST}.`,
     );
     expect(existsSync(dir)).toBe(false);
     expect(await says('list_upkeep', { show: 'trash' })).toBe('The trash is empty.');
     expect(await lastChange()).toMatchObject({
       tool: 'delete_for_good',
-      summary: `Deleted ${LOST} for good`,
+      summary: `Permanently deleted ${LOST}`,
     });
   });
 });
@@ -249,7 +251,7 @@ describe('editions', () => {
     });
     expect(words).toContain(`“${MARK} Nights” (EPUB, `);
     expect(words).toContain(
-      `your reading place in it; its read-along with “${MARK} Nights by ear”; what you have about its chapters, all versions of it: “The first chapter” (Summary)`,
+      `your reading place in it; its read-along with “${MARK} Nights by ear”; your study material for its chapters, in all versions: “The first chapter” (Summary)`,
     );
     expect(words).toContain('This can’t be undone.');
     expect(words).not.toContain('Everyone else');
@@ -266,7 +268,7 @@ describe('editions', () => {
     await shareBook(owner.ctx, library.book);
     expect(
       await asksFirst('delete_for_good', { what: 'edition', edition_id: library.extra }),
-    ).toContain('Everyone else on this server sees it now, and loses it with their place in it.');
+    ).toContain('Everyone else loses it, their place in it and any read-along they made with it.');
   });
 
   it('that are the whole book stay: the book can go to the trash', async () => {
@@ -338,7 +340,7 @@ describe('what needs a look', () => {
       share_with_everyone: true,
     };
     expect(await asksFirst('move_files', join)).toContain(
-      `Everyone here sees “${MARK} Nights”, so they will see “${MARK} Days” too.\nThey can read, listen to and download it.`,
+      `Everyone sees “${MARK} Nights”, so everyone will see “${MARK} Days” too.\nThey can read, listen to and download it.`,
     );
     await agreed('move_files', join);
     expect(await titles()).toEqual([`${MARK} Nights`]);
@@ -437,7 +439,7 @@ describe('a yes', () => {
       select 1 from files where edition_id = ${library.audiobook}::uuid and replaced_at is not null`;
     expect(left).toHaveLength(2);
     expect(await agreed('delete_for_good', { what: 'replaced_audio', ...args })).toMatch(
-      /^Removed 2 older audio files of /,
+      /^Deleted 2 older audio files of /,
     );
   });
 

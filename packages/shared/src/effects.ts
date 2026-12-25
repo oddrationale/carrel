@@ -11,7 +11,7 @@ import {
   ShareBooksRequest,
   ShareEditionRequest,
 } from './schemas.js';
-import { NOTHING_TO_SHARE, othersKeep, sharingWords } from './sharing.js';
+import { NOTHING_TO_SHARE, OTHERS_KEEP, SHARED_IN_TRASH, sharingWords } from './sharing.js';
 
 /** The request header with the mark of what the person agreed to. */
 export const AGREED_HEADER = 'Carrel-Agreed';
@@ -311,7 +311,7 @@ export type PreviewRequest = z.infer<typeof PreviewRequest>;
 export type PreviewResponse = z.infer<typeof PreviewResponse>;
 export type NotAgreedBody = z.infer<typeof NotAgreedBody>;
 
-export const STAYS_WITH_THEM = 'What people downloaded by then stays with them.';
+export const STAYS_WITH_THEM = 'What people downloaded stays with them.';
 
 export interface EffectWords {
   title: string;
@@ -371,22 +371,21 @@ function editionWords(e: DeleteEditionEffects): Draft {
     lost.readAlongWith.length > 0 && `its read-along with ${quoted(lost.readAlongWith)}`,
     lost.transcript && 'its transcript',
     lost.notes.length > 0 &&
-      `what you have about its chapters, all versions of it: ${lost.notes.map((n) => `“${n.title}” (${derivedKindLabel(n.kind)})`).join(', ')}`,
+      `your study material for its chapters, in all versions: ${lost.notes.map((n) => `“${n.title}” (${derivedKindLabel(n.kind)})`).join(', ')}`,
   ].filter(Boolean);
-  const who = e.seenBy === 'sharer' ? `“${e.sharer}”` : 'Everyone else on this server';
+  const who = e.seenBy === 'sharer' ? `“${e.sharer}”` : 'Everyone else';
   return {
-    title: 'Remove this edition?',
+    title: `Delete this ${edition.kind}?`,
     paragraphs: [
       `${name} is deleted from ${bookName(e.book)}${goes.length ? `, with ${goes.join('; ')}` : ''}.`,
       e.seenBy !== 'you' &&
-        `${who} sees it now, and loses it with their place in it. If someone synced it with a file of their own, that read-along is deleted too. ${STAYS_WITH_THEM}`,
+        `${who} loses it, their place in it and any read-along they made with it. ${STAYS_WITH_THEM}`,
       lost.notes.some((n) => n.shared) &&
-        `Others here read ${quoted(lost.notes.filter((n) => n.shared))} of yours now, and lose ${lost.notes.filter((n) => n.shared).length === 1 ? 'it' : 'them'} too.`,
+        `Others lose ${quoted(lost.notes.filter((n) => n.shared))} too, which you share.`,
       'This can’t be undone.',
-      edition.imported &&
-        'The original in your sources isn’t touched, and Carrel won’t import it again.',
+      edition.imported && 'The original stays in its watched folder. Carrel won’t import it again.',
     ],
-    done: `Removed the edition ${name}`,
+    done: `Deleted the ${edition.kind} ${name}`,
   };
 }
 
@@ -395,15 +394,15 @@ function replacedWords({ book, edition, files }: DeleteReplacedAudioEffects): Dr
   const size = fileSize(files.reduce((n, f) => n + f.sizeBytes, 0));
   const what = `${files.length} older audio ${one ? 'file' : 'files'} of “${edition.title}” in ${bookName(book)} (${size})`;
   return {
-    title: 'Remove the older audio?',
+    title: 'Delete the older audio?',
     paragraphs: files.length
       ? [
           `${what} ${one ? 'is' : 'are'} deleted:`,
           ...files.map((f) => `“${f.name}”`),
-          'What plays now stays. This can’t be undone.',
+          'The current audio stays. This can’t be undone.',
         ]
       : [`“${edition.title}” has no older audio.`],
-    done: files.length ? `Removed ${what}` : `“${edition.title}” has no older audio`,
+    done: files.length ? `Deleted ${what}` : `“${edition.title}” has no older audio`,
   };
 }
 
@@ -418,7 +417,7 @@ export const staysHidden = (hidden: { title: string }[], book: Book) => {
 export const seenFileLine = (f: SeenFile, bookTitle: string): string => {
   const name = f.title && f.title !== bookTitle ? `“${f.title}” (${f.label})` : f.label;
   const along = alongWith(f);
-  return `${name}${f.opens ? '' : ', to download only'}${along ? `, with ${along}` : ''}`;
+  return `${name}${f.opens ? '' : ', download only'}${along ? `, with ${along}` : ''}`;
 };
 
 /** "transcript and read-along", or one of them, or nothing */
@@ -427,7 +426,7 @@ const alongWith = (f: { transcript?: boolean | undefined; readAlong?: boolean | 
 
 const getsAlong = (e: { edition: z.infer<typeof EditionWith> }) => {
   const along = alongWith(e.edition);
-  return !!along && `Its ${along} ${along.includes(' and ') ? 'go' : 'goes'} with it.`;
+  return !!along && `Its ${along} will be shared too.`;
 };
 
 /** “the study guide “Emma”” */
@@ -447,7 +446,7 @@ function itemSharingWords(e: SetDerivedSharingEffects): Draft {
       title: 'Stop sharing this?',
       paragraphs: [
         e.undo.how === 'none'
-          ? `The book isn’t shared, so only you see ${item}. It stays that way when the book is shared again, until you share it.`
+          ? `Only you see ${item} now, because the book isn’t shared. If you share the book again, this stays private.`
           : `Only you will see ${item}. You can share it again at any time.`,
         STAYS_WITH_THEM,
       ],
@@ -455,30 +454,29 @@ function itemSharingWords(e: SetDerivedSharingEffects): Draft {
     };
   return {
     ...(e.hiddenBy === undefined
-      ? { title: 'Share this with everyone here?' }
+      ? { title: 'Share this with everyone?' }
       : { title: `Share this with “${e.hiddenBy}”?`, yes: 'Share' }),
     paragraphs: [
       e.hiddenBy === undefined
         ? `Everyone who sees the book will be able to read ${item}.`
-        : `“${e.hiddenBy}”, whose book it is, will be able to read ${item}. They hide it from everyone else, who can read it as soon as they show it.`,
-      !!e.item.fromUnseen &&
-        `It was ${FROM_UNSEEN}. They will be able to read what it says about that file.`,
-      'Others only get the newest version. If you save another, they get that one.',
-      `You can stop at any time. ${STAYS_WITH_THEM}`,
+        : `Only “${e.hiddenBy}”, who owns the book, will be able to read ${item}. They hide it from everyone else, but can show it at any time.`,
+      !!e.item.fromUnseen && `It was ${FROM_UNSEEN}, and may tell them what is in that file.`,
+      'Others always see the newest version.',
+      `You can stop sharing at any time. ${STAYS_WITH_THEM}`,
     ],
     done,
   };
 }
 
 function itemHiddenWords(e: SetDerivedHiddenEffects): Draft {
-  const item = `“${e.madeBy}”’s ${derivedKindLabel(e.item.kind).toLowerCase()} “${e.item.title}” in ${bookName(e.book)}`;
-  const done = `${e.hidden ? 'Hid' : 'Showed'} ${item}`;
+  const item = `${itemName(e.item)} in ${bookName(e.book)}`;
+  const done = `${e.hidden ? 'Hid' : 'Showed'} “${e.madeBy}”’s ${item.replace(/^the /, '')}`;
   if (e.already) return alreadySo(done);
   return e.hidden
     ? {
-        title: 'Hide this from everyone else?',
+        title: 'Hide this from others?',
         paragraphs: [
-          `Nobody will see ${item} but you and whoever made it. You can show it again at any time.`,
+          `Only you and “${e.madeBy}” will see ${item}. You can show it again at any time.`,
           STAYS_WITH_THEM,
         ],
         done,
@@ -509,17 +507,17 @@ function itemChangeWords(e: ChangeDerivedEffects): Draft {
   const done = `${version ? 'Saved a new version of' : 'Changed the details of'} ${was} in ${where}${renamed}`;
   const newName = e.title === undefined ? '' : ` It will be called “${e.title}”.`;
   const forOthers = version
-    ? `What is saved now takes the place of what others read.${newName}`
+    ? `Others will see the new version.${newName}`
     : e.title === undefined
-      ? 'Its title, or how far into the book it reaches, changes for others too.'
+      ? 'Its details change for others too.'
       : `It will be called “${e.title}”, for others too.`;
   return {
-    title: e.seenByOthers ? 'Change what others read?' : 'Change this?',
+    title: e.seenByOthers ? 'Change this for everyone?' : 'Change this?',
     paragraphs: [
       e.seenByOthers ? `You share ${item}. ${forOthers}` : `Only you see ${item}.${newName}`,
       version
-        ? `You keep the version before. Others don’t get it.${e.title === undefined ? '' : ' The title it has now isn’t kept.'}`
-        : 'The title it has now isn’t kept.',
+        ? `You keep the earlier version. Others can’t see it.${e.title === undefined ? '' : ' The old title is lost.'}`
+        : 'The old title is lost.',
     ],
     done,
   };
@@ -532,7 +530,7 @@ function bookSharingWords(e: SetBookSharingEffects): Draft {
   if (!books.length && stuck.length)
     return { title: 'Nothing to share', paragraphs: cannot, done: 'Nothing was shared' };
   if (!books.length) {
-    const done = e.shared ? 'Everyone here sees that already' : 'Only you see that already';
+    const done = e.shared ? 'Already shared' : 'Already private';
     return { title: done, paragraphs: [`${done}.`], done };
   }
   const chosen = books.filter((b) => b.items?.length);
@@ -550,35 +548,35 @@ function bookSharingWords(e: SetBookSharingEffects): Draft {
         .filter((b) => b.files?.length)
         .map(
           (b) =>
-            `Everyone will see in ${bookName(b)}: ${b.files!.map((f) => seenFileLine(f, b.title)).join('; ')}.`,
+            `Files others will see in ${bookName(b)}: ${b.files!.map((f) => seenFileLine(f, b.title)).join('; ')}.`,
         ),
       ...chosen.map(
         (b) =>
-          `You chose before to share these of yours, so everyone will be able to read them too, in ${bookName(b)}: ${b.items!.map((i) => `${itemName(i)}${i.fromUnseen ? `, ${FROM_UNSEEN}` : ''}`).join('; ')}.`,
+          `Others will also see what you shared before in ${bookName(b)}: ${b.items!.map((i) => `${itemName(i)}${i.fromUnseen ? `, ${FROM_UNSEEN}` : ''}`).join('; ')}.`,
       ),
       ...books.filter((b) => b.hidden.length).map((b) => staysHidden(b.hidden, b)),
       ...cannot,
       !e.shared &&
-        'If a file of yours is synced for read-along with one that someone else added, that read-along is deleted for good. Notes and cards of yours about such a file stay, but don’t lead to it any more.',
+        'Read-alongs between your files and files that others added are permanently deleted. Your notes and cards about those files stay, but their links stop working.',
       ...books.flatMap((b) =>
-        b.readAlongs.map((x) => `That goes for “${x.title}” in ${bookName(b)}.`),
+        b.readAlongs.map((x) => `This affects “${x.title}” in ${bookName(b)}.`),
       ),
       STAYS_WITH_THEM,
     ],
-    done: e.shared ? `Shared ${named} with everyone here` : `Stopped sharing ${named}`,
+    done: e.shared ? `Shared ${named} with everyone` : `Stopped sharing ${named}`,
   };
 }
 
-const USE = 'can read, listen to and download it';
+const USE = 'be able to read, listen to and download';
 
 function editionSharingWords(e: SetEditionSharingEffects): Draft {
   const file = `“${e.edition.title}” in ${bookName(e.book)}`;
-  const what = `the edition “${e.edition.title}” of ${bookName(e.book)}`;
+  const what = `“${e.edition.title}” in ${bookName(e.book)}`;
   const done = e.shared ? `Shared ${what}` : `Stopped sharing ${what}`;
   if (e.already) return alreadySo(done);
   if (!e.shared)
     return {
-      title: 'Stop sharing this file?',
+      title: 'Stop sharing this?',
       paragraphs: [
         `Only you will see ${file}. You can share it again at any time.`,
         STAYS_WITH_THEM,
@@ -587,14 +585,14 @@ function editionSharingWords(e: SetEditionSharingEffects): Draft {
     };
   return {
     ...(e.hiddenBy === undefined
-      ? { title: 'Share this file?' }
-      : { title: `Share this file with “${e.hiddenBy}”?`, yes: 'Share' }),
+      ? { title: 'Share this with everyone?' }
+      : { title: `Share this with “${e.hiddenBy}”?`, yes: 'Share' }),
     paragraphs: [
       e.hiddenBy === undefined
-        ? `Everyone who sees the book will see ${file}, and ${USE}.`
-        : `“${e.hiddenBy}”, whose book it is, will see ${file} and ${USE}. They hide it from everyone else, who will see it as soon as they show it.`,
+        ? `Everyone who sees the book will ${USE} ${file}.`
+        : `Only “${e.hiddenBy}”, who owns the book, will ${USE} ${file}. They hide it from everyone else, but can show it at any time.`,
       getsAlong(e),
-      `You can stop at any time. ${STAYS_WITH_THEM}`,
+      `You can stop sharing at any time. ${STAYS_WITH_THEM}`,
     ],
     done,
   };
@@ -602,7 +600,7 @@ function editionSharingWords(e: SetEditionSharingEffects): Draft {
 
 function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
   const file = `“${e.edition.title}” in ${bookName(e.book)}`;
-  const what = `the edition “${e.edition.title}” of ${bookName(e.book)}`;
+  const what = `“${e.edition.title}” in ${bookName(e.book)}`;
   const seen = e.seenBy === 'everyone';
   const done = e.hidden
     ? `Hid ${what} from others`
@@ -612,28 +610,26 @@ function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
   if (e.already) return alreadySo(done);
   if (e.hidden)
     return {
-      title: 'Hide this file?',
+      title: 'Hide this from others?',
       paragraphs: [
-        e.yours
-          ? `Only you will see ${file}. Others who had it lose it until you show it again, which you can at any time.`
-          : `Nobody will see ${file} but you and whoever added it. You can show it again at any time.`,
+        `Only you${e.yours ? '' : ' and the person who added it'} will see ${file}. You can show it again at any time.`,
         STAYS_WITH_THEM,
       ],
       done,
     };
   return {
-    title: 'Show this file?',
+    title: 'Show this to everyone?',
     paragraphs: [
       seen
-        ? `Everyone who sees the book will see ${file}, and ${USE}.`
-        : `Only you see ${bookName(e.book)} now, so nothing changes for others yet. When you share the book, everyone here will see “${e.edition.title}” too, and ${USE}.`,
+        ? `Everyone who sees the book will ${USE} ${file}.`
+        : `Only you see ${bookName(e.book)} now. When you share it, everyone will also ${USE} “${e.edition.title}”.`,
       seen && getsAlong(e),
       `${
         seen && e.undo.how === 'none'
-          ? 'Afterwards it can’t be hidden by itself: others would be left without the book itself. You can stop sharing the book instead.'
+          ? 'You can’t hide it again while you share the book, because others need a file to open. You can stop sharing the book instead.'
           : seen || !e.yours
             ? 'You can hide it again at any time.'
-            : 'Once the book is shared, you can hide it again.'
+            : 'You can hide it again when you share the book.'
       } ${STAYS_WITH_THEM}`,
     ],
     done,
@@ -641,8 +637,8 @@ function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
 }
 
 const alreadySo = (done: string): Draft => ({
-  title: 'It’s like that already',
-  paragraphs: ['It’s like that already.'],
+  title: 'Nothing to change',
+  paragraphs: ['This is already done.'],
   done,
 });
 
@@ -654,12 +650,12 @@ const day = (iso: string) =>
 /** About moving books to the trash that are there already. When they go stays as it was. */
 function thereWords(there: TrashBookEffects[]): Draft {
   const what = there.length === 1 ? bookName(there[0]!.book) : `${there.length} books`;
-  const already = `${what} ${there.length === 1 ? 'is' : 'are'} in the trash already`;
+  const already = `${what} ${there.length === 1 ? 'is' : 'are'} already in the trash`;
   return {
-    title: there.length === 1 ? 'It’s in the trash already' : 'They’re in the trash already',
+    title: 'Already in the trash',
     paragraphs: there.map(
       ({ book, undo }) =>
-        `${bookName(book)} is in the trash already. You can put it back${undo.deleteAfter ? ` until it’s deleted for good, which is after ${day(undo.deleteAfter)}` : ''}.`,
+        `${bookName(book)} is already in the trash. You can restore it${undo.deleteAfter ? ` until ${day(undo.deleteAfter)}. Then it is permanently deleted` : ''}.`,
     ),
     done: already,
   };
@@ -686,28 +682,26 @@ function booksWords(books: OfBooks[]): Draft {
   if (first.operation === 'trashBook') {
     const { days = 0 } = first.undo;
     return {
-      title: `Move ${named(all)} to the trash?`,
+      title: `Move ${named(all)} to trash?`,
       paragraphs: [
         `${named(all)} ${one ? 'leaves your library.' : 'leave your library:'}`,
         ...list(all, 'you share it'),
-        `${one ? 'It waits' : 'They wait'} in the trash with ${its} places, flashcards and shelves, so you can put ${it} back${days > 0 ? ` for ${days} days. Then ${one ? 'it’s' : 'they’re'} deleted for good` : ''}.`,
-        shared.length > 0 &&
-          `You share ${share}. Nobody else here sees ${shared.length === 1 ? 'it' : 'those'} in the trash. Once deleted for good: ${othersKeep(shared.length).replace(/^W/, 'w')}`,
+        `You can restore ${it}, with ${its} places, cards and shelves${days > 0 ? `, for ${days} days. Then ${one ? 'it is' : 'they are'} permanently deleted` : ''}.`,
+        shared.length > 0 && `You share ${share}. ${SHARED_IN_TRASH}`,
         ...thereWords(there).paragraphs,
       ],
-      done: `Moved ${named(all)} to the trash`,
+      done: `Moved ${named(all)} to trash`,
     };
   }
   if (first.operation === 'restoreBook') {
     const own = all.filter((e) => e.seenBy === 'you');
     return {
-      title: `Put ${named(all)} back?`,
+      title: `Restore ${named(all)}?`,
       paragraphs: [
         ...(shared.length
           ? [
-              `You share ${named(shared)}${shared.length > 1 ? ':' : '.'}`,
+              `Everyone on this server will see ${named(shared)} again and can read, listen to and download ${them}${shared.length > 1 ? ':' : '.'}`,
               ...list(shared),
-              `Back in your library, everyone on this server sees ${them} again and can read, listen to and download ${them}.`,
               ...shared.flatMap((e) =>
                 e.operation === 'restoreBook' && e.hidden.length
                   ? [staysHidden(e.hidden, e.book)]
@@ -715,20 +709,20 @@ function booksWords(books: OfBooks[]): Draft {
               ),
             ]
           : []),
-        own.length > 0 && `Only you see ${named(own)}${own.length > 1 ? ':' : '.'}`,
+        own.length > 0 && `Only you will see ${named(own)}${own.length > 1 ? ':' : '.'}`,
         ...list(own),
       ],
-      done: `Put ${named(all)} back from the trash`,
+      done: `Restored ${named(all)} from the trash`,
     };
   }
   return {
-    title: `Delete ${named(all)} for good?`,
+    title: `Permanently delete ${named(all)}?`,
     paragraphs: [
-      `${named(all)} and ${its} places, notes and flashcards are deleted, with Carrel’s ${one ? 'copy' : 'copies'} in the library folder. This can’t be undone.`,
+      `${named(all)} and ${its} files, places, notes and cards are deleted. This can’t be undone.`,
       ...list(all, 'you shared it'),
-      shared.length > 0 && `You shared ${share}. ${othersKeep(shared.length)}`,
-      'The original files in your sources aren’t touched.',
+      shared.length > 0 && `You shared ${share}. ${OTHERS_KEEP}`,
+      'Original files in watched folders stay.',
     ],
-    done: `Deleted ${named(all)} for good`,
+    done: `Permanently deleted ${named(all)}`,
   };
 }

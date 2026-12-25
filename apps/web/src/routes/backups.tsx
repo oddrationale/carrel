@@ -10,7 +10,7 @@ import { ago, bytes } from '../lib/format';
 const KIND: Record<Backup['kind'], string> = {
   daily: 'Daily',
   weekly: 'Weekly',
-  manual: 'Made by you',
+  manual: 'Manual',
 };
 
 /** One line for Settings: "Backed up 3 hours ago · copied off the server". */
@@ -18,20 +18,18 @@ export function backupLine(data: BackupsResponse | undefined): string {
   if (!data) return ' ';
   const last = data.items.find((b) => b.status === 'done');
   const failed = data.items[0]?.status === 'failed';
-  if (!last) return failed ? 'The last backup didn’t finish' : 'Not backed up yet';
+  if (!last) return failed ? 'Last backup failed' : 'No backups yet';
   const when = `Backed up ${ago(last.finishedAt ?? last.createdAt)}`;
-  if (failed) return `${when} · the last backup didn’t finish`;
-  return data.offsite
-    ? `${when}${last.uploaded ? ' · copied off the server' : ' · not copied off the server'}`
-    : when;
+  if (failed) return `${when} · Last backup failed`;
+  return data.offsite ? `${when}${last.uploaded ? ' · Uploaded' : ' · Not uploaded'}` : when;
 }
 
 /** "Every day at 3:00" for the common cron shapes; otherwise the cron itself. */
 export function scheduleLabel(cron: string | null): string {
-  if (!cron) return 'Automatic backups are off.';
+  if (!cron) return 'Automatic backups are off';
   const m = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(cron.trim());
-  if (m) return `A backup is made every day at ${m[2]}:${m[1]!.padStart(2, '0')}.`;
-  return `Backups run on the schedule “${cron}”.`;
+  if (m) return `Every day at ${m[2]}:${m[1]!.padStart(2, '0')}`;
+  return `Schedule: ${cron}`;
 }
 
 export function BackupsPage() {
@@ -49,7 +47,7 @@ export function BackupsPage() {
     mutationFn: () => api.backUpNow(),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.backups });
-      say('Backing up. This takes a minute or two.');
+      say('Backup started.');
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -68,8 +66,7 @@ export function BackupsPage() {
       </div>
       <h1 className="text-display">Backups</h1>
       <p className="text-caption text-text-muted">
-        A backup holds your catalog, reading and listening places, shelves, flashcards and settings.
-        Book files live in the library folder; back that up too.
+        Backups don’t include book files. Back up the library folder separately.
       </p>
 
       <section aria-labelledby="schedule-h">
@@ -81,8 +78,8 @@ export function BackupsPage() {
             <div className="min-w-0 flex-1">
               <p className="text-body">{scheduleLabel(data?.schedule ?? null)}</p>
               <p className="text-caption text-text-muted">
-                Carrel keeps the last {data?.keepDaily ?? 7} daily and {data?.keepWeekly ?? 4}{' '}
-                weekly backups.
+                Keeps the last {data?.keepDaily ?? 7} daily and {data?.keepWeekly ?? 4} weekly
+                backups.
               </p>
             </div>
           </div>
@@ -96,13 +93,14 @@ export function BackupsPage() {
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-body">
-                {data?.offsite ? 'Copied off the server' : 'Only on this server'}
+                {data?.offsite ? 'Uploaded to your storage bucket' : 'Only on this server'}
               </p>
-              <p className="text-caption text-text-muted">
-                {data?.offsite
-                  ? 'Each backup is also uploaded to your storage bucket.'
-                  : 'A lost disk loses the backups too. Set up a storage bucket (see Deploying in the wiki), or download a backup now and then.'}
-              </p>
+              {!data?.offsite && (
+                <p className="text-caption text-text-muted">
+                  If the server’s disk fails, you lose the backups. Set up a storage bucket or
+                  download them.
+                </p>
+              )}
             </div>
           </div>
         </div>

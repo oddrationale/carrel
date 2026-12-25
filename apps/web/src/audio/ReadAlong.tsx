@@ -158,7 +158,7 @@ export function useReadAlong({
           loading: false,
           synced: false,
           nextLabel: null,
-          error: errorMessage(e, 'Read-along couldn’t start.'),
+          error: errorMessage(e, 'Can’t start read-along.'),
         });
       }
     },

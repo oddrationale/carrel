@@ -17,20 +17,18 @@ type SharedEdition = Pick<Edition, 'addedBy' | 'yours' | 'shared' | 'hidden' | '
 export const sharedLine = (book: SharedBook): string | undefined =>
   book.sharedBy ? `Shared by ${book.sharedBy.name}` : book.shared ? 'Shared by you' : undefined;
 
-/** Of a file of one's own on a shared book that others don't see: never shown, or hidden since. */
-const ONLY_YOU_SEE_IT = 'Only you see it';
-
 /** Whose a file on a shared book is, and who sees it. Nothing for what came with the book. */
 export function editionSharedLine(book: SharedBook, edition: SharedEdition): string | undefined {
   const by = edition.addedBy && `Added by ${edition.addedBy.name}`;
-  if (edition.hidden) return by ? `${by} · You hid this from others` : ONLY_YOU_SEE_IT;
+  // (One's own that others don't see: never shown, or hidden since.)
+  if (edition.hidden) return by ? `${by} · Hidden by you` : 'Only you';
   if (!edition.yours) return by;
   const who = !edition.shared
-    ? 'Only you see it'
+    ? 'Only you'
     : edition.hiddenByOwner
-      ? `Hidden from others by ${book.sharedBy?.name ?? 'the book’s owner'}`
-      : 'Everyone here sees it';
-  return `You added this · ${who}`;
+      ? `Hidden by ${book.sharedBy?.name ?? 'the book’s owner'}`
+      : 'Everyone';
+  return `Added by you · ${who}`;
 }
 
 /**
@@ -93,11 +91,11 @@ export function derivedSharing(book: SharedBook, item: StudyItem): EditionSharin
 /** How a file got onto a book, where that isn't with the book itself. Who sees it is `editionSeenBy`'s to say. */
 export function editionAddedLine(book: SharedBook, edition: SharedEdition): string | undefined {
   const by = edition.addedBy && `Added by ${edition.addedBy.name}`;
-  if (edition.hidden) return by ? `${by} · You hid this from others` : ONLY_YOU_SEE_IT;
+  if (edition.hidden) return by && `${by} · Hidden by you`;
   if (!edition.yours) return by;
   return edition.hiddenByOwner
-    ? `You added this · Hidden from others by ${book.sharedBy?.name ?? 'the book’s owner'}`
-    : 'You added this';
+    ? `Added by you · Hidden by ${book.sharedBy?.name ?? 'the book’s owner'}`
+    : 'Added by you';
 }
 
 export type EditionSharing = 'share' | 'keep' | 'hide' | 'show';
@@ -115,10 +113,10 @@ export function editionSharing(
   return undefined;
 }
 export const EDITION_SHARING: Record<EditionSharing, { label: string; done: string }> = {
-  share: { label: 'Share with everyone here', done: 'Everyone here sees it now.' },
-  keep: { label: 'Stop sharing', done: 'Only you see it now.' },
-  hide: { label: 'Hide from everyone else', done: 'Hidden from everyone else.' },
-  show: { label: 'Show to everyone here', done: 'Everyone here sees it now.' },
+  share: { label: 'Share with everyone', done: 'Shared with everyone.' },
+  keep: { label: 'Stop sharing', done: 'Only you can see it now.' },
+  hide: { label: 'Hide from others', done: 'Hidden from others.' },
+  show: { label: 'Show to everyone', done: 'Everyone can see it now.' },
 };
 
 /**
@@ -132,31 +130,31 @@ export function editionSharingDone(
   seenBy?: 'everyone' | 'you',
 ): string {
   if (what === 'share' && hiddenBy !== undefined)
-    return `“${hiddenBy}” sees it now. Nobody else does until they show it.`;
-  if (what === 'show' && seenBy === 'you')
-    return 'It isn’t hidden any more. Others see it once you share the book.';
+    return `Shared with “${hiddenBy}” only. They hide it from others.`;
+  if (what === 'show' && seenBy === 'you') return 'Others will see it when you share the book.';
   return EDITION_SHARING[what].done;
 }
 
 /** Why a book can't be shared: others would find nothing of its own to open in it. */
 export const NOTHING_TO_SHARE = {
-  no_files: 'There are no files in this book, so others would find nothing in it.',
-  all_hidden:
-    'No file of this book that Carrel can open is shown to others, so they would find nothing to open in it. Show one first.',
-  cannot_open:
-    'Carrel can’t open any file of this book, so others would find nothing in it. Add an EPUB, PDF or audiobook first.',
+  no_files: 'This book has no files.',
+  all_hidden: 'The files others can open are hidden. Show one first.',
+  cannot_open: 'Carrel can’t open its files. Add an EPUB, PDF or audiobook first.',
 } as const;
 
 /** In a list, of a shared book: that some of the files added to it aren't shared yet. */
 export const onlyYouLine = (files: number): string =>
-  files === 1 ? '1 file: only you see it' : `${files} files: only you see them`;
+  `${files} ${files === 1 ? 'file' : 'files'} only you see`;
 
 /**
  * What stopping means, always in the same words: whether someone added something is theirs to know. (It is also what
  * happens when a shared book is deleted for good, or goes into a book that isn't shared.)
  */
-export const othersKeep = (books: number): string =>
-  `What other people added to ${books === 1 ? 'it' : 'them'}, such as files, notes and cards, stays theirs, in ${books === 1 ? 'a book' : 'books'} of their own.`;
+export const OTHERS_KEEP = 'Others keep the files, notes and cards they added.';
+
+/** Before a shared book goes to the trash. */
+export const SHARED_IN_TRASH =
+  'Others can’t see books in the trash. After permanent deletion, others keep the files, notes and cards they added.';
 
 /**
  * That moving books into another changes who sees them, when it does. `share`: that what others couldn't see so far
@@ -170,13 +168,13 @@ export function movedSharing(
   const changed = from.filter((b) => !!b.shared !== !!into.shared);
   if (!changed.length) return undefined;
   // Two books being merged often have one title: saying it twice would not tell them apart.
-  const one = changed[0]!.title === into.title ? 'the other one' : `“${changed[0]!.title}”`;
+  const one = changed[0]!.title === into.title ? 'the other book' : `“${changed[0]!.title}”`;
   const it = changed.length === 1 ? one : `${changed.length} of these`;
   if (into.shared && !share)
-    return `Everyone here sees “${into.title}”. Only you will see what comes from ${it}.`;
+    return `Everyone sees “${into.title}”. Only you will see the files from ${it}.`;
   return into.shared
-    ? `Everyone here sees “${into.title}”, so they will see ${it} too.`
-    : `Only you see “${into.title}”, so ${it} won’t be shared any more. ${othersKeep(changed.length)}`;
+    ? `Everyone sees “${into.title}”, so everyone will see ${it} too.`
+    : `Only you see “${into.title}”, so ${it} will no longer be shared. ${OTHERS_KEEP}`;
 }
 
 const quotedList = (editions: Edition[]) =>
@@ -212,12 +210,12 @@ export function notesLostLine(
   // What the book's owner hid, only they read.
   const who =
     book.sharedBy && lost.every((i) => i.hiddenByOwner)
-      ? `${name(book.sharedBy.name)} no longer reads`
-      : 'Others here no longer read';
-  return `${who} ${all}: made from this file, ${lost.length === 1 ? 'it goes' : 'they go'} with it. What people downloaded by then stays with them.`;
+      ? `${name(book.sharedBy.name)} loses`
+      : 'Others lose';
+  return `${who} ${all}, made from this file. What people downloaded stays with them.`;
 }
 
-/** What “Make it its own book” does and what is lost by it, before it does (#172). One paragraph each. */
+/** What “Move to new book” does and what is lost by it, before it does (#172). One paragraph each. */
 export function separateWords(
   book: SharedBook & Pick<BookDetail, 'title' | 'editions' | 'readAlongs' | 'derived'>,
   edition: Edition,
@@ -229,28 +227,23 @@ export function separateWords(
       .filter((r) => r.audioEditionId === edition.id || r.ebookEditionId === edition.id)
       .flatMap((r) => [r.audioEditionId, r.ebookEditionId]),
   );
-  const [madeFrom] = others([edition.sourceEditionId]);
-  const madeOfIt = book.editions.filter((e) => e.sourceEditionId === edition.id);
   const seen = editionSeenBy(book, edition);
   const who =
     seen.who === 'everyone'
-      ? 'Everyone else here'
+      ? 'Everyone else'
       : seen.who === 'two'
         ? (edition.addedBy ?? book.sharedBy)?.name
         : undefined;
   return {
-    title: `Make “${editionName(edition)}” its own book?`,
+    title: `Move “${editionName(edition)}” to a new book?`,
     text: [
-      `It leaves “${book.title}” and shows in your library by itself${who ? ', where only you see it' : ''}. Your place in it is kept.`,
-      synced.length > 0 &&
-        `Its read-along with ${quotedList(synced)} is deleted. Moving it back doesn’t bring that back: it has to be made again.`,
-      madeFrom && `That it was made from “${editionName(madeFrom)}” is forgotten.`,
-      madeOfIt.length > 0 && `That ${quotedList(madeOfIt)} was made from it is forgotten.`,
+      `It leaves “${book.title}” and becomes a separate book${who ? ' that only you see' : ''}. You keep your place.`,
+      synced.length > 0 && `Its read-along with ${quotedList(synced)} is permanently deleted.`,
       who &&
-        `${who} sees it now, and loses it with their place in it. If someone synced it with a file of their own, that read-along is deleted too. What people downloaded by then stays with them.`,
+        `${who} loses it, their place in it and any read-along they made with it. What people downloaded stays with them.`,
       notesLostLine(book, notesOthersLose(book, edition)),
     ].filter((line) => typeof line === 'string'),
-    button: 'Make it its own book',
+    button: 'Move',
   };
 }
 
@@ -263,35 +256,35 @@ export function sharingWords(books: { title: string }[], share: boolean) {
     ? {
         title: `Share ${what}?`,
         text: [
-          `Everyone on this server will see ${it} and can read, listen to and download ${it}.`,
+          `Everyone on this server will be able to read, listen to and download ${it}.`,
           // (Notes shared one by one before stay shared, and a screen that lists them says which.)
-          `Your highlights, cards, reading ${one ? 'place' : 'places'} and any notes you haven’t shared stay private.`,
+          `Your ${one ? 'place' : 'places'}, highlights, cards and unshared notes stay private.`,
           'You can stop sharing at any time.',
         ],
         button: 'Share',
         doing: 'Sharing',
-        done: one ? `Everyone here sees ${what} now.` : `Everyone here sees these ${what} now.`,
+        done: `Shared ${what}.`,
       }
     : {
         title: `Stop sharing ${what}?`,
         text: [
-          `Only you will see ${it}, and ${one ? 'it leaves any shared shelf it is on' : 'they leave the shared shelves they are on'}.`,
-          `${othersKeep(books.length)} Sharing again doesn’t bring that back.`,
+          `Only you will see ${it}. ${one ? 'It leaves' : 'They leave'} shared shelves.`,
+          `${OTHERS_KEEP} Those don’t come back if you share ${it} again.`,
         ],
         button: 'Stop sharing',
         doing: 'Stopping',
-        done: one ? `Only you see ${what} now.` : `Only you see these ${what} now.`,
+        done: `Stopped sharing ${what}.`,
       };
 }
 
 /** The two libraries a shelf can be in, for whoever makes one. */
 export const SHELF_LIBRARIES = {
   /** (`label` is what the Android app still says; `name` is what the library is called.) */
-  mine: { label: 'Mine', name: 'My library', hint: 'Only you see it.' },
+  mine: { label: 'Mine', name: 'My library', hint: 'Only you can see it.' },
   shared: {
     label: 'Shared',
     name: 'Shared library',
-    hint: 'Everyone here sees it and can put shared books on it.',
+    hint: 'Everyone can see it and add shared books.',
   },
 } as const;
 export type ShelfLibrary = keyof typeof SHELF_LIBRARIES;
@@ -299,9 +292,7 @@ export type ShelfLibrary = keyof typeof SHELF_LIBRARIES;
 /** Under a shared shelf's name. Nothing for one's own. */
 export const shelfSharedLine = (shelf: Pick<Shelf, 'shared' | 'madeBy'>): string | undefined =>
   shelf.shared
-    ? ['Everyone here sees it', shelf.madeBy && `Made by ${shelf.madeBy.name}`]
-        .filter(Boolean)
-        .join(' · ')
+    ? ['Shared', shelf.madeBy && `Made by ${shelf.madeBy.name}`].filter(Boolean).join(' · ')
     : undefined;
 
 export interface ShelfGroup {
@@ -312,7 +303,7 @@ export interface ShelfGroup {
 }
 /** Shelves to list: both kinds, told apart, or only one. A kind without any is left out unless it was asked for. */
 export function shelfGroups(all: ShelvesResponse, whose?: ShelfLibrary): ShelfGroup[] {
-  const own = { whose: 'mine' as const, title: 'Your shelves', shelves: all.items };
+  const own = { whose: 'mine' as const, title: 'My shelves', shelves: all.items };
   const shared = { whose: 'shared' as const, title: 'Shared shelves', shelves: all.shared ?? [] };
   if (whose) return [whose === 'mine' ? own : shared];
   return shared.shelves.length
@@ -333,8 +324,8 @@ export const shelvesFor = (
 /** What deleting a shelf means, before it happens. */
 export const deleteShelfText = (shelf: Pick<Shelf, 'shared'>): string =>
   shelf.shared
-    ? 'It goes for everyone here. The books on it stay in the library.'
-    : 'The books on it stay in your library.';
+    ? 'Everyone loses this shelf. The books stay in the library.'
+    : 'The books stay in your library.';
 
 /** So many go in one request: few enough to say how far it is, and to stop in between. */
 export const SHARE_AT_ONCE = 100;
@@ -349,7 +340,7 @@ function inTime<T>(answer: Promise<T>, ms: number): Promise<T> {
   let timer: unknown;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(new Error('Your server didn’t answer. Check the connection, then try again.')),
+      () => reject(new Error('Can’t reach the server. Check your connection and try again.')),
       ms,
     );
   });

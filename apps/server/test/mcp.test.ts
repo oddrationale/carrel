@@ -681,7 +681,7 @@ describe('writing over MCP', () => {
     expect((await app.request(url)).status).toBe(200);
     const code = /and code: (\S+)/.exec(asked.text)![1]!;
     expect(await ok(client, 'delete_for_good', { what: 'replaced_audio', ...older, code })).toMatch(
-      /^Removed 1 older audio file of /,
+      /^Deleted 1 older audio file of /,
     );
     expect((await app.request(url)).status).toBe(404);
     expect(await ok(client, 'delete_for_good', { what: 'replaced_audio', ...older })).toContain(

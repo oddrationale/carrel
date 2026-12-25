@@ -314,7 +314,7 @@ describe('a shelf', () => {
   it('of the user’s own is asked about before it’s deleted, and can be made again as it says', async () => {
     const shelf = { what: 'shelf', shelf_id: library.shelf };
     await expect(says('delete_for_good', shelf)).rejects.toThrow(
-      `The shelf “${MARK} shelf” with 1 book is deleted. The books on it stay in your library.`,
+      `The shelf “${MARK} shelf” with 1 book is deleted. The books stay in your library.`,
     );
     expect(await shelves()).toContain(`${MARK} shelf`);
     const said = await agentAgrees(owner, 'delete_for_good', shelf);

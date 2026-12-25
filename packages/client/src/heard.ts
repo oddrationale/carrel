@@ -28,11 +28,11 @@ export const inWords = (label: string, sure: Sure): string =>
     ? label
     : sure === 'kept'
       ? `${label}, when last checked`
-      : 'Not known until your server answers';
+      : 'Can’t check who sees this';
 
 /** After a change to one file of a book, or to one thing about it, that got no answer from Carrel. */
 export const NOT_KNOWN =
-  'Your server didn’t answer, so it isn’t known whether this was done. The book’s page says it once there is an answer.';
+  'The server didn’t answer. Check the book’s page to see if your change was saved.';
 
 export type HowSure = ReturnType<typeof createHowSure>;
 

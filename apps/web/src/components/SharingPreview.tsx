@@ -39,7 +39,7 @@ export function EveryoneWillSee({ books }: { books: SharingBook[] }) {
       {seen.length > 0 && (
         <section aria-labelledby="everyone-will-see">
           <h3 id="everyone-will-see" className="text-body font-medium">
-            What everyone will see
+            Everyone will see
           </h3>
           <ul className="mt-1 flex flex-col gap-2">
             {seen.map((b) => (

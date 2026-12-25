@@ -91,9 +91,11 @@ describe('a file that an agent adds', () => {
     expect(said).toContain(`set_sharing with edition_id: ${short(e.id)} and shared: true`);
     const show = { edition_id: e.id, shared: true };
     const words = await asked('set_sharing', show);
-    expect(words).toMatch(/Everyone who sees the book will see “.*”, and can read/);
+    expect(words).toMatch(
+      /Everyone who sees the book will be able to read, listen to and download “/,
+    );
     expect(words).toContain('You can hide it again at any time.');
-    expect(await agreed('set_sharing', show)).toMatch(/^Everyone here sees it now\./);
+    expect(await agreed('set_sharing', show)).toMatch(/^Everyone can see it now\./);
     expect((await editionsFor(asOther, book)).map((x) => x.title)).toContain(title);
   }
 
@@ -335,11 +337,13 @@ describe('a hidden file', () => {
     await hide(library.extra);
     const show = { edition_id: library.extra, shared: true };
     const words = await asked('set_sharing', show);
-    expect(words).toContain(`Only you see ${NIGHTS} now, so nothing changes for others yet.`);
-    expect(words).not.toContain('Everyone who sees the book will see');
+    expect(words).toContain(
+      `Only you see ${NIGHTS} now. When you share it, everyone will also be able`,
+    );
+    expect(words).not.toContain('Everyone who sees the book will');
     const said = await agreed('set_sharing', show);
     expect(said).toContain('only the user sees it for now');
-    expect(said).not.toContain('Everyone here sees it now');
+    expect(said).not.toContain('Everyone can see it now');
     expect((await lastChange()).summary).toMatch(
       /^Stopped hiding .*: others see it when the book is shared$/,
     );
@@ -468,9 +472,8 @@ describe('removing an edition', () => {
 
 describe('when others take along what they added', () => {
   const stop = () => ({ book_ids: [library.book], shared: false });
-  const ANY =
-    'If a file of yours is synced for read-along with one that someone else added, that read-along is deleted for good.';
-  const OWN = `That goes for “${MARK} Nights by ear” in ${NIGHTS}.`;
+  const ANY = 'Read-alongs between your files and files that others added are permanently deleted.';
+  const OWN = `“${MARK} Nights by ear” in ${NIGHTS}.`;
 
   it('the user hears which of their files loses its read-along', async () => {
     const { pairs } = await gather();
@@ -488,7 +491,7 @@ describe('when others take along what they added', () => {
       book_id: library.other,
       from_book_ids: [library.book],
     });
-    expect(words).toContain(ANY);
+    expect(words).toContain('that read-along is deleted for good.');
     expect(words).toContain(OWN);
   });
 
@@ -535,7 +538,7 @@ describe('moving books into another', () => {
     expect(words).toContain(`2 books become part of ${NIGHTS}, and stop being books of their own:`);
     expect(words).toContain('\n“Open by Pip” · everyone here sees it already\n');
     expect(words).toContain('\n“Own by Pip” · everyone here will see it\n');
-    expect(words).toContain(`so they will see “Own” too.`);
+    expect(words).toContain(`so everyone will see “Own” too.`);
     const back = await asked('move_files', {
       as: 'companion',
       book_id: library.other,

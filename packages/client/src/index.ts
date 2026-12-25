@@ -131,7 +131,6 @@ export {
   emptyBookSelection,
   searchBooksHeading,
   searchResultIds,
-  SEARCH_SELECT_ALL_NOTE,
   sharingSelection,
 } from '@carrel/shared';
 export {
@@ -217,7 +216,8 @@ export {
   seenFileLine,
   seenItemLine,
   staysHidden,
-  othersKeep,
+  OTHERS_KEEP,
+  SHARED_IN_TRASH,
   notesLostLine,
   notesOthersLose,
   movedSharing,
@@ -346,7 +346,7 @@ export function createClient(opts: ClientOptions) {
       throw new ApiError(
         0,
         'network_error',
-        'Your server didn’t answer. Check the connection, then try again.',
+        'Can’t reach the server. Check your connection and try again.',
         e,
       );
     }
@@ -373,12 +373,7 @@ export function createClient(opts: ClientOptions) {
     const missing =
       res.status === 404 && err?.message === 'No such endpoint.' && (serverLevel ?? 0) < API_LEVEL;
     const apiErr = missing
-      ? new ApiError(
-          404,
-          'server_too_old',
-          'Your Carrel server needs an update before this works.',
-          data,
-        )
+      ? new ApiError(404, 'server_too_old', 'Update your Carrel server to use this.', data)
       : new ApiError(
           res.status,
           err?.code ?? `http_${res.status}`,
@@ -434,7 +429,7 @@ export function createClient(opts: ClientOptions) {
     )) as LibraryCatalog | undefined;
     if (status === 304 && tag) return null;
     if (!Array.isArray(catalog?.books) || !Array.isArray(catalog.shelves))
-      throw new ApiError(status, 'bad_answer', 'Your server’s answer wasn’t complete. Try again.');
+      throw new ApiError(status, 'bad_answer', 'Something went wrong. Try again.');
     return { tag: newTag, catalog };
   }
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.20.0](https://github.com/oddrationale/carrel/compare/v0.19.0...v0.20.0) (2026-12-25)
+
+
+### New
+
+* Agents see who can open each file, and how much a read-along covers ([#323](https://github.com/oddrationale/carrel/issues/323)) ([e252dfa](https://github.com/oddrationale/carrel/commit/e252dfa63012c60a1cdfd3e4642c5043b303fef5))
+
+
+### Fixed
+
+* Highlights in AI narrations stay with the voice ([#325](https://github.com/oddrationale/carrel/issues/325)) ([4d2b41a](https://github.com/oddrationale/carrel/commit/4d2b41a144b1a1b51aea9586c32f0f79bdbcb642))
+
 ## [0.19.0](https://github.com/oddrationale/carrel/compare/v0.18.0...v0.19.0) (2026-12-25)
 
 

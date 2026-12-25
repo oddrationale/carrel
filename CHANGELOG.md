@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/oddrationale/carrel/compare/v0.26.1...v0.27.0) (2026-12-25)
+
+
+### New
+
+* **web:** Undo takes back several answers in a review ([#383](https://github.com/oddrationale/carrel/issues/383)) ([f200f56](https://github.com/oddrationale/carrel/commit/f200f56e05a34e51c24cfe7a14c01c87805a3787))
+
 ## [0.26.1](https://github.com/oddrationale/carrel/compare/v0.26.0...v0.26.1) (2026-12-25)
 
 

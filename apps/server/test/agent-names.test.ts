@@ -3,6 +3,7 @@
  * where it would look like the server's words, or lets it end the quotes around it. Every name in the library is made
  * a nasty one, and every tool in access-samples.ts is used on it, so a new tool or a new name can't be left out.
  */
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vite-plus/test';
 import { shareBook } from '../src/services/sharing.js';
 import {
@@ -146,6 +147,17 @@ async function extras() {
   const job = (status: string, error: string | null) =>
     one(sql`insert into jobs (kind, status, label, error, user_id)
       values ('import', ${status}, ${`Adding ${MARK}`}, ${error}, ${me}::uuid) returning id`);
+  const at = new Date().toISOString();
+  await asOwner('PUT', `/bookmarks/${randomUUID()}`, {
+    userId: me,
+    editionId: library.ebook,
+    locator: { editionId: library.ebook },
+    fraction: 0.3,
+    label: MARK,
+    name: MARK,
+    createdAt: at,
+    changedAt: at,
+  });
   await sql`update books set series_name = ${MARK} where id = ${library.book}::uuid`;
   await sql`update files set replaced_at = now() where id = (
     select id from files where edition_id = ${library.audiobook}::uuid limit 1)`;
@@ -212,6 +224,8 @@ it('looks like a name wherever it is', { timeout: 120_000 }, async () => {
     'needs_look.title',
     'needs_look.source_label',
     'progress.label',
+    'marks.label',
+    'marks.name',
     'shelves.name',
     'text_segments.chapter_label',
     'users.name',

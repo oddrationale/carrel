@@ -84,7 +84,7 @@ describe('the list', () => {
 
   it('runs only what looks, and names what there is in its answer', async () => {
     const all = await operations();
-    expect(RUN).toHaveLength(8);
+    expect(RUN).toHaveLength(9);
     for (const [name, listed] of RUN) {
       const o = all.get(name)!;
       expect(o.method, name).toBe('get');

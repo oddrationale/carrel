@@ -13,6 +13,7 @@ import {
   other,
   owner,
   reset,
+  resetWithThree,
   startWorld,
   stopWorld,
   use,
@@ -228,10 +229,11 @@ it('returns a private ETag, 304 when unchanged and a different tag when visibili
 });
 
 it('announces a change only to the person who made it, and only once on retry', async () => {
+  await resetWithThree();
   await share(true);
   const id = randomUUID();
   const data = body(other.id);
-  const heard = await hearing('other', async (during) => {
+  const heard = await hearing('owner', async (during) => {
     await during(async () => {
       await saved(id, data, other.session);
       await saved(id, data, other.session);

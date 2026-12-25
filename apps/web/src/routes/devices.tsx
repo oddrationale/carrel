@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, CircleAlert, Monitor, Smartphone } from 'lucide-react';
-import type { Device, SignInSettings } from '@carrel/shared';
+import { ChevronLeft, Monitor, Smartphone } from 'lucide-react';
+import { passwordsLine, passwordsOffWords, type Device, type SignInSettings } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Dialog } from '../components/Dialog';
 import { EmailCodeField, usePendingEmail } from '../components/EmailCode';
@@ -10,7 +10,6 @@ import { DeviceCode } from '../components/OneTimeCode';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, Spinner } from '../components/ui';
 import { ago, plural } from '../lib/format';
-import { leftOut, namesOf } from './people';
 import { meQuery } from '../lib/places';
 
 /** One line for Settings: "Signed in on 3 devices". */
@@ -320,68 +319,42 @@ function EmailDialog({
 }
 
 /** For whoever runs the server: passwords off, once signing in by email is known to work, and on again. */
-function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
+function PasswordsLine({ settings }: { settings: SignInSettings }) {
   const qc = useQueryClient();
   const say = useSnack();
   const [asking, setAsking] = useState(false);
   const people = useQuery({ queryKey: qk.people, queryFn: api.people, enabled: asking });
-  const without = leftOut(people.data?.people);
+  const words = passwordsOffWords(people.data?.people ?? []);
   const turn = useMutation({
-    mutationFn: (on: boolean) =>
-      on
-        ? api.turnPasswords(true)
-        : api.turnPasswords(
-            false,
-            without.map((p) => p.id),
-          ),
-    onSuccess: (_r, on) => {
-      setAsking(false);
-      say(on ? 'Passwords turned on.' : 'Passwords turned off.');
-    },
+    mutationFn: (on: boolean) => api.turnPasswords(on, on ? undefined : words.leaveOut),
+    onSuccess: (_r, on) => say(on ? 'Passwords turned on.' : 'Passwords turned off.'),
     onError: (e) => {
       // (Someone more came to be without a confirmed address since this was opened.)
       void people.refetch();
-      setAsking(false);
       say(errorMessage(e));
     },
-    onSettled: () =>
-      Promise.all([qk.signIn, qk.status].map((queryKey) => qc.invalidateQueries({ queryKey }))),
+    onSettled: () => {
+      setAsking(false);
+      return Promise.all(
+        [qk.signIn, qk.status].map((queryKey) => qc.invalidateQueries({ queryKey })),
+      );
+    },
   });
-  if (s.passwordsOff) {
-    const text = s.passwords
-      ? 'Passwords are off, but they work until this server can send email again.'
-      : 'Passwords are off. Everyone signs in with a code by email.';
-    return s.owner ? (
-      <Line
-        text={text}
-        button="Turn on"
-        onClick={() => turn.mutate(true)}
-        busy={turn.isPending}
-        testid="passwords-on"
-      />
-    ) : (
-      <Line text={text} />
-    );
-  }
-  if (!s.owner || !s.canSend) return null;
-  const first = !s.emailConfirmed
-    ? 'To turn off passwords for this server, confirm your email address and sign in by email once.'
-    : !s.emailUsed
-      ? 'To turn off passwords for this server, sign in by email once.'
-      : null;
-  if (first) return <Line text={first} />;
+  const line = passwordsLine(settings);
+  if (!line) return null;
   return (
     <>
       <Line
-        text="Everyone can sign in with a code by email instead."
-        button="Turn off passwords"
-        onClick={() => setAsking(true)}
-        testid="passwords-off"
+        text={line.text}
+        button={line.turn && (line.turn === 'on' ? 'Turn on' : 'Turn off passwords')}
+        onClick={() => (line.turn === 'on' ? turn.mutate(true) : setAsking(true))}
+        busy={turn.isPending}
+        testid={`passwords-${line.turn}`}
       />
       <Dialog
         open={asking}
         onClose={() => setAsking(false)}
-        title="Turn off passwords?"
+        title={words.title}
         footer={
           <>
             <span className="flex-1" />
@@ -400,37 +373,23 @@ function PasswordsLine({ settings: s }: { settings: SignInSettings }) {
               disabled={turn.isPending || !people.data || people.isFetching}
               data-testid="passwords-off-yes"
             >
-              {without.length ? 'Turn off anyway' : 'Turn off'}
+              {words.button}
             </button>
           </>
         }
       >
         <div className="flex flex-col gap-3 text-body">
-          <p>
-            Everyone on this server will sign in with a code by email. Nobody is signed out now.
-          </p>
+          <p>{words.text}</p>
           {people.isError && (
             <p className="text-danger" role="alert">
               {errorMessage(people.error)}
             </p>
           )}
-          {without.length > 0 && (
-            <div className="rounded-[12px] bg-surface-2 px-4 py-3" data-testid="left-out">
-              <p className="flex items-start gap-2 text-warning">
-                <CircleAlert size={18} className="mt-1 flex-none" />
-                <span>{namesOf(without)} can’t sign in: no confirmed email address.</span>
-              </p>
-              <p className="mt-2 text-caption text-text-muted">
-                Ask them to confirm it first in Settings → Devices and password. You can also create
-                a sign-in link for them in Settings → People.
-              </p>
-            </div>
+          {words.warning && (
+            <p className="text-warning" data-testid="left-out">
+              {words.warning}
+            </p>
           )}
-          <p>Old Android apps need a password to sign in. To update, close and reopen the app.</p>
-          <p>
-            If email stops working, turn passwords on here, or run{' '}
-            <code className="font-mono text-caption">passwords-on</code> on the server.
-          </p>
         </div>
       </Dialog>
     </>

@@ -1,5 +1,5 @@
 import type { Device, SignInSettings } from '@carrel/client';
-import { ApiError } from '@carrel/client';
+import { ApiError, passwordsLine, passwordsOffWords } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
@@ -21,7 +21,7 @@ import { Sheet } from '@/components/Sheet';
 import { SwitchVisual } from '@/components/Switch';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
-import { ago, namesOf } from '@/lib/format';
+import { ago } from '@/lib/format';
 import { displayHost } from '@/lib/url';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -41,6 +41,7 @@ export default function DevicesScreen() {
   const [emailing, setEmailing] = useState<'test' | 'change' | null>(null);
   const items = devices.data?.items ?? [];
   const settings = signIn.data;
+  const passwords = settings && passwordsLine(settings);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: [key, 'devices'] });
     void qc.invalidateQueries({ queryKey: [key, 'sign-in'] });
@@ -72,21 +73,13 @@ export default function DevicesScreen() {
     // (Someone may have confirmed their address, or been invited, since.)
     const { data, error } = await people.refetch();
     if (error) return snack.show(messageOf(error));
-    const without = (data?.people ?? []).filter((p) => !p.removedAt && !p.emailConfirmed);
+    const words = passwordsOffWords(data?.people ?? []);
     confirm(
-      'Turn off passwords?',
-      'Everyone on this server will sign in with a code by email. Nobody is signed out now.\n\n' +
-        (without.length
-          ? `${namesOf(without)} can’t sign in: no confirmed email address. Ask them to confirm it first in Settings → Devices and password. You can also create a sign-in link for them in Settings → People.\n\n`
-          : '') +
-        'Old Android apps need a password to sign in. To update, close and reopen the app.\n\n' +
-        'If email stops working, turn passwords on here, or run passwords-on on the server.',
-      ['Cancel', without.length ? 'Turn off anyway' : 'Turn off'],
+      words.title,
+      [words.text, words.warning].filter(Boolean).join('\n\n'),
+      ['Cancel', words.button],
       async () => {
-        await client.turnPasswords(
-          false,
-          without.map((p) => p.id),
-        );
+        await client.turnPasswords(false, words.leaveOut);
         return 'Passwords turned off.';
       },
     );
@@ -148,12 +141,18 @@ export default function DevicesScreen() {
                 <Button label="Change password" size="sm" onPress={() => setChanging(true)} />
               </Note>
             ) : null}
-            {settings ? (
-              <PasswordsNote
-                settings={settings}
-                onOff={() => void passwordsOff()}
-                onOn={passwordsOn}
-              />
+            {passwords ? (
+              <Note text={passwords.text}>
+                {passwords.turn === 'on' ? (
+                  <Button label="Turn on" size="sm" onPress={passwordsOn} />
+                ) : passwords.turn ? (
+                  <Button
+                    label="Turn off passwords"
+                    size="sm"
+                    onPress={() => void passwordsOff()}
+                  />
+                ) : null}
+              </Note>
             ) : null}
           </>
         )}
@@ -295,42 +294,6 @@ function EmailGroup({
         </>
       ) : null}
     </>
-  );
-}
-
-/** For whoever runs the server: passwords off, once signing in by email is known to work, and on again. */
-function PasswordsNote({
-  settings: s,
-  onOff,
-  onOn,
-}: {
-  settings: SignInSettings;
-  onOff: () => void;
-  onOn: () => void;
-}) {
-  if (s.passwordsOff)
-    return (
-      <Note
-        text={
-          s.passwords
-            ? 'Passwords are off, but they work until this server can send email again.'
-            : 'Passwords are off. Everyone signs in with a code by email.'
-        }
-      >
-        {s.owner ? <Button label="Turn on" size="sm" onPress={onOn} /> : null}
-      </Note>
-    );
-  if (!s.owner || !s.canSend) return null;
-  if (!s.emailConfirmed)
-    return (
-      <Note text="To turn off passwords for this server, confirm your email address and sign in by email once." />
-    );
-  if (!s.emailUsed)
-    return <Note text="To turn off passwords for this server, sign in by email once." />;
-  return (
-    <Note text="Everyone can sign in with a code by email instead.">
-      <Button label="Turn off passwords" size="sm" onPress={onOff} />
-    </Note>
   );
 }
 

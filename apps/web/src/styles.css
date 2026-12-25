@@ -441,6 +441,10 @@
   .dark .seg button[aria-checked='true'] {
     background: #34343a;
   }
+  /* (In the reader the colours are the page's, which needn't be the app's.) */
+  .seg.reader-seg button[aria-checked='true'] {
+    background: var(--seg-on);
+  }
   .seg .n {
     font-weight: 400;
     color: var(--color-text-muted);

@@ -37,6 +37,7 @@ function applyBookJob(job: Job) {
 function askAgain() {
   howSure.outdate();
   void invalidateLibrary();
+  void queryClient.invalidateQueries({ queryKey: qk.bookmarks });
 }
 
 /** Live updates over SSE: job status and library nudges. */
@@ -77,7 +78,10 @@ function useServerEvents() {
       es.addEventListener('library', (e) => {
         try {
           const ev = JSON.parse((e as MessageEvent).data) as { reason: string; bookId?: string };
-          if (ev.reason === 'bookmarks') return;
+          if (ev.reason === 'bookmarks') {
+            void queryClient.invalidateQueries({ queryKey: qk.bookmarks });
+            return;
+          }
           if (ev.reason === 'progress') {
             // Our own saves also come back here; refresh the light-weight lists only.
             void queryClient.invalidateQueries({ queryKey: qk.home });

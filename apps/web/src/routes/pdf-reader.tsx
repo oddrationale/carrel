@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronLeft, List, Minus, Plus, Undo2, ZoomIn } from 'lucide-react';
 import {
   createPdfReader,
+  parsePlace,
   pdfKey,
   type PdfFit,
   type PdfPictures,
@@ -22,6 +23,7 @@ import { useSavePlace } from '../lib/save-place';
 import { useReadingAwake } from '../lib/awake';
 import { Spinner, Switch } from '../components/ui';
 import { barButton, Drawer, PALETTE, ThemeChoice, type Pal } from '../components/reader-parts';
+import { ContentsTabs, useBookmarks, type BookmarkPlace } from '../components/Bookmarks';
 
 type Panel = null | 'contents' | 'view';
 
@@ -79,6 +81,11 @@ export default function PdfReaderView({
     readerRef.current?.flush(),
   );
 
+  const marks = useBookmarks(editionId, true);
+  const places = useRef(marks.places);
+  places.current = marks.places;
+  useEffect(() => readerRef.current?.setBookmarks(marks.places), [marks.places]);
+
   useEffect(() => {
     const el = host.current;
     if (!el) return;
@@ -99,6 +106,7 @@ export default function PdfReaderView({
         placed({ ...e, chapterLabel: `Page ${e.page}` });
       },
       onToc: setToc,
+      onBookmarks: marks.setHere,
       onZoom: setZoom,
       onFollow: (from) =>
         setWayBack({ href: from.locator.href, label: `Back to page ${from.page}` }),
@@ -114,6 +122,7 @@ export default function PdfReaderView({
         setProblem({ kind: e.problem, message: e.message });
       },
     });
+    r.setBookmarks(places.current);
     readerRef.current = r;
     (window as unknown as { __carrelReader: PdfReaderHandle }).__carrelReader = r;
     return () => {
@@ -145,7 +154,7 @@ export default function PdfReaderView({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const r = readerRef.current;
-      if (!r || !ready) return;
+      if (!r || !ready || e.defaultPrevented) return;
       if (e.key === 'Escape' && panel) {
         setPanel(null);
         return;
@@ -216,6 +225,7 @@ export default function PdfReaderView({
             <div className="hidden items-center sm:flex">
               <ZoomButtons pal={pal} zoom={zoom} reader={readerRef} disabled={!ready} />
             </div>
+            {marks.button(pal, ready && loc ? bookmarkPlace(loc) : null)}
             <button
               type="button"
               className="iconbtn"
@@ -296,24 +306,36 @@ export default function PdfReaderView({
           />
         )}
         {panel === 'contents' && (
-          <Drawer pal={pal} title="Contents" onClose={() => setPanel(null)}>
-            <Contents
+          <Drawer pal={pal} title={bookTitle} onClose={() => setPanel(null)}>
+            <ContentsTabs
+              marks={marks}
               pal={pal}
-              toc={toc}
-              loc={loc}
-              onPage={(page) => {
+              label="Contents"
+              onGo={(locator) => {
                 setPanel(null);
-                void readerRef.current?.goToPage(page);
+                void readerRef.current?.goTo(locator);
               }}
-              onPick={(href) => {
-                setPanel(null);
-                void readerRef.current?.goTo(href);
-              }}
-            />
+            >
+              <Contents
+                pal={pal}
+                toc={toc}
+                loc={loc}
+                onPage={(page) => {
+                  setPanel(null);
+                  void readerRef.current?.goToPage(page);
+                }}
+                onPick={(href) => {
+                  setPanel(null);
+                  void readerRef.current?.goTo(href);
+                }}
+              />
+            </ContentsTabs>
           </Drawer>
         )}
       </div>
 
+      {marks.dialog}
+      <style>{`:root{--snack-bottom:calc(48px + var(--safe-bottom))}`}</style>
       <footer
         className="mb-[max(0px,calc(var(--safe-bottom)-12px))] flex h-10 flex-none items-center justify-between gap-4 px-4 text-[13px] leading-[18px] tabular sm:px-6"
         style={{ color: pal.muted }}
@@ -339,6 +361,14 @@ export default function PdfReaderView({
     </div>
   );
 }
+
+/** A bookmark is on the page being read, which needn't be the one at the top of the screen. */
+const bookmarkPlace = ({ locator, fraction, page }: PdfRelocateEvent): BookmarkPlace => ({
+  locator:
+    parsePlace(locator.href)?.page === page ? locator : { ...locator, href: `#page=${page}` },
+  fraction,
+  label: `Page ${page}`,
+});
 
 /** The file is there, but this reader can't show it. */
 const canDownload = (problem: PdfProblem) =>

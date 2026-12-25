@@ -8,6 +8,7 @@ import { palettes } from './theme.js';
 import type {
   ReadAlongGranularity,
   ReadAlongSpan,
+  ReaderBookmark,
   ReaderFlow,
   ReaderLayout,
   ReaderLocator,
@@ -30,6 +31,7 @@ type OutMessage =
   | { type: 'searchResults'; query: string; hits: SearchHit[]; total: number; done: boolean }
   | { type: 'matchResult'; href: string; found: boolean }
   | { type: 'error'; message: string }
+  | { type: 'bookmarks'; here: string[] }
   | { type: 'tap'; x: number; y: number }
   | { type: 'selection'; text: string | null; cfi?: string; href?: string }
   | { type: 'readAlongSeek'; spanIndex: number }
@@ -54,6 +56,7 @@ type Command = { v?: number } & (
   | { type: 'setFlow'; flow: ReaderFlow }
   | { type: 'clearSelection' }
   | { type: 'flush' }
+  | { type: 'setBookmarks'; bookmarks: ReaderBookmark[] }
   | { type: 'goToFirstMatch'; href: string; phrase?: string; q?: string }
   | { type: 'highlightPhrase'; text: string }
   | { type: 'nextSection' }
@@ -82,6 +85,7 @@ const COMMANDS = new Set([
   'setFlow',
   'clearSelection',
   'flush',
+  'setBookmarks',
   'goToFirstMatch',
   'highlightPhrase',
   'nextSection',
@@ -218,6 +222,7 @@ if (srcParam && !src) {
         locator: edition ? { editionId: edition, ...e.locator } : e.locator,
       });
     },
+    onBookmarks: (here) => post({ type: 'bookmarks', here }),
     onTap: (e) => post({ type: 'tap', ...e }),
     onSelect: (e) => post({ type: 'selection', ...(e ?? { text: null }) }),
     onReadAlongSeek: (e) => post({ type: 'readAlongSeek', spanIndex: e.spanIndex }),
@@ -290,6 +295,9 @@ if (srcParam && !src) {
         break;
       case 'flush':
         reader.flush();
+        break;
+      case 'setBookmarks':
+        reader.setBookmarks(Array.isArray(cmd.bookmarks) ? cmd.bookmarks : []);
         break;
       case 'goToFirstMatch': {
         const href = cmd.href;

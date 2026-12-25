@@ -8,13 +8,14 @@ import type {
   PdfRelocateEvent,
   PdfTocItem,
 } from './pdf/index.js';
-import type { ReaderLocator, ReaderTheme } from './types.js';
+import type { ReaderBookmark, ReaderLocator, ReaderTheme } from './types.js';
 
 export type PdfOutMessage =
   | { type: 'ready'; sectionCount: number; pageCount: number; layout: 'pdf' }
   | { type: 'relocate'; [k: string]: unknown }
   | { type: 'move'; [k: string]: unknown }
   | { type: 'toc'; items: PdfTocItem[] }
+  | { type: 'bookmarks'; here: string[] }
   | { type: 'tap'; x: number; y: number }
   | { type: 'zoom'; fit: PdfFit; zoom: number; percent: number }
   | { type: 'follow'; page: number; href: string }
@@ -26,6 +27,7 @@ export type PdfOutMessage =
 type PdfCommand =
   | { type: 'goTo'; target?: ReaderLocator | string; locator?: ReaderLocator; href?: string }
   | { type: 'goToPage'; page: number }
+  | { type: 'setBookmarks'; bookmarks: ReaderBookmark[] }
   | { type: 'setTheme'; theme: ReaderTheme }
   | { type: 'setPictures'; pictures: PdfPictures }
   | { type: 'setFit'; fit: PdfFit }
@@ -90,6 +92,7 @@ export function startPdf(page: {
     onRelocate: (e) => post({ type: 'relocate', ...place(e) }),
     // (The app can close the page at any moment, and then it is too late to ask where they were.)
     onMove: (e) => post({ type: 'move', ...place(e) }),
+    onBookmarks: (here) => post({ type: 'bookmarks', here }),
     onTap: (e) => post({ type: 'tap', ...e }),
     onZoom: (e) => post({ type: 'zoom', ...e }),
     onFollow: (from) => post({ type: 'follow', page: from.page, href: from.locator.href }),
@@ -121,6 +124,9 @@ export function startPdf(page: {
       }
       case 'goToPage':
         void reader.goToPage(Number(cmd.page)).catch(() => {});
+        break;
+      case 'setBookmarks':
+        reader.setBookmarks(Array.isArray(cmd.bookmarks) ? cmd.bookmarks : []);
         break;
       case 'setTheme':
         page.setPageTheme(cmd.theme);

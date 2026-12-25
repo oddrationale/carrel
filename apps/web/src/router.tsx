@@ -7,7 +7,7 @@ import {
   redirect,
   retainSearchParams,
 } from '@tanstack/react-router';
-import { type MeResponse, librarySearch, type LibrarySearch } from '@carrel/shared';
+import { type MeResponse, librarySearch, sawPage, type LibrarySearch } from '@carrel/shared';
 import { api, ApiError, qk, queryClient, routeApi } from './lib/api';
 import { askMe, mark, signedIn } from './lib/places';
 import { prepareLibraryHome } from './lib/library-queries';
@@ -37,6 +37,8 @@ const BackupsPage = lazyRouteComponent(() => import('./routes/backups'), 'Backup
 const InvitePage = lazyRouteComponent(() => import('./routes/invite'), 'InvitePage');
 const WelcomePage = lazyRouteComponent(() => import('./routes/invite'), 'WelcomePage');
 const PeoplePage = lazyRouteComponent(() => import('./routes/people'), 'PeoplePage');
+const ReportProblemPage = lazyRouteComponent(() => import('./routes/report'), 'ReportProblemPage');
+const ReportsPage = lazyRouteComponent(() => import('./routes/reports'), 'ReportsPage');
 
 const str = (v: unknown) => (typeof v === 'string' && v.length ? v : undefined);
 const num = (v: unknown) => {
@@ -211,6 +213,19 @@ export const peopleRoute = createRoute({
   component: PeoplePage,
 });
 
+export const reportRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings/report',
+  component: ReportProblemPage,
+});
+
+export const reportsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings/reports',
+  beforeLoad: onlyForWhoRunsIt,
+  component: ReportsPage,
+});
+
 export type ReaderSearch = {
   href?: string;
   q?: string;
@@ -279,6 +294,8 @@ const routeTree = rootRoute.addChildren([
       trashRoute,
       backupsRoute,
       peopleRoute,
+      reportRoute,
+      reportsRoute,
     ]),
     readerRoute,
     listenRoute,
@@ -295,6 +312,8 @@ export const router = createRouter({
   scrollRestoration: true,
   defaultPendingMinMs: 0,
 });
+
+router.subscribe('onResolved', ({ toLocation }) => sawPage(toLocation.pathname));
 
 declare module '@tanstack/react-router' {
   interface Register {

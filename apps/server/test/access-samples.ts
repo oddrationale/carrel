@@ -369,6 +369,17 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'GET /backups': () => ({ path: '/backups', other: 403 }),
   'POST /backups': () => ({ path: '/backups', other: 403 }),
   'GET /backups/:id/download': (l) => ({ path: `/backups/${l.backup}/download`, other: 403 }),
+
+  // Problem reports: anyone sends one, only whoever runs the server reads them.
+  'POST /reports': () => ({
+    path: '/reports',
+    body: { text: 'It stops.', page: 'Reader', system: 'Firefox on Linux', appVersion: '1.0.0' },
+    other: 200,
+  }),
+  'GET /reports': () => ({ path: '/reports', other: 403 }),
+  'PATCH /reports/:id': (l) => ({ path: `/reports/${l.report}`, body: { done: true }, other: 403 }),
+  'DELETE /reports/:id': (l) => ({ path: `/reports/${l.report}`, other: 403 }),
+  'GET /reports/:id/screenshot': (l) => ({ path: `/reports/${l.report}/screenshot`, other: 403 }),
 };
 
 export interface ToolSample {
@@ -377,6 +388,8 @@ export interface ToolSample {
   other: 'nothing' | 'error';
   /** Whose it is gets an error too: their library has nothing it can be done with (another test does it) */
   own?: 'error';
+  /** Only for whoever runs the server, who reads there what others wrote */
+  server?: true;
 }
 
 /** Every tool with something for each of the things it does. */
@@ -426,6 +439,7 @@ const TOOLS: Record<string, (l: FullLibrary) => ToolSample | ToolSample[]> = {
     { args: { operation: 'getStudyStats' }, other: 'nothing' },
     { args: { operation: 'getStudySummary' }, other: 'nothing' },
     { args: { operation: 'listJobs' }, other: 'nothing' },
+    { args: { operation: 'listProblemReports' }, other: 'error', server: true },
   ],
 
   add_cards: (l) => ({

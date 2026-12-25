@@ -31,6 +31,7 @@ export * from './effects.js';
 export * from './sharing.js';
 export * from './book-files.js';
 export * from './version.js';
+export * from './report.js';
 export * from './time-zone.js';
 export * from './place-in-book.js';
 export { bookListLetter } from './book-letter.js';

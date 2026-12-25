@@ -112,6 +112,7 @@ export const qk = {
   trash: ['library', 'trash'] as const,
   backups: ['backups'] as const,
   sources: ['sources'] as const,
+  reports: ['reports'] as const,
   needs: ['needs-a-look'] as const,
   jobs: ['jobs'] as const,
   connections: ['connections'] as const,

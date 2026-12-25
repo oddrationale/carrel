@@ -1,4 +1,11 @@
-import { aboutLine, otherTimeZone, timeZoneLabel, type PeopleResponse } from '@carrel/client';
+import {
+  aboutLine,
+  otherTimeZone,
+  REPORT_WORDS,
+  REPORTS_SINCE,
+  timeZoneLabel,
+  type PeopleResponse,
+} from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
@@ -51,7 +58,7 @@ function peopleLine(d: PeopleResponse) {
 }
 
 export default function SettingsScreen() {
-  const { session, phone, signOut, endSession, moveServer, setServerUrl } = useSession();
+  const { client, session, phone, signOut, endSession, moveServer, setServerUrl } = useSession();
   const offline = useOffline();
   const books = offline.books();
   const booksSize = books.reduce((n, b) => n + onPhone(offline, b).bytes, 0);
@@ -72,6 +79,9 @@ export default function SettingsScreen() {
   const [addressErr, setAddressErr] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
 
+  // (A server from before reports doesn't take them.)
+  const level = status.data?.apiLevel ?? client.serverLevel();
+  const takesReports = level === undefined || level >= REPORTS_SINCE;
   const host = session ? displayHost(session.serverUrl) : '';
   const connected = status.isSuccess;
   const needs = home.data?.needsLookCount ?? 0;
@@ -283,6 +293,9 @@ export default function SettingsScreen() {
           chevron
           onPress={() => router.push('/devices')}
         />
+        {takesReports ? (
+          <ListRow title={REPORT_WORDS.title} chevron onPress={() => router.push('/report')} />
+        ) : null}
         <ListRow title="Sign out" tone="danger" onPress={confirmSignOut} />
 
         {settings.isError && !session?.ended ? (

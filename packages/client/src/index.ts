@@ -98,6 +98,8 @@ import type {
   InviteRequest,
   InviteResponse,
   NewBookRequest,
+  NewReportRequest,
+  ProblemReportsResponse,
   NewBookResponse,
   OneTimeCode,
   PeopleResponse,
@@ -130,6 +132,14 @@ export {
 } from '@carrel/shared';
 export { PASSAGE_BOOK_PAGE_SIZE } from '@carrel/shared';
 export { onlyTheirsLine } from '@carrel/shared';
+export {
+  MAX_REPORT_TEXT,
+  MAX_SCREENSHOT_BYTES,
+  REPORTS_SINCE,
+  REPORT_WORDS,
+  sawPage,
+  lastPage,
+} from '@carrel/shared';
 export {
   booksForShelf,
   changeBookSelection,
@@ -761,6 +771,14 @@ export function createClient(opts: ClientOptions) {
     /** (With `{}`, the last answer that was sent without an id.) */
     undoReview: (body: UndoRequest | Record<string, never>) =>
       post<UndoResponse>('/review/undo', body),
+    // Problem reports (level 30). Only the admin may read, close and delete them.
+    reportProblem: (body: NewReportRequest) => post<OkResponse>('/reports', body),
+    problemReports: () => get<ProblemReportsResponse>('/reports'),
+    setReportDone: (id: string, done: boolean) =>
+      patch<OkResponse>(`/reports/${enc(id)}`, { done }),
+    deleteReport: (id: string) => del<OkResponse>(`/reports/${enc(id)}`),
+    /** It needs the session cookie or `authHeaders`, as `mediaUrl` does. */
+    reportScreenshotUrl: (id: string) => mediaUrl(`${API_PREFIX}/reports/${enc(id)}/screenshot`),
     /** The server's API level, as far as it has said so. */
     serverLevel: () => heardLevel,
   };

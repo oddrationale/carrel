@@ -43,6 +43,8 @@ export interface FullLibrary {
   job: string;
   look: string;
   backup: string;
+  /** A problem they reported, with a screenshot */
+  report: string;
   /** Another device they are signed in on */
   device: string;
   /** Someone being invited to the server (which is the server's, not theirs) */
@@ -136,6 +138,7 @@ const LIBRARY = [
   'backups',
   'token_activity',
   'removed_folders',
+  'problem_reports',
 ];
 
 /** Empty the library and all that goes with it. People stay, signed in and with their agents. */
@@ -268,6 +271,12 @@ export async function fillLibrary(
   writeFileSync(path.join(config.backupDir, dump), `${mark} dump`);
   const backup = await one(sql`
     insert into backups (kind, status, file_name, size_bytes) values ('daily', 'done', ${dump}, 13) returning id`);
+  const report = await one(sql`
+    insert into problem_reports
+      (user_id, text, page, system, app_version, server_version, screenshot_type, screenshot)
+    values (${me}::uuid, ${`${mark} stopped`}, 'Reader', ${`${mark} browser`}, '1.0.0', 'dev', 'image/png',
+      ${Buffer.from(`${mark} picture`)})
+    returning id`);
   const device = await one(sql`
     insert into sessions (user_id, token_hash, kind, device_name)
     values (${me}::uuid, ${`${mark} token`}, 'device', ${`${mark} phone`}) returning id`);
@@ -326,6 +335,7 @@ export async function fillLibrary(
     job,
     look,
     backup,
+    report,
     device,
     invitation,
     audio,

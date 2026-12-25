@@ -6,6 +6,7 @@
  * Framework-free: only depends on zod, so it works in Node, Vite and React Native.
  */
 import { z } from 'zod';
+import { MAX_REPORT_TEXT, REPORT_PAGES } from './report.js';
 import { knownTimeZone } from './time-zone.js';
 
 export const API_PREFIX = '/api/v1';
@@ -954,6 +955,37 @@ export const BookLettersResponse = z.object({
   ),
 });
 
+// ---------------------------------------------------------------- Problem reports (addition, level 30)
+
+export const NewReportRequest = z.object({
+  text: z.string().trim().min(1).max(MAX_REPORT_TEXT),
+  /** The kind of page, never its address or title */
+  page: z.enum(REPORT_PAGES),
+  /** The kind of phone or browser, e.g. "Pixel 8 · Android 15" */
+  system: z.string().trim().max(80),
+  appVersion: z.string().trim().max(20),
+  /** A finished upload of a PNG, JPEG or WebP picture */
+  screenshot: z.string().uuid().toLowerCase().optional(),
+});
+
+export const ProblemReport = z.object({
+  id,
+  createdAt: isoTime,
+  from: z.object({ name: z.string() }),
+  text: z.string(),
+  page: z.string(),
+  system: z.string(),
+  appVersion: z.string(),
+  serverVersion: z.string(),
+  /** Whether it has one, at GET /reports/{id}/screenshot */
+  screenshot: z.boolean(),
+  done: z.boolean(),
+});
+
+export const ProblemReportsResponse = z.object({ items: z.array(ProblemReport) });
+
+export const PatchReportRequest = z.object({ done: z.boolean() });
+
 // ---------------------------------------------------------------- Saved views (addition, level 20)
 
 export const VIEWS_MAX = 50;
@@ -1786,6 +1818,9 @@ export type SearchBooksQuery = z.input<typeof SearchBooksQuery>;
 export type SourcesResponse = z.infer<typeof SourcesResponse>;
 export type CreateSourceRequest = z.infer<typeof CreateSourceRequest>;
 export type BrowseResponse = z.infer<typeof BrowseResponse>;
+export type NewReportRequest = z.infer<typeof NewReportRequest>;
+export type ProblemReport = z.infer<typeof ProblemReport>;
+export type ProblemReportsResponse = z.infer<typeof ProblemReportsResponse>;
 export type ScanRequest = z.infer<typeof ScanRequest>;
 export type ScanResponse = z.infer<typeof ScanResponse>;
 export type NeedsLookResponse = z.infer<typeof NeedsLookResponse>;

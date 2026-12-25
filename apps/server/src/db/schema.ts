@@ -22,6 +22,12 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+const bytea = customType<{ data: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
+
 const tsvector = customType<{ data: string }>({
   dataType() {
     return 'tsvector';
@@ -907,6 +913,26 @@ export interface StoredDerivedScope {
 /** Made from editions, for those editions: of use only to whoever can open them. */
 export const READ_ALONG = 'read_along';
 export const TRANSCRIPT = 'transcript';
+
+/** "Report a problem" (services/reports.ts). Only the admin reads them. */
+export const problemReports = pgTable('problem_reports', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  text: text('text').notNull(),
+  page: text('page').notNull(),
+  /** The kind of phone or browser */
+  system: text('system').notNull(),
+  appVersion: text('app_version').notNull(),
+  serverVersion: text('server_version').notNull(),
+  /** The MIME type of its screenshot; null without one */
+  screenshotType: text('screenshot_type'),
+  /** The picture itself, so that it goes with the row. The list never loads it. */
+  screenshot: bytea('screenshot'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  doneAt: ts('done_at'),
+});
 
 /** Something made from a book. Each row has one or more versions (derived_versions). */
 export const derivedItems = pgTable(

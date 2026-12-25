@@ -83,9 +83,10 @@ export const usesTheirOwn = (name: 'owner' | 'third') =>
           const client = await connectAs(p.writeToken);
           const s = samplesOf(tool, l)[i]!;
           const a = await during(() => useAgreed(client, tool, s.args));
-          const refused = s.own === 'error' || (name !== 'owner' && forTheServer(needs));
+          const server = forTheServer(needs) || !!s.server;
+          const refused = s.own === 'error' || (name !== 'owner' && server);
           expect(a.isError, `${s.what}: ${a.text}`).toBe(refused);
-          if (forTheServer(needs)) {
+          if (server) {
             if (!refused) await resetWithThree();
             continue;
           }
@@ -119,7 +120,8 @@ export const usesTheirOwn = (name: 'owner' | 'third') =>
         .filter((t) => t.needs.token === 'read' && !forTheServer(t.needs))
         // (Links have the time in them.)
         .filter((t) => t.name !== 'get_download_links')
-        .flatMap((t) => samplesOf(t.name, l).map((s) => ({ ...s, name: t.name })));
+        .flatMap((t) => samplesOf(t.name, l).map((s) => ({ ...s, name: t.name })))
+        .filter((s) => !s.server);
       expect(reads.length).toBeGreaterThan(10);
       const client = await connectAs(p.readToken);
       const all = async () => {

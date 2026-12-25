@@ -15,6 +15,7 @@ import { badRequest } from '../../lib/http.js';
 
 import { mustNotHave, readTool, toolNeeds, type ToolEnv } from '../env.js';
 import { inQuotes, moreFrom, quoted } from '../format.js';
+import { wholeInQuotes } from '../../lib/names.js';
 import { idOf } from '../ids.js';
 import { countMissed, countRun, generalWords, wordsOf } from '../../services/agent-reads.js';
 import { OPERATIONS, type Runs, type Shown } from './list.js';
@@ -45,6 +46,9 @@ const described = ([name, o]: [string, Runs]) => {
   return `- ${name}: ${o.gives}. ${takes.length ? `Arguments: ${takes.join('; ')}.${one}` : 'No arguments.'}`;
 };
 
+/** What a connection is offered to run. */
+const offered = (scope: 'read' | 'write') => RUN.filter(([, o]) => scope === 'write' || !o.full);
+
 /** All the words that something here can be found with */
 const KNOWN = new Set(
   Object.values(OPERATIONS).flatMap((o) =>
@@ -67,7 +71,9 @@ function found(about: string, scope: 'read' | 'write') {
     if (toolNeeds.get(o.tool)?.token === 'write' && scope !== 'write') needsMore ||= n > 0;
     else tools.set(o.tool, Math.max(tools.get(o.tool) ?? 0, n));
   }
-  const operations = RUN.map((e) => ({ e, n: fits(`${e[1].gives} ${e[1].words}`) }));
+  const match = (e: (typeof RUN)[number]) => ({ e, n: fits(`${e[1].gives} ${e[1].words}`) });
+  const operations = offered(scope).map(match);
+  needsMore ||= scope !== 'write' && RUN.some((e) => e[1].full && match(e).n > 0);
   const best = Math.max(1, ...tools.values(), ...operations.map((o) => o.n));
   return {
     specific: words.length > 0,
@@ -111,6 +117,7 @@ function pathOf(name: string): string {
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function told(v: unknown, as: Shown): string {
   if (as === 'text') return typeof v === 'string' && v ? quoted(v) : '';
+  if (as === 'long') return typeof v === 'string' && v ? `“${wholeInQuotes(v)}”` : '';
   if (typeof v === 'number') return String(Math.round(v * 1000) / 1000);
   if (typeof v === 'boolean') return String(v);
   if (typeof v !== 'string') return '';
@@ -131,7 +138,7 @@ function partsOf(v: object, shows: Runs['shows'], at = ''): string[] {
     const some = said.filter(Boolean);
     if (!some.length) return [];
     // (An id has the name that the other tools know it by.)
-    const name = !as || as === 'text' || as === 'value' ? k : `${as}_id`;
+    const name = !as || as === 'text' || as === 'long' || as === 'value' ? k : `${as}_id`;
     const most = as === 'value' ? IN_ONE.value : IN_ONE.text;
     const more = some.length > most ? ` and ${some.length - most} more` : '';
     return [`${name}: ${some.slice(0, most).join(', ')}${more}`];
@@ -239,11 +246,12 @@ export function registerApiReads(env: ToolEnv) {
     },
     async (a) => {
       const f = found(a.about, env.who.scope);
-      if (!f.specific) return `run_read_operation can run:\n${RUN.map(described).join('\n')}`;
+      const all = offered(env.who.scope);
+      if (!f.specific) return `run_read_operation can run:\n${all.map(described).join('\n')}`;
       if (!f.tools.length && !f.operations.length) {
         if (f.needsMore) return 'This needs Full access. This connection is Read only.';
         await countMissed(env.ctx, f.unknown);
-        return `Nothing found. Besides the other tools, there is:\n${RUN.map(([name, o]) => `- ${name}: ${o.gives}`).join('\n')}\nIf nothing here helps, tell the user that you can’t look this up in Carrel.`;
+        return `Nothing found. Besides the other tools, there is:\n${all.map(([name, o]) => `- ${name}: ${o.gives}`).join('\n')}\nIf nothing here helps, tell the user that you can’t look this up in Carrel.`;
       }
       if (f.unknown.length) await countMissed(env.ctx, f.unknown);
       return [

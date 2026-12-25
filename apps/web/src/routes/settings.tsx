@@ -15,9 +15,12 @@ import {
   DatabaseBackup,
   BookUp,
   Users,
+  Flag,
+  Inbox,
 } from 'lucide-react';
 import {
   otherTimeZone,
+  REPORT_WORDS,
   timeZoneLabel,
   type NewCardsPerDay,
   type Settings,
@@ -38,6 +41,7 @@ import { backupLine } from './backups';
 import { connectionsLine } from './connections';
 import { devicesLine } from './devices';
 import { peopleLine } from './people';
+import { reportsLine } from './reports';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -111,6 +115,11 @@ export function SettingsPage() {
   const runs = useRunsServer();
   const sources = useQuery({ queryKey: qk.sources, queryFn: api.sources, enabled: runs === true });
   const people = useQuery({ queryKey: qk.people, queryFn: api.people, enabled: runs === true });
+  const reports = useQuery({
+    queryKey: qk.reports,
+    queryFn: api.problemReports,
+    enabled: runs === true,
+  });
   const needs = useQuery({ queryKey: qk.needs, queryFn: api.needsALook });
   const tokens = useQuery({ queryKey: qk.tokens, queryFn: api.accessTokens });
   const devices = useQuery({ queryKey: qk.devices, queryFn: api.devices });
@@ -185,6 +194,24 @@ export function SettingsPage() {
             <span className="min-w-0 flex-1">
               <span className="block text-body">People</span>
               <span className="block text-caption text-text-muted">{peopleLine(people.data)}</span>
+            </span>
+            <ChevronRight size={20} className="text-text-muted" />
+          </Link>
+        )}
+        {runs && (
+          <Link
+            to="/settings/reports"
+            className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+            data-testid="reports-row"
+          >
+            <span className="flex w-6 flex-none justify-center text-text-muted">
+              <Inbox size={22} strokeWidth={1.75} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-body">Problem reports</span>
+              <span className="block text-caption text-text-muted">
+                {reportsLine(reports.data)}
+              </span>
             </span>
             <ChevronRight size={20} className="text-text-muted" />
           </Link>
@@ -317,6 +344,17 @@ export function SettingsPage() {
             <InstallDialog open={installing} onClose={() => setInstalling(false)} />
           </Row>
         )}
+        <Link
+          to="/settings/report"
+          className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+          data-testid="report-row"
+        >
+          <span className="flex w-6 flex-none justify-center text-text-muted">
+            <Flag size={22} strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1 text-body">{REPORT_WORDS.title}</span>
+          <ChevronRight size={20} className="text-text-muted" />
+        </Link>
       </Section>
 
       <Section title="Account">

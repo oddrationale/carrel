@@ -12,6 +12,8 @@ export const plain = (s: string, most = 200): string => {
 };
 /** The same, for between quotes: none of its own can end them early. For every name in a message too. */
 export const inQuotes = (s: string): string => plain(s).replace(/[“”„‟"]/g, "'");
+/** The same, however long: for what somebody wrote to be read. */
+export const wholeInQuotes = (s: string): string => plain(s, Infinity).replace(/[“”„‟"]/g, "'");
 /** The same for all that is written in some facts, before words are made from them. (Ids and such stay as they are.) */
 export const cleanNames = <T>(facts: T): T =>
   (typeof facts === 'string'

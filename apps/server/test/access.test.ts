@@ -26,6 +26,12 @@ import { getDerived } from '../src/services/derived.js';
 import { invite, listInvitations, takeBackInvitation } from '../src/services/invitations.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
 import { bringBack, listPeople, removePerson } from '../src/services/people.js';
+import {
+  deleteReport,
+  listReports,
+  reportScreenshot,
+  setReportDone,
+} from '../src/services/reports.js';
 import { getProgress } from '../src/services/progress.js';
 import { search } from '../src/services/search.js';
 import { DEFAULT_SETTINGS, getSettings } from '../src/services/settings.js';
@@ -317,6 +323,10 @@ const FOR_THE_SERVER: Record<string, (c: PersonCtx, l: FullLibrary) => Promise<u
   'backups.listBackups': (c) => listBackups(c),
   'backups.requestBackup': (c) => requestBackup(c),
   'backups.backupFile': (c, l) => backupFile(c, l.backup),
+  'reports.listReports': (c) => listReports(c),
+  'reports.setReportDone': (c, l) => setReportDone(c, l.report, true),
+  'reports.deleteReport': (c, l) => deleteReport(c, l.report),
+  'reports.reportScreenshot': (c, l) => reportScreenshot(c, l.report),
 };
 
 /** The route asks who runs the server, and so does the service. Each has to hold without the other. */

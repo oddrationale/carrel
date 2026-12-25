@@ -306,7 +306,7 @@ describe('looking for it', () => {
 describe('who sees each file, as get_book says it', () => {
   const said = async (name: Name) =>
     agentSays(world(name).p, 'get_book', { book_id: library.book });
-  const summary = (book: string) => /^Seen by, as the app tells the user: (.*)$/m.exec(book)![1];
+  const summary = (book: string) => /^Who can see it: (.*)$/m.exec(book)![1];
   const lineOf = (book: string, edition: string) =>
     book
       .split('\n')
@@ -314,26 +314,28 @@ describe('who sees each file, as get_book says it', () => {
 
   it('tells the book’s owner which files only they see', async () => {
     const book = await said('owner');
-    expect(summary(book)).toBe('Everyone (the book; each edition says its own below)');
-    expect(lineOf(book, id.quokka)).toMatch(/ · seen by: Only you$/);
-    expect(lineOf(book, library.audiobook)).toContain(' · seen by: Everyone');
+    expect(summary(book)).toBe(
+      'everyone on this server (the book; each edition says its own below)',
+    );
+    expect(lineOf(book, id.quokka)).toMatch(/ · who can see it: only the user$/);
+    expect(lineOf(book, library.audiobook)).toContain(' · who can see it: everyone on this server');
   });
 
   it('tells a reader nothing by which they would know of hidden files', async () => {
     const book = await said('third');
-    expect(summary(book)).toBe('Everyone (the book and every edition below)');
-    expect(book).not.toContain('seen by:');
+    expect(summary(book)).toBe('everyone on this server (the book and every edition below)');
+    expect(book).not.toContain('who can see it:');
     expectNothingHidden('third', book, book);
   });
 
   it('names the owner to someone whose shared file the owner hides', async () => {
     const own = await said('other');
-    expect(lineOf(own, id.wombat)).toMatch(/ · seen by: Only you$/);
+    expect(lineOf(own, id.wombat)).toMatch(/ · who can see it: only the user$/);
     await shareEdition(other.ctx, id.wombat, true);
     await hideEdition(owner.ctx, id.wombat, true);
     const book = await said('other');
-    expect(lineOf(book, id.wombat)).toContain(` · seen by: You and ${owner.name}`);
-    expect(await said('third')).not.toContain('seen by:');
+    expect(lineOf(book, id.wombat)).toContain(` · who can see it: the user and ${owner.name}`);
+    expect(await said('third')).not.toContain('who can see it:');
   });
 
   it('says it in one line when the book and all its files are alike', async () => {
@@ -347,8 +349,8 @@ describe('who sees each file, as get_book says it', () => {
     const book = await agentSays(world('third').p, 'get_book', {
       book_id: /\[([0-9a-f]{8})\]/.exec(found)![1],
     });
-    expect(summary(book)).toBe('Only you (the book and every edition below)');
-    expect(book).not.toContain('seen by:');
+    expect(summary(book)).toBe('only the user (the book and every edition below)');
+    expect(book).not.toContain('who can see it:');
   });
 });
 

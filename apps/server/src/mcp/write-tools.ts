@@ -932,11 +932,15 @@ export function registerWriteTools(env: ToolEnv) {
       .filter(Boolean)
       .join('\n');
   };
-  const highlightedChapters = async (book: string, audio: string, spans: { startMs: number }[]) => {
+  const highlightedChapters = async (
+    book: string,
+    audio: string,
+    spans: { startMs: number; endMs: number }[],
+  ) => {
     const chapters = (await audiobookChapters(ctx, book, audio))?.chapters ?? [];
     if (!chapters.length) return '';
     const without = chapters.filter(
-      (c) => !spans.some((s) => s.startMs >= c.startMs && s.startMs < c.endMs),
+      (c) => !spans.some((s) => s.startMs < c.endMs && s.endMs > c.startMs),
     );
     const some = `Highlights in ${chapters.length - without.length} of ${count(chapters.length, 'audiobook chapter')}`;
     if (!without.length) return `${some}.`;

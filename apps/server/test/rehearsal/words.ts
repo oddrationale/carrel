@@ -64,9 +64,9 @@ const noPdfText = (text: string) =>
     ? 'This book has no text to read here: no EPUB, and no transcript of its audiobook. Its files can be downloaded with get_download_links.'
     : text;
 
-/** It says who sees the book, and each edition where they differ. */
+/** It says who can see the book, and each edition where they differ. */
 const noSeenBy = (text: string) =>
-  text.replace(/^Seen by, as the app tells the user: .*\n/m, '').replace(/ · seen by: .*$/gm, '');
+  text.replace(/^Who can see it: .*\n/m, '').replace(/ · who can see it: .*$/gm, '');
 
 export const NEW_WORDS: Record<string, Reworded> = {
   // (Since there are shelves of the shared library, 0.10, it says whose these are.)

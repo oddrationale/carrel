@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { BooksOf, BookSort, editionSeenBy, type Card, type DerivedItem } from '@carrel/shared';
+import {
+  BooksOf,
+  BookSort,
+  editionSeenBy,
+  type Card,
+  type DerivedItem,
+  type Edition,
+} from '@carrel/shared';
 import {
   apartFromBook,
   audiobookChapters,
@@ -163,24 +170,30 @@ export function registerReadTools(env: ToolEnv) {
           : d.hiddenByOwner
             ? ' · the user shares it, but the book’s owner hides it from others'
             : ' · everyone here can read it';
-      // Only of the editions the user can see, so it says nothing about hidden ones.
-      const bookSeen = b.shared ? 'Everyone' : 'Only you';
-      const seen = new Map(b.editions.map((e) => [e.id, editionSeenBy(b, e).label]));
-      const allAlike = [...seen.values()].every((s) => s === bookSeen);
+      // Only of the editions the user can see, so it says nothing about hidden ones. (The apps say “you”, which an
+      // agent could take for itself.)
+      const [everyone, onlyUser] = ['everyone on this server', 'only the user'];
+      const whoCan = (e: Edition) => {
+        const { who } = editionSeenBy(b, e);
+        if (who === 'two') return `the user and ${plain((e.addedBy ?? b.sharedBy)!.name)}`;
+        return who === 'everyone' ? everyone : onlyUser;
+      };
+      const bookSeen = b.shared ? everyone : onlyUser;
+      const allAlike = b.editions.every((e) => whoCan(e) === bookSeen);
       const out = [
         `${quoted(b.title)} by ${authorsOf(b)}${b.year ? ` (${b.year})` : ''}`,
         b.series
           ? `Series: ${plain(b.series.name)}${b.series.index != null ? ` #${b.series.index}` : ''}`
           : '',
         sharingOf(b) && `Sharing: ${sharingOf(b)}`,
-        `Seen by, as the app tells the user: ${bookSeen} (${allAlike ? 'the book and every edition below' : 'the book; each edition says its own below'})`,
+        `Who can see it: ${bookSeen} (${allAlike ? 'the book and every edition below' : 'the book; each edition says its own below'})`,
         [`book_id: ${idOf('book', b.id)}`, inApp(appLink.book(ctx, b.id))].join('\n'),
         placeNote(b.furthest ?? 0),
         b.description ? `\nDescription: ${plain(b.description, 1500)}` : '',
         `\nEditions:\n${b.editions
           .map((e) => {
             const opens = e.id === b.preferred?.ebook || e.id === b.preferred?.audiobook;
-            return `- ${editionLine(e, b)}${opens ? ` · opens by default as the ${e.kind}` : ''}${allAlike ? '' : ` · seen by: ${plain(seen.get(e.id)!)}`}`;
+            return `- ${editionLine(e, b)}${opens ? ` · opens by default as the ${e.kind}` : ''}${allAlike ? '' : ` · who can see it: ${whoCan(e)}`}`;
           })
           .join('\n')}`,
         b.readAlongs?.length
@@ -578,7 +591,7 @@ export function registerReadTools(env: ToolEnv) {
         `Work file (JSON for scripts):\n  ${base(env)}/api/v1/editions/${e.id}/work-file?k=${signLink(ctx, env.who.tokenId, 'work', e.id).key}`,
         'Example: curl -fsS -o "file name" "<link>"',
         skills
-          ? `If a skill’s script isn’t on this computer, this gets them all, into carrel-skills/<skill>/scripts/:\n  curl -fsS -o carrel-skills.zip "${base(env)}/api/v1/skills.zip?k=${signLink(ctx, env.who.tokenId, 'skills', '*').key}" && python3 -m zipfile -e carrel-skills.zip carrel-skills`
+          ? `If a skill’s script isn’t on this computer, this gets them all, into carrel-skills/<skill>/scripts/ (it stops if that folder is already there):\n  mkdir carrel-skills && curl -fsS -o carrel-skills/skills.zip "${base(env)}/api/v1/skills.zip?k=${signLink(ctx, env.who.tokenId, 'skills', '*').key}" && python3 -m zipfile -e carrel-skills/skills.zip carrel-skills`
           : '',
       ]
         .filter(Boolean)

@@ -745,12 +745,13 @@ describe('writing over MCP', () => {
     const many = Array.from({ length: 12 }, (_, i) => ({
       index: i,
       title: `Part ${i + 1}`,
-      startMs: i * 2000,
-      endMs: (i + 1) * 2000,
+      startMs: i * 1000,
+      endMs: (i + 1) * 1000,
     }));
     await db.sql`update editions set chapters = ${db.sql.json(many)} where id = ${audioId}`;
+    // (The one span runs on into the second chapter, which counts.)
     expect(await addSync()).toMatch(
-      /Highlights in 1 of 12 audiobook chapters; none in “Part 2”, .*“Part 9” and 3 more\.$/,
+      /Highlights in 2 of 12 audiobook chapters; none in “Part 3”, .*“Part 10” and 2 more\.$/,
     );
     await db.sql`update editions set chapters = ${db.sql.json(was!.chapters)} where id = ${audioId}`;
   });
@@ -1122,6 +1123,8 @@ describe('writing over MCP', () => {
 
     // An agent without a token to hand to curl gets them by the link that comes with its downloads.
     const links = await ok(c, 'get_download_links', { edition_id: ebookId });
+    // Nothing of an earlier copy, which the agent may have changed, is written over.
+    expect(links).toContain('mkdir carrel-skills && curl ');
     const link = /"([^"]*\/api\/v1\/skills\.zip\?k=[^"]+)"/.exec(links)![1]!;
     const linked = await app.request(link);
     expect(linked.status).toBe(200);

@@ -3,13 +3,12 @@
  * schedules must stay exactly as they are, and taken back.
  */
 import { randomUUID } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeEach, expect, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { runMigrations, type Database } from '../src/db/index.js';
 import { newSchedule, RATINGS, schedule, type RatingName } from '../src/lib/fsrs.js';
 import { forPerson, type Role } from '../src/services/context.js';
 import {
@@ -19,35 +18,21 @@ import {
   undoLastReview,
   undoReview,
 } from '../src/services/study.js';
-import { allRows, fillOldLibrary, migrateUpTo, OLD } from './old-library.js';
+import { oldServer } from './database.js';
+import { allRows, fillOldLibrary, OLD } from './old-library.js';
 import { IN_A_TEST } from './people.js';
 
-const DB = 'carrel_answers_migration_test';
+const old = oldServer('answers');
+const { url, root, to } = old;
 const config = loadConfig({});
 const DAY = 24 * 3_600_000;
 const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 const card = (i: number) => uuid(1000 + i);
 const CARDS = 24;
-let admin: postgres.Sql;
 let db: Database;
-let root: string;
-let url: string;
 let started: number;
-let n = 0;
 
-beforeAll(() => {
-  admin = postgres(inject('dbUrl'), { max: 1, onnotice: () => {} });
-  root = mkdtempSync(path.join(tmpdir(), 'carrel-answers-'));
-  const u = new URL(inject('dbUrl'));
-  u.pathname = `/${DB}`;
-  url = u.toString();
-});
-afterAll(async () => {
-  await db?.close();
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.end();
-  rmSync(root, { recursive: true, force: true });
-});
+afterAll(() => old.close());
 
 /** A review as the version before saved it, and the row that takes it back. */
 async function reviewedBefore(id: string, rating: RatingName, at: Date, undone = false) {
@@ -73,11 +58,7 @@ async function reviewedBefore(id: string, rating: RatingName, at: Date, undone =
 
 /** A server as version 0022 left it, with someone who has studied for months. */
 beforeEach(async () => {
-  await db?.close();
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
-  await to(13);
-  db = connect(url, { max: 4 });
+  db = await old.at(13, 4);
   const { sql } = db;
   await fillOldLibrary(sql);
   await to(22);
@@ -96,8 +77,6 @@ beforeEach(async () => {
   }
 });
 
-const to = (version: number) =>
-  migrateUpTo(url, config.migrationsDir, version, path.join(root, String(n++)));
 const NEW = (table: string) => (table === 'card_reviews' ? ['answer_id', 'named', 'replaced'] : []);
 const applied = async () =>
   (await db.sql`select count(*)::int as n from drizzle.__drizzle_migrations`)[0]!.n as number;

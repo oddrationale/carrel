@@ -2,26 +2,21 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PgBoss } from 'pg-boss';
-import postgres from 'postgres';
-import { afterAll, beforeAll, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, expect, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { scheduleScans } from '../src/worker/index.js';
+import { ownDatabase } from './database.js';
 
-const DB = 'carrel_scan_schedule_test';
+const own = ownDatabase('scan_schedule', { empty: true });
+
 const repo = path.resolve(import.meta.dirname, '../../..');
 
-let admin: postgres.Sql;
 let boss: PgBoss;
 
 beforeAll(async () => {
-  const dbUrl = inject('dbUrl');
-  admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
-  const url = new URL(dbUrl);
-  url.pathname = `/${DB}`;
+  await own.create();
   boss = new PgBoss({
-    connectionString: url.toString(),
+    connectionString: own.url,
     schedule: false,
     supervise: false,
     max: 2,
@@ -31,8 +26,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await boss?.stop({ graceful: false });
-  await admin?.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin?.end();
+  await own.drop();
 });
 
 it('is at night unless SCAN_CRON says otherwise, also when compose passes nothing', () => {

@@ -15,19 +15,21 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import { strToU8, zipSync } from 'fflate';
 import { editionName } from '@carrel/shared';
 import { loadConfig } from '../src/config.js';
 import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
+import { ownDatabase } from './database.js';
 import { system } from './people.js';
 import { runScan } from '../src/worker/index.js';
 import { writeBookJson } from '../src/services/library.js';
 import { cleanupUploads } from '../src/services/uploads.js';
 import { splitLongNarrations } from '../src/worker/audiobook-parts.js';
+
+const own = ownDatabase('library');
 
 function makeEpub(file: string, title: string, paragraphs: string[]) {
   const chapter = `<?xml version="1.0" encoding="utf-8"?>
@@ -80,8 +82,6 @@ function makeMp3(file: string, title: string, seconds = 2, freq = 440) {
   ]);
 }
 
-let admin: postgres.Sql;
-let dbName = '';
 let db: Database;
 let app: ReturnType<typeof createApp>;
 let ctx: AppCtx;
@@ -119,12 +119,7 @@ async function upload(name: string, data: Buffer | string) {
 const mp3s: Record<string, Buffer> = {};
 
 beforeAll(async () => {
-  const base = inject('dbUrl');
-  dbName = `carrel_library_${process.pid}`;
-  admin = postgres(base, { max: 1, onnotice: () => {} });
-  await admin.unsafe(`drop database if exists ${dbName}`);
-  await admin.unsafe(`create database ${dbName} template ${inject('templateDb')}`);
-  const dbUrl = base.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`);
+  await own.create();
 
   root = mkdtempSync(path.join(tmpdir(), 'carrel-library-'));
   const sources = path.join(root, 'sources');
@@ -153,7 +148,7 @@ beforeAll(async () => {
 
   const config = {
     ...loadConfig({}),
-    databaseUrl: dbUrl,
+    databaseUrl: own.url,
     libraryDir: path.join(root, 'library'),
     sourcesDir: sources,
     webDir: path.join(root, 'no-web'),
@@ -164,7 +159,7 @@ beforeAll(async () => {
     maxUploadBytes: 5 * 1024 * 1024,
     autoSource: true,
   };
-  db = connect(dbUrl, { max: 4 });
+  db = connect(own.url, { max: 4 });
   ctx = { sql: db.sql, config };
   app = createApp(ctx);
 
@@ -188,10 +183,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.close();
-  if (admin) {
-    await admin.unsafe(`drop database if exists ${dbName}`).catch(() => {});
-    await admin.end();
-  }
+  await own.drop();
   if (root) rmSync(root, { recursive: true, force: true });
 });
 

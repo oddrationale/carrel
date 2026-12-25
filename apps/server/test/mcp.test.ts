@@ -6,8 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
@@ -16,12 +15,15 @@ import { loadConfig } from '../src/config.js';
 import { connect, type Database } from '../src/db/index.js';
 import { createApp } from '../src/api/app.js';
 import type { AppCtx } from '../src/services/context.js';
+import { ownDatabase } from './database.js';
 import { system } from './people.js';
 import { idIn } from './id-in.js';
 import { runScan } from '../src/worker/index.js';
 import { resumeLibraryJobs, runLibraryJob } from '../src/services/library-jobs.js';
 import { signLink, checkLink, LINK_TTL_MS } from '../src/services/tokens.js';
 import { parseCaptions } from '../src/lib/captions.js';
+
+const own = ownDatabase('mcp');
 
 /** An id as agents get it. */
 const short = (id: string) => id.slice(0, 8);
@@ -90,8 +92,6 @@ function makeTagged(file: string, album: string, seconds: number, freq: number) 
   execFileSync('ffmpeg', args.concat(tags, file));
 }
 
-let admin: postgres.Sql;
-let dbName = '';
 let db: Database;
 let app: ReturnType<typeof createApp>;
 let ctx: AppCtx;
@@ -165,12 +165,7 @@ const ok = async (client: Client, name: string, args: Record<string, unknown> = 
 };
 
 beforeAll(async () => {
-  const baseUrl = inject('dbUrl');
-  dbName = `carrel_mcp_${process.pid}`;
-  admin = postgres(baseUrl, { max: 1, onnotice: () => {} });
-  await admin.unsafe(`drop database if exists ${dbName}`);
-  await admin.unsafe(`create database ${dbName} template ${inject('templateDb')}`);
-  const dbUrl = baseUrl.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`);
+  await own.create();
   root = mkdtempSync(path.join(tmpdir(), 'carrel-mcp-'));
   const sources = path.join(root, 'sources');
   mkdirSync(sources);
@@ -179,7 +174,7 @@ beforeAll(async () => {
   const config = {
     ...loadConfig({}),
     publicUrl: ORIGIN,
-    databaseUrl: dbUrl,
+    databaseUrl: own.url,
     libraryDir: path.join(root, 'library'),
     sourcesDir: sources,
     webDir: path.join(root, 'no-web'),
@@ -188,7 +183,7 @@ beforeAll(async () => {
     uploadDir: path.join(root, 'uploads'),
     autoSource: true,
   };
-  db = connect(dbUrl, { max: 4 });
+  db = connect(own.url, { max: 4 });
   ctx = {
     sql: db.sql,
     config,
@@ -219,10 +214,7 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const c of open) await c.close().catch(() => {});
   await db?.close();
-  if (admin) {
-    await admin.unsafe(`drop database if exists ${dbName}`).catch(() => {});
-    await admin.end();
-  }
+  await own.drop();
   if (root) rmSync(root, { recursive: true, force: true });
 });
 

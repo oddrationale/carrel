@@ -10,12 +10,12 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
-import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { connect, type Database } from '../src/db/index.js';
 import type { AppCtx } from '../src/services/context.js';
+import { ownDatabase } from './database.js';
 import { owner, system } from './people.js';
 import { addBook } from '../src/services/add-book.js';
 import { runScan } from '../src/worker/index.js';
@@ -29,7 +29,8 @@ import { forgetTries } from '../src/worker/import.js';
 import { PARSE_LIMITS, parseFile, SPARE, TooBigError, waitingParser } from '../src/worker/parse.js';
 import { Zip, type ZipLimits } from '../src/worker/zip.js';
 
-const DB = 'carrel_ebook_limits_test';
+const own = ownDatabase('ebook_limits');
+
 const KB = 1024;
 const SMALL: ZipLimits = { entries: 20, file: 20 * KB, total: 50 * KB };
 
@@ -264,7 +265,6 @@ describe('the process that waits for the next book', () => {
 });
 
 describe('adding ebooks', () => {
-  let admin: postgres.Sql;
   let db: Database;
   let ctx: AppCtx;
   let app: ReturnType<typeof createApp>;
@@ -272,16 +272,11 @@ describe('adding ebooks', () => {
   const limits = { ...PARSE_LIMITS };
 
   beforeAll(async () => {
-    const dbUrl = inject('dbUrl');
-    admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
-    await admin.unsafe(`drop database if exists ${DB} with (force)`);
-    await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
-    const url = new URL(dbUrl);
-    url.pathname = `/${DB}`;
+    await own.create();
     mkdirSync(at('sources'));
     const config = {
       ...loadConfig({}),
-      databaseUrl: url.toString(),
+      databaseUrl: own.url,
       libraryDir: at('library'),
       sourcesDir: at('sources'),
       uploadDir: at('uploads'),
@@ -308,8 +303,7 @@ describe('adding ebooks', () => {
 
   afterAll(async () => {
     await db?.close();
-    await admin?.unsafe(`drop database if exists ${DB} with (force)`);
-    await admin?.end();
+    await own.drop();
   });
 
   beforeEach(async () => {

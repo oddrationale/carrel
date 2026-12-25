@@ -2,19 +2,19 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
 import { connect, type Database } from '../src/db/index.js';
 import type { AppCtx } from '../src/services/context.js';
 import { signLink } from '../src/services/tokens.js';
+import { ownDatabase } from './database.js';
 
-const DB = 'carrel_other_sites_test';
+const own = ownDatabase('sites');
+
 const PUBLIC = 'https://books.example.com';
 const DEV = 'http://localhost:5173';
 
-let admin: postgres.Sql;
 let db: Database;
 let ctx: AppCtx;
 let app: ReturnType<typeof createApp>;
@@ -22,16 +22,11 @@ let root: string;
 let token = '';
 
 beforeAll(async () => {
-  const dbUrl = inject('dbUrl');
-  admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
-  const url = new URL(dbUrl);
-  url.pathname = `/${DB}`;
+  await own.create();
   root = mkdtempSync(path.join(tmpdir(), 'carrel-sites-test-'));
   const config = {
     ...loadConfig({ PUBLIC_URL: PUBLIC, CORS_ORIGINS: DEV }),
-    databaseUrl: url.toString(),
+    databaseUrl: own.url,
     uploadDir: root,
     autoSource: false,
   };
@@ -53,8 +48,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.close();
-  await admin?.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin?.end();
+  await own.drop();
   if (root) rmSync(root, { recursive: true, force: true });
 });
 

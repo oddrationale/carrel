@@ -3,8 +3,7 @@
  * refresh tokens, and the ways each can be misused. The whole flow also runs with the MCP SDK's client.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { auth, Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { loadConfig } from '../src/config.js';
 import { connect, type Database } from '../src/db/index.js';
@@ -12,9 +11,12 @@ import { createApp } from '../src/api/app.js';
 import { hashToken, newToken } from '../src/lib/auth.js';
 import { forPerson, type AppCtx } from '../src/services/context.js';
 import { bringBack, personById, removePerson } from '../src/services/people.js';
+import { ownDatabase } from './database.js';
 import { addAccount, IN_A_TEST, system } from './people.js';
 import { pruneOAuth } from '../src/services/oauth.js';
 import { oauthClient, redirectAllowed } from '../src/services/oauth-clients.js';
+
+const own = ownDatabase('oauth');
 
 const ORIGIN = 'https://carrel.test';
 const CLAUDE = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
@@ -44,8 +46,6 @@ const docs: Record<string, object> = {
 };
 const fetched: string[] = [];
 
-let admin: postgres.Sql;
-let dbName = '';
 let db: Database;
 let ctx: AppCtx;
 let app: ReturnType<typeof createApp>;
@@ -146,21 +146,16 @@ const connections = async () =>
   }[];
 
 beforeAll(async () => {
-  const baseUrl = inject('dbUrl');
-  dbName = `carrel_oauth_${process.pid}`;
-  admin = postgres(baseUrl, { max: 1, onnotice: () => {} });
-  await admin.unsafe(`drop database if exists ${dbName}`);
-  await admin.unsafe(`create database ${dbName} template ${inject('templateDb')}`);
-  const dbUrl = baseUrl.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`);
+  await own.create();
   const config = {
     ...loadConfig({}),
     publicUrl: `${ORIGIN}/`,
-    databaseUrl: dbUrl,
+    databaseUrl: own.url,
     webDir: '/nonexistent',
     readerDir: '/nonexistent',
     autoSource: false,
   };
-  db = connect(dbUrl, { max: 6 });
+  db = connect(own.url, { max: 6 });
   ctx = { sql: db.sql, config };
   app = createApp(ctx);
   vi.stubGlobal(
@@ -184,10 +179,7 @@ beforeEach(async () => {
 afterAll(async () => {
   vi.unstubAllGlobals();
   await db?.close();
-  if (admin) {
-    await admin.unsafe(`drop database if exists ${dbName}`).catch(() => {});
-    await admin.end();
-  }
+  await own.drop();
 });
 
 describe('discovery', () => {

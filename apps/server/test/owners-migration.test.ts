@@ -2,13 +2,11 @@
  * Migration 0014, which gives the library its owners: on a library as it was before, on an empty server, and
  * on one where nobody can be given anything.
  */
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { runMigrations, type Database } from '../src/db/index.js';
 import { bookDetail, libraryHome } from '../src/services/books.js';
 import { listShelves } from '../src/services/catalog.js';
 import { forPerson } from '../src/services/context.js';
@@ -16,44 +14,29 @@ import { personById } from '../src/services/people.js';
 import { getProgress } from '../src/services/progress.js';
 import { DEFAULT_SETTINGS, getSettings } from '../src/services/settings.js';
 import { getDeck, studyStats } from '../src/services/study.js';
-import { allRows, fillOldLibrary, migrateUpTo, migrationsUpTo, OLD } from './old-library.js';
+import { oldServer } from './database.js';
+import { allRows, fillOldLibrary, migrationsUpTo, OLD } from './old-library.js';
 import { IN_A_TEST } from './people.js';
 
-const DB = 'carrel_owners_test';
+const old = oldServer('owners');
+const { url, root } = old;
 const config = loadConfig({});
-let admin: postgres.Sql;
-let db: Database;
-let root: string;
-let url: string;
 let n = 0;
+let db: Database;
 /** This version's migrations up to 0014: what came after has tests of its own. */
 let migrations: string;
 
 beforeAll(() => {
-  admin = postgres(inject('dbUrl'), { max: 1, onnotice: () => {} });
-  root = mkdtempSync(path.join(tmpdir(), 'carrel-owners-'));
   migrations = path.join(root, 'to 0014');
   migrationsUpTo(config.migrationsDir, 14, migrations);
-  const u = new URL(inject('dbUrl'));
-  u.pathname = `/${DB}`;
-  url = u.toString();
 });
 
 /** A server as version 0013 left it, empty. */
 beforeEach(async () => {
-  await db?.close();
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
-  await migrateUpTo(url, config.migrationsDir, 13, path.join(root, String(n++)));
-  db = connect(url, { max: 2 });
+  db = await old.at(13);
 });
 
-afterAll(async () => {
-  await db?.close();
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.end();
-  rmSync(root, { recursive: true, force: true });
-});
+afterAll(() => old.close());
 
 /** The columns the migration adds. */
 const NEW: Record<string, string[]> = {

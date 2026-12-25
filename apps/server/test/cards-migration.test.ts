@@ -2,13 +2,12 @@
  * Migration 0015, which gives cards, reviews and notes their owners and each person a schedule per card: on a
  * library as it was before, stopped halfway, and taken back.
  */
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { runMigrations, type Database } from '../src/db/index.js';
 import { newSchedule, schedule } from '../src/lib/fsrs.js';
 import { forPerson, type Role } from '../src/services/context.js';
 import {
@@ -19,37 +18,24 @@ import {
   studyStats,
   undoLastReview,
 } from '../src/services/study.js';
-import { allRows, fillOldLibrary, migrateUpTo, OLD } from './old-library.js';
+import { oldServer } from './database.js';
+import { allRows, fillOldLibrary, OLD } from './old-library.js';
 import { IN_A_TEST } from './people.js';
 
-const DB = 'carrel_cards_test';
+const old = oldServer('cards');
+const { url, root, to } = old;
 const config = loadConfig({});
-let admin: postgres.Sql;
-let db: Database;
-let root: string;
-let url: string;
 let n = 0;
+let db: Database;
 const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 /** A book of the later account's, with a deck, a card, a review and a note */
 const LATER = { book: uuid(4), deck: uuid(24), card: uuid(66), note: uuid(74) };
 
-beforeAll(() => {
-  admin = postgres(inject('dbUrl'), { max: 1, onnotice: () => {} });
-  root = mkdtempSync(path.join(tmpdir(), 'carrel-cards-'));
-  const u = new URL(inject('dbUrl'));
-  u.pathname = `/${DB}`;
-  url = u.toString();
-});
-
 /** A server as version 0014 left it: with the old library, and something of a second person's. */
 beforeEach(async () => {
-  await db?.close();
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
-  await migrateUpTo(url, config.migrationsDir, 13, path.join(root, String(n++)));
-  db = connect(url, { max: 2 });
+  db = await old.at(13);
   await fillOldLibrary(db.sql);
-  await migrateUpTo(url, config.migrationsDir, 14, path.join(root, String(n++)));
+  await to(14);
   await db.sql`insert into books (id, title, sort_title, norm_title, folder, cover_color, owner_id)
     values (${LATER.book}, 'Hers', 'Hers', 'hers', 'Hers', '#333', ${OLD.later})`;
   await db.sql`insert into decks (id, book_id) values (${LATER.deck}, ${LATER.book})`;
@@ -61,12 +47,7 @@ beforeEach(async () => {
     values (${LATER.note}, ${LATER.book}, 'summary', 'Hers', '{}')`;
 });
 
-afterAll(async () => {
-  await db?.close();
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.end();
-  rmSync(root, { recursive: true, force: true });
-});
+afterAll(() => old.close());
 
 /** The columns the migration adds. */
 const NEW: Record<string, string[]> = {
@@ -75,7 +56,7 @@ const NEW: Record<string, string[]> = {
   derived_items: ['owner_id', 'shared_at'],
 };
 /** Up to this migration, whatever came after it. */
-const toThis = () => migrateUpTo(url, config.migrationsDir, 15, path.join(root, String(n++)));
+const toThis = () => to(15);
 const migrations = async () =>
   (await db.sql`select count(*)::int as n from drizzle.__drizzle_migrations`)[0]!.n as number;
 const personOf = async (id: string) => {
@@ -279,10 +260,7 @@ describe('migration 0015', () => {
   });
 
   it('works on a new server', async () => {
-    await db.close();
-    await admin.unsafe(`drop database if exists ${DB} with (force)`);
-    await admin.unsafe(`create database ${DB}`);
-    db = connect(url, { max: 2 });
+    db = await old.at();
     await toThis();
     expect(await db.sql`select * from card_states`).toEqual([]);
   });

@@ -169,8 +169,10 @@ describe('every route', () => {
       const inUrl = await ask(r, s, { url: `/api/v1${s.path}${plus}t=${other.session}` });
       expect(answers(r.needs!.sessionInUrl ? s.other : 401), r.key).toContain(inUrl.status);
       const resource = s.path.split(/[/?]/)[2]!;
+      // Uploads and the skills are links to no one thing.
+      const anyOne = r.needs!.link === 'upload' || r.needs!.link === 'skills';
       const link = (token: string, purpose = r.needs!.link ?? 'file') =>
-        `/api/v1${s.path}${plus}k=${signLink(ctx, token, purpose, purpose === 'upload' ? '*' : resource).key}`;
+        `/api/v1${s.path}${plus}k=${signLink(ctx, token, purpose, anyOne ? '*' : resource).key}`;
       const theirs = await ask(r, s, { url: link(mine.id) });
       expect(answers(r.needs!.link ? s.other : 401), r.key).toContain(theirs.status);
       expectNothingOf(before, inUrl.text + theirs.text, r.key);
@@ -180,7 +182,7 @@ describe('every route', () => {
       const wrong = r.needs!.link === 'file' ? 'content' : 'file';
       expect((await ask(r, s, { url: link(ownerToken, wrong) })).status, r.key).toBe(401);
       // One made for something else of the same kind.
-      if (r.needs!.link === 'upload') continue;
+      if (anyOne) continue;
       const elsewhere = `/api/v1${s.path}${plus}k=${signLink(ctx, ownerToken, r.needs!.link, library.other).key}`;
       expect((await ask(r, s, { url: elsewhere })).status, r.key).toBe(401);
     }

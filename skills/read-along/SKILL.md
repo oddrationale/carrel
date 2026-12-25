@@ -14,6 +14,7 @@ It needs a shell with Python 3.9 or newer. If you have no shell here (a chat on 
 1. **Find the pair** with `get_book`: an EPUB edition and an audiobook edition that read the same text. An abridged audiobook, an excerpt or an adaptation only fits an ebook with that same text. If the book says it already has read-along for the pair, say so and ask before making it again.
 2. **Check for a transcript.** If the audiobook has none, use the `transcribe-audiobook` skill first. That's the paid part, and it asks the user before spending anything. One chapter is enough for a trial.
 3. **Get both work files.** Call `get_download_links` for each edition and download the *work file* links to `ebook.json` and `audiobook.json`. The links are private and last an hour. Get the audiobook's again if the transcript was added after you downloaded it, or pass `--transcript transcript.json`.
+   If the script isn’t on this computer, the answer of `get_download_links` also has a command that gets it; then use `carrel-skills/read-along/scripts/sync.py` where this says `scripts/sync.py`.
 4. **Match them:**
 
    ```sh

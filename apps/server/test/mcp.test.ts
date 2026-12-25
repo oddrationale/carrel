@@ -729,13 +729,31 @@ describe('writing over MCP', () => {
         spans: [{ href: 'c1.xhtml', para: 1, startMs: 0, endMs: 1500 }],
       }),
     );
-    await ok(client, 'add_transcript_or_read_along', {
-      kind: 'read_along',
-      audiobook_edition_id: audioId,
-      ebook_edition_id: ebookId,
-      upload_id: await upload(link, f('sync.json')),
-    });
+    const addSync = async () =>
+      ok(client, 'add_transcript_or_read_along', {
+        kind: 'read_along',
+        audiobook_edition_id: audioId,
+        ebook_edition_id: ebookId,
+        upload_id: await upload(link, f('sync.json')),
+      });
+    expect(await addSync()).toMatch(
+      /: 90% of the ebook’s text synced\.\nHighlights in 1 of 2 audiobook chapters; none in “Chapter 2”\.$/,
+    );
     expect((await call('GET', `/api/v1/editions/${audioId}/alignment`)).json.spans).toHaveLength(1);
+    // Of many chapters without highlights, only some are named.
+    const [was] = await db.sql`select chapters from editions where id = ${audioId}`;
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      index: i,
+      title: `Part ${i + 1}`,
+      startMs: i * 1000,
+      endMs: (i + 1) * 1000,
+    }));
+    await db.sql`update editions set chapters = ${db.sql.json(many)} where id = ${audioId}`;
+    // (The one span runs on into the second chapter, which counts.)
+    expect(await addSync()).toMatch(
+      /Highlights in 2 of 12 audiobook chapters; none in “Part 3”, .*“Part 10” and 2 more\.$/,
+    );
+    await db.sql`update editions set chapters = ${db.sql.json(was!.chapters)} where id = ${audioId}`;
   });
 
   it('runs big additions as jobs that survive a restart', async () => {
@@ -1102,6 +1120,22 @@ describe('writing over MCP', () => {
       uri: 'skill://flashcards/references/twenty-rules.md',
     });
     expect(ref.contents[0].text).toContain('Keep it minimal');
+
+    // An agent without a token to hand to curl gets them by the link that comes with its downloads.
+    const links = await ok(c, 'get_download_links', { edition_id: ebookId });
+    // Nothing of an earlier copy, which the agent may have changed, is written over.
+    expect(links).toContain('mkdir carrel-skills && curl ');
+    const link = /"([^"]*\/api\/v1\/skills\.zip\?k=[^"]+)"/.exec(links)![1]!;
+    const linked = await app.request(link);
+    expect(linked.status).toBe(200);
+    expect(Object.keys(unzipSync(new Uint8Array(await linked.arrayBuffer())))).toContain(
+      'narrate-book/scripts/narrate.py',
+    );
+    // It is for this alone, and nothing is had without a sign-in or a link.
+    expect((await app.request('/api/v1/skills.zip')).status).toBe(401);
+    expect((await app.request(link.replace('skills.zip', 'books'))).status).toBe(401);
+    const work = /(\/api\/v1\/editions\/\S+\/work-file\?k=\S+)/.exec(links)![1]!;
+    expect((await app.request(`/api/v1/skills.zip?${work.split('?')[1]}`)).status).toBe(401);
 
     const info = (await call('GET', '/api/v1/connections')).json;
     expect(info.mcpUrl).toBe(`${ORIGIN}/mcp`);

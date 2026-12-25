@@ -13,6 +13,7 @@ It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you
 
 1. **Find the audiobook.** `get_book` lists its editions. Pick the audiobook edition the user listens to; ask if there are several. If it already has a transcript, say so and ask before making another.
 2. **Get its work file.** Call `get_download_links` with the edition's id and download the *work file* link to `audiobook.json` in a folder for this book, such as `~/carrel-work/<book>/`. Keep that folder: the script saves what's been paid for there. The links are private and last an hour.
+   If the script isn’t on this computer, the answer of `get_download_links` also has a command that gets it; then use `carrel-skills/transcribe-audiobook/scripts/transcribe.py` where this says `scripts/transcribe.py`.
 3. **See what it costs.** This is free and sends nothing:
 
    ```sh

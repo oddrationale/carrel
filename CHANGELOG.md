@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/oddrationale/carrel/compare/v0.20.3...v0.21.0) (2026-12-25)
+
+
+### New
+
+* A simpler book page ([#341](https://github.com/oddrationale/carrel/issues/341)) ([33d2c65](https://github.com/oddrationale/carrel/commit/33d2c650d331aab86d658a6f42ba432a345befcc))
+
 ## [0.20.3](https://github.com/oddrationale/carrel/compare/v0.20.2...v0.20.3) (2026-12-25)
 
 

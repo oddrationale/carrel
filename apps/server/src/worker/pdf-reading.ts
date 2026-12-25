@@ -15,13 +15,16 @@ import type { PdfText } from './pdf-text.js';
 /** Between tries, when it wasn't the PDF itself: the bucket can't be reached, or its file is missing. */
 const PAUSE = 3600_000;
 
+/** For one PDF. An ebook that is being added waits for it, so it's less than others get. */
+const LONGEST = 60_000;
+
 const toRead = (ctx: SystemCtx) => ctx.sql`
   e.format = 'pdf' and not exists (select 1 from text_segments s where s.edition_id = e.id)
     and not exists (select 1 from settings n where n.key = ${NO_PDF_TEXT} and n.value ? e.id::text)`;
 
 async function readOne(ctx: SystemCtx, id: string, fileId: string, size: number): Promise<void> {
   const read = async (file: string): Promise<PdfText | { problem: NoPdfText }> =>
-    parseFile('pdfText', file).catch((e) => {
+    parseFile('pdfText', file, { ...PARSE_LIMITS, ms: LONGEST }).catch((e) => {
       if (e instanceof TooBigError) return { problem: 'too_big' };
       throw e;
     });
@@ -29,9 +32,11 @@ async function readOne(ctx: SystemCtx, id: string, fileId: string, size: number)
     size > PARSE_LIMITS.pdf ? { problem: 'too_big' } : await withStoredFile(ctx, fileId, read);
   await ctx.sql.begin(async (tx) => {
     const sql = tx as unknown as postgres.Sql;
-    // (It can have been removed meanwhile, or read by another worker.)
+    // It can have been removed meanwhile, or read by another worker. (Only a question asked after the wait for the
+    // edition sees what that worker saved.)
+    await sql`select 1 from editions where id = ${id}::uuid for update`;
     const [still] = await sql`
-      select 1 from editions e where e.id = ${id}::uuid and ${toRead({ ...ctx, sql })} for update`;
+      select 1 from editions e where e.id = ${id}::uuid and ${toRead({ ...ctx, sql })}`;
     if (!still) return;
     if ('problem' in found)
       await sql`insert into settings (key, value, updated_at)

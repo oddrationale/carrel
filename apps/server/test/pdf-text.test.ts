@@ -376,13 +376,43 @@ describe('a PDF in the library', () => {
     await readPdfs(system(ctx), { stopped: () => asked++ > 0 });
     expect(await done()).toHaveLength(1);
     expect(await done()).not.toContain(ids[0]);
-    // Two workers at once don't do the same twice.
-    const both = [startPdfReading(system(ctx)), startPdfReading(system(ctx))];
+    const worker = startPdfReading(system(ctx));
     await expect.poll(done, { timeout: 30_000 }).toHaveLength(3);
+    worker.stop();
     await settle();
-    for (const w of both) w.stop();
-    const twice = await ctx.sql`select 1 from text_segments where edition_id = any(${ids}::uuid[])
-      group by edition_id, spine_index, para having count(*) > 1`;
-    expect(twice).toHaveLength(0);
+
+    // Going back to 0.18 asks for this, in the wiki's Deploying. The version after it reads them again.
+    const rest = async () =>
+      (
+        await ctx.sql`select count(*)::int as n from text_segments s join editions e on e.id = s.edition_id
+          where e.format <> 'pdf'`
+      )[0]!.n;
+    const before = await rest();
+    expect(before).toBeGreaterThan(0);
+    await ctx.sql`delete from text_segments s using editions e where e.id = s.edition_id and e.format = 'pdf'`;
+    expect([await done(), await rest()]).toEqual([[], before]);
+    await readPdfs(system(ctx));
+    expect(await done()).toHaveLength(3);
+  });
+
+  it('is not put in twice when another worker finishes it first', async () => {
+    const { edition } = await add(asOwner, novel());
+    let reading!: Promise<void>;
+    await ctx.sql.begin(async (tx) => {
+      await tx`select 1 from editions where id = ${edition}::uuid for update`;
+      reading = readPdfs(system(ctx));
+      const waits = async () =>
+        (
+          await ctx.sql`select 1 from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`
+        ).length;
+      await expect.poll(waits, { timeout: 30_000 }).toBe(1);
+      await tx`insert into text_segments (edition_id, spine_index, spine_href, para, chapter_label, text)
+        values (${edition}, 0, '#page=1', 0, 'One', 'Read by the other worker.')`;
+    });
+    await reading;
+    expect(
+      await ctx.sql`select text from text_segments where edition_id = ${edition}::uuid`,
+    ).toEqual([{ text: 'Read by the other worker.' }]);
   });
 });

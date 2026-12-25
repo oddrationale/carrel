@@ -48,6 +48,8 @@ export default function BooksScreen() {
   const awayLine = useAwayLine();
   const { two } = useLibraries();
   const selection = useBookSelection();
+  // While books are chosen for a shelf, one only takes them from here.
+  const choosing = !!selection?.destination;
   useBookSelectionBack();
   const { lists } = useLibraryLists();
   const me = useSession().session?.user.id;
@@ -74,10 +76,12 @@ export default function BooksScreen() {
     <View className="flex-1 bg-bg">
       <TopBar
         title={thisShelf?.name ?? title ?? 'All books'}
-        onBack={() => (selection?.state.active ? selection.end() : router.back())}
+        onBack={() => (selection?.state.active && !choosing ? selection.end() : router.back())}
         // Only once it's known whose it is, and so what the words are.
         actions={
-          thisShelf ? <ShelfMenu shelf={thisShelf} onDeleted={() => router.back()} /> : undefined
+          thisShelf && !choosing ? (
+            <ShelfMenu shelf={thisShelf} onDeleted={() => router.back()} />
+          ) : undefined
         }
       />
       <BooksToolbar
@@ -125,9 +129,9 @@ export default function BooksScreen() {
                           ? 'No books by this author.'
                           : 'No books here yet.'}
                   </Text>
-                  {thisShelf ? (
+                  {thisShelf && !choosing ? (
                     <Button
-                      label="Add books"
+                      label="Choose from library"
                       icon="plus"
                       disabled={away}
                       onPress={() => addBooksTo(thisShelf)}

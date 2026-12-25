@@ -115,7 +115,7 @@ function BookPassages({
     enabled: !book && !pending,
   });
   const summary = book ?? detail.data;
-  const { props, active, checked } = useBookPress(summary, true);
+  const { props, active, checked, not } = useBookPress(summary, true);
   const [all, setAll] = useState(false);
   const more = useSearch(all ? q : '', bookId, 100, true);
   const list = all && more.data ? more.data.passages : passages;
@@ -123,7 +123,7 @@ function BookPassages({
     <View className="pb-2">
       <Pressable
         {...props}
-        accessibilityLabel={title}
+        accessibilityLabel={[title, not].filter(Boolean).join(', ')}
         className="flex-row items-center gap-3 px-4 pb-1 pt-3"
       >
         {active && <CheckBox on={checked} />}
@@ -137,9 +137,10 @@ function BookPassages({
           fit="center"
           variant="thumb"
         />
-        <Text variant="body-strong" numberOfLines={1} className="flex-1">
+        <Text variant="body-strong" muted={!!not} numberOfLines={1} className="flex-1">
           {title}
         </Text>
+        {not ? <Text variant="caption">{not}</Text> : null}
       </Pressable>
       {list.map((p) => (
         <PassageRow key={`${p.editionId}:${p.href}#${p.para}`} p={p} q={q} />

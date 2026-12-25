@@ -29,15 +29,12 @@ import { useSnackbar } from '@/ui/Snackbar';
 /**
  * Pick books from the library:
  * - `for=study`: books that go with the book `id` (its workbooks), to put under its Study;
- * - `for=move`: the book that `id` belongs in;
- * - `for=shelf`: books to put on the shelf `id`, called `name`; with `whose=shared` only shared ones.
+ * - `for=move`: the book that `id` belongs in.
  */
 export default function PickScreen() {
   const params = useLocalSearchParams<{
-    for: 'study' | 'move' | 'shelf';
+    for: 'study' | 'move';
     id: string;
-    name?: string;
-    whose?: 'shared';
   }>();
   const what = params.for;
   const insets = useSafeAreaInsets();
@@ -47,13 +44,9 @@ export default function PickScreen() {
   const snack = useSnackbar();
   const invalidate = useInvalidateLibrary();
   const np = useNowPlaying();
-  const book = useBook(what === 'shelf' ? undefined : params.id).data;
-  // Nobody can move other people's books. (A shelf of one's own is for any book, a shared one for shared books.)
-  const all = useAllBooks({
-    sort: 'title',
-    whose: what === 'shelf' ? params.whose : 'mine',
-  });
-  const onShelf = useAllBooks({ sort: 'title', shelf: params.id }, what === 'shelf');
+  const book = useBook(params.id).data;
+  // Nobody can move other people's books.
+  const all = useAllBooks({ sort: 'title', whose: 'mine' });
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<BookSummary[]>([]);
   const [target, setTarget] = useState<BookSummary | null>(null);
@@ -64,17 +57,16 @@ export default function PickScreen() {
   );
 
   const sections = useMemo(() => {
-    const out = new Set(what === 'shelf' ? onShelf.data?.map((b) => b.id) : [params.id]);
-    const found = (all.data ?? []).filter((b) => !out.has(b.id) && matchesBook(b, q));
+    const found = (all.data ?? []).filter((b) => b.id !== params.id && matchesBook(b, q));
     // A workbook is most often by the same author.
-    const by = new Set(what === 'shelf' ? [] : book?.authors.map((a) => a.id));
+    const by = new Set(book?.authors.map((a) => a.id));
     const same = found.filter((b) => b.authors.some((a) => by.has(a.id)));
     const rest = same.length ? found.filter((b) => !same.includes(b)) : found;
     return [
       ...(same.length ? [{ title: 'By the same author', data: same }] : []),
       ...(rest.length ? [{ title: same.length ? 'Other books' : '', data: rest }] : []),
     ];
-  }, [all.data, onShelf.data, book, params.id, q, what]);
+  }, [all.data, book, params.id, q]);
 
   const failed = (e: unknown) =>
     snack.show(e instanceof Error ? e.message : 'Something went wrong. Try again.');
@@ -98,20 +90,6 @@ export default function PickScreen() {
       failed(e);
     } finally {
       setBusy(false);
-    }
-  };
-
-  const addToShelf = async () => {
-    setBusy(true);
-    try {
-      for (const b of picked) await client.addToShelf(params.id, b.id);
-      router.back();
-      snack.show(`Added ${plural(picked.length, 'book')} to ${params.name ?? 'the shelf'}.`);
-    } catch (e) {
-      failed(e);
-    } finally {
-      setBusy(false);
-      void invalidate();
     }
   };
 
@@ -148,30 +126,18 @@ export default function PickScreen() {
   const note =
     what === 'study'
       ? 'Workbooks, guides and other books that go with this one. They move here and leave the list of books. You can make each a book of its own again.'
-      : what === 'move'
-        ? 'Choose the book it belongs in.'
-        : params.whose === 'shared'
-          ? 'A shared shelf takes only shared books.'
-          : null;
+      : 'Choose the book it belongs in.';
 
   return (
     <View className="flex-1 bg-bg">
       <TopBar
-        title={
-          what === 'study'
-            ? 'Add to Study'
-            : what === 'move'
-              ? 'Move into…'
-              : `Add to ${params.name ?? 'the shelf'}`
-        }
+        title={what === 'study' ? 'Add to Study' : 'Move into…'}
         onBack={() => router.back()}
       />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        {note ? (
-          <Text variant="caption" muted className="px-4 pb-3">
-            {note}
-          </Text>
-        ) : null}
+        <Text variant="caption" muted className="px-4 pb-3">
+          {note}
+        </Text>
         <SearchField value={q} onChange={setQ} placeholder="Find a book or author" />
         {all.isError && !all.data ? (
           <View className="flex-1 gap-3 px-4 pt-6">
@@ -253,7 +219,7 @@ export default function PickScreen() {
               variant="primary"
               block
               loading={busy}
-              onPress={what === 'shelf' ? addToShelf : addToStudy}
+              onPress={addToStudy}
             />
           </View>
         ) : null}

@@ -1,17 +1,25 @@
-import { changeBookSelection, emptyBookSelection, type BookSummary } from '@carrel/client';
+import {
+  changeBookSelection,
+  emptyBookSelection,
+  type BookSelectionAction,
+  type BookSummary,
+} from '@carrel/client';
 import { router, useFocusEffect } from 'expo-router';
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
+  useState,
   type ReactNode,
 } from 'react';
 import { BackHandler, type PressableProps } from 'react-native';
 
+import { forShelf, notForShelf, type Destination } from '@/lib/destination';
 import { useOpensHere } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -19,19 +27,32 @@ import { useSnackbar } from '@/ui/Snackbar';
 const Selection = createContext<ReturnType<typeof useSelectionState> | undefined>(undefined);
 
 function useSelectionState() {
-  const [state, dispatch] = useReducer(changeBookSelection, emptyBookSelection);
+  const [state, change] = useReducer(changeBookSelection, emptyBookSelection);
+  const [destination, setDestination] = useState<Destination>();
+  const latest = useRef(destination);
+  useLayoutEffect(() => {
+    latest.current = destination;
+  }, [destination]);
+  // (It stays the same while the destination changes.)
+  const dispatch = useCallback((action: BookSelectionAction) => {
+    const holds = forShelf(latest.current, action);
+    if (holds) change(holds);
+  }, []);
   const version = useRef(0);
   const end = useCallback(() => {
     version.current++;
     dispatch({ type: 'end' });
-  }, []);
+  }, [dispatch]);
   useEffect(
     () => () => {
       version.current++;
     },
     [],
   );
-  return useMemo(() => ({ state, dispatch, end, version }), [state, end]);
+  return useMemo(
+    () => ({ state, dispatch, end, version, destination, setDestination }),
+    [state, dispatch, end, destination],
+  );
 }
 
 export function BookSelectionProvider({ children }: { children: ReactNode }) {
@@ -43,9 +64,10 @@ export function useBookSelection() {
   return useContext(Selection);
 }
 
+/** Back ends selecting. (While it is for a shelf, it goes back as always, and ends with the library it is done in.) */
 export function useBookSelectionBack() {
   const selection = useBookSelection();
-  const active = selection?.state.active;
+  const active = selection?.state.active && !selection.destination;
   const end = selection?.end;
   useFocusEffect(
     useCallback(() => {
@@ -72,7 +94,9 @@ export function useBookPress(
   const choosing = !!selection?.state.active;
   const enabled = !!(selectable && selection && book && (here === undefined || choosing));
   const active = enabled && choosing;
-  const checked = active && selection.state.books.has(book.id);
+  /** Why it can't be chosen. */
+  const not = active ? notForShelf(selection.destination, book) : null;
+  const checked = active && (selection.state.books.has(book.id) || not === 'On this shelf');
   const choose = () => {
     if (enabled && !checked) selection.dispatch({ type: 'add', books: [book] });
   };
@@ -82,11 +106,12 @@ export function useBookPress(
     | 'accessibilityState'
     | 'accessibilityActions'
     | 'onAccessibilityAction'
+    | 'disabled'
     | 'onPress'
     | 'onLongPress'
   > = {
     accessibilityRole: active ? 'checkbox' : 'button',
-    accessibilityState: active ? { checked } : undefined,
+    accessibilityState: active ? { checked, disabled: !!not } : undefined,
     accessibilityActions:
       enabled && !active ? [{ name: 'selectBook', label: 'Select book' }] : undefined,
     onAccessibilityAction: enabled
@@ -94,6 +119,7 @@ export function useBookPress(
           if (event.nativeEvent.actionName === 'selectBook') choose();
         }
       : undefined,
+    disabled: !!not,
     onLongPress: enabled ? choose : undefined,
     onPress: active
       ? () => selection.dispatch({ type: 'toggle', book })
@@ -108,5 +134,5 @@ export function useBookPress(
           phone.catalog.refreshNow();
         })),
   };
-  return { active, checked, here, props };
+  return { active, checked, not, here, props };
 }

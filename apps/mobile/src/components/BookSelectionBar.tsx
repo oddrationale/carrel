@@ -1,7 +1,15 @@
 import { booksForShelf, sharingSelection, type BookSummary, type Shelf } from '@carrel/client';
 import { useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { useAllBooks, useLibraryHome, usePeople, useRunsServer } from '@/api/queries';
+import {
+  useAllBooks,
+  useInvalidateLibrary,
+  useLibraryHome,
+  usePeople,
+  useRunsServer,
+} from '@/api/queries';
+import { plural } from '@/lib/format';
+import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 import { useBookSelection } from './BookSelection';
@@ -55,15 +63,18 @@ function ActiveBar({
   bottom: number;
   selection: NonNullable<ReturnType<typeof useBookSelection>>;
 }) {
-  const { state, dispatch, end, version } = selection;
+  const { state, dispatch, end, version, destination } = selection;
   const picked = [...state.books.values()];
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [listing, setListing] = useState(false);
   const [ask, setAsk] = useState<AskSharing | null>(null);
   const [shelfAction, setShelfAction] = useState<'add' | 'remove'>();
   const snack = useSnackbar();
   const { colors } = useTheme();
+  const { client } = useSession();
+  const invalidate = useInvalidateLibrary();
   const home = useLibraryHome().data;
   const runsServer = useRunsServer();
   const away = useAway();
@@ -95,13 +106,44 @@ function ActiveBar({
     }
   }
 
+  /** Puts what was chosen on the shelf it was chosen for. */
+  async function shelve({ id, name }: Shelf) {
+    const started = version.current;
+    const added: string[] = [];
+    setSaving(true);
+    try {
+      for (const book of picked) {
+        await client.addToShelf(id, book.id);
+        added.push(book.id);
+      }
+      snack.show(`Added ${plural(added.length, 'book')} to ${name}.`);
+      // (Unless they have left meanwhile, and chose something else.)
+      if (started === version.current) end();
+    } catch (e) {
+      const why = e instanceof Error ? e.message : 'Couldn’t change the shelf. Try again.';
+      const some = added.length
+        ? `${added.length} of ${plural(picked.length, 'book')} were added. `
+        : '';
+      snack.show(some + why);
+      if (started === version.current) dispatch({ type: 'remove', ids: added });
+    } finally {
+      void invalidate();
+      setSaving(false);
+    }
+  }
+
   return (
     <View
       className="gap-1 border-t border-border bg-bg px-3 pt-1"
       style={{ paddingBottom: bottom + 4 }}
     >
       <View className="min-h-12 flex-row flex-wrap items-center gap-x-2">
-        <IconButton icon="close" label="Stop selecting" onPress={end} />
+        <IconButton
+          icon="close"
+          label={destination ? 'Cancel adding' : 'Stop selecting'}
+          disabled={saving}
+          onPress={end}
+        />
         <View className="flex-1 flex-row">
           <Pressable
             accessibilityRole={picked.length ? 'button' : undefined}
@@ -123,7 +165,8 @@ function ActiveBar({
           <Button
             variant="text"
             size="sm"
-            label={loading ? 'Selecting…' : `Select all ${total}`}
+            // (Those that can't go on the shelf are left out, so their number isn't the view's.)
+            label={loading ? 'Selecting…' : destination ? 'Select all' : `Select all ${total}`}
             loading={loading}
             onPress={() => void selectAll()}
           />
@@ -139,7 +182,19 @@ function ActiveBar({
           {allNote}
         </Text>
       )}
-      {picked.length > 0 && (
+      {destination ? (
+        <View className="px-1 pb-2">
+          <Button
+            variant="primary"
+            block
+            label={`Add to ${destination.shelf.name}`}
+            disabled={!picked.length || away}
+            loading={saving}
+            onPress={() => void shelve(destination.shelf)}
+          />
+        </View>
+      ) : null}
+      {!destination && picked.length > 0 && (
         <View className="flex-row flex-wrap gap-1 pb-2">
           {canShare && share.applicable.length ? (
             <Button

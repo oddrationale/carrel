@@ -17,17 +17,9 @@ import { SheetAction } from './SheetAction';
 import { ShelfNameSheet } from './ShelfSheets';
 import { Text } from './Text';
 
-/** Chooses books from the library for a shelf. */
-export const addBooksTo = (shelf: Pick<Shelf, 'id' | 'name' | 'shared'>) =>
-  router.push({
-    pathname: '/pick',
-    params: {
-      for: 'shelf',
-      id: shelf.id,
-      name: shelf.name,
-      ...(shelf.shared ? { whose: 'shared' } : {}),
-    },
-  });
+/** Opens the library to choose books for a shelf. */
+export const addBooksTo = (shelf: Pick<Shelf, 'id'>) =>
+  router.push({ pathname: '/choose', params: { shelf: shelf.id } });
 
 /** Who sees a shelf, under its name. */
 export function ShelfSeenBy({ shelf }: { shelf: Shelf }) {
@@ -82,7 +74,7 @@ export function ShelfMenu({ shelf, onDeleted }: { shelf: Shelf; onDeleted: () =>
       >
         <SheetAction
           icon="plus"
-          label="Add books"
+          label="Choose from library"
           disabled={away}
           onPress={() => {
             setOpen(null);

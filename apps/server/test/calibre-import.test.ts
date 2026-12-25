@@ -4,17 +4,17 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
-import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { connect, type Database } from '../src/db/index.js';
 import type { AppCtx } from '../src/services/context.js';
+import { ownDatabase } from './database.js';
 import { addAccount, system } from './people.js';
 import { measureCovers } from '../src/worker/import.js';
 import { runScan } from '../src/worker/index.js';
 
-const DB = 'carrel_calibre_test';
-let admin: postgres.Sql;
+const own = ownDatabase('calibre');
+
 let db: Database;
 let ctx: AppCtx;
 let root: string;
@@ -45,17 +45,12 @@ const books = () => ctx.sql<{ title: string; cover_path: string | null; folder: 
   select title, cover_path, folder from books order by title`;
 
 beforeAll(async () => {
-  const dbUrl = inject('dbUrl');
-  admin = postgres(dbUrl, { max: 1, onnotice: () => {} });
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
-  const url = new URL(dbUrl);
-  url.pathname = `/${DB}`;
+  await own.create();
   root = mkdtempSync(path.join(tmpdir(), 'carrel-calibre-test-'));
   mkdirSync(path.join(root, 'sources'));
   const config = {
     ...loadConfig({}),
-    databaseUrl: url.toString(),
+    databaseUrl: own.url,
     libraryDir: path.join(root, 'library'),
     sourcesDir: path.join(root, 'sources'),
   };
@@ -66,8 +61,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.close();
-  await admin?.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin?.end();
+  await own.drop();
   if (root) rmSync(root, { recursive: true, force: true });
 });
 

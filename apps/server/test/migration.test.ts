@@ -7,13 +7,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
+import { ownDatabase } from './database.js';
 import { AGENT_SCHEMA_SQL } from './agent-schema.js';
 
-let admin: postgres.Sql;
+const own = ownDatabase('migration', { empty: true });
+
 let sql: postgres.Sql;
-let dbName = '';
 const dir = loadConfig({}).migrationsDir;
 
 async function apply(file: string) {
@@ -23,20 +24,13 @@ async function apply(file: string) {
 }
 
 beforeAll(async () => {
-  const base = inject('dbUrl');
-  dbName = `carrel_migration_${process.pid}`;
-  admin = postgres(base, { max: 1, onnotice: () => {} });
-  await admin.unsafe(`drop database if exists ${dbName}`);
-  await admin.unsafe(`create database ${dbName}`);
-  sql = postgres(base.replace(/\/[^/?]+(\?|$)/, `/${dbName}$1`), { max: 1, onnotice: () => {} });
+  await own.create();
+  sql = postgres(own.url, { max: 1, onnotice: () => {} });
 });
 
 afterAll(async () => {
   await sql?.end();
-  if (admin) {
-    await admin.unsafe(`drop database if exists ${dbName}`).catch(() => {});
-    await admin.end();
-  }
+  await own.drop();
 });
 
 describe('migrations 0003, 0005, 0012 and 0013', () => {

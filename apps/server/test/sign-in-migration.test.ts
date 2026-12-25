@@ -3,55 +3,34 @@
  * accounts, 0018, which adds what several people need, and 0019, which lets the shared library have shelves: nothing
  * else changes, also when they stop, and back.
  */
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
 import { loadConfig } from '../src/config.js';
-import { connect, runMigrations, type Database } from '../src/db/index.js';
+import { runMigrations, type Database } from '../src/db/index.js';
 import { hashToken, newToken } from '../src/lib/auth.js';
 import { deleteLeftPeople } from '../src/services/leaving.js';
 import { asSystem } from '../src/services/system-viewer.js';
-import { allRows, fillOldLibrary, migrateUpTo, OLD } from './old-library.js';
+import { oldServer } from './database.js';
+import { allRows, fillOldLibrary, OLD } from './old-library.js';
 
-const DB = 'carrel_sign_in_migration_test';
+const old = oldServer('sign-in');
+const { url, root, to } = old;
 const config = loadConfig({});
 const session = newToken();
-let admin: postgres.Sql;
 let db: Database;
-let root: string;
-let url: string;
-let n = 0;
 
-beforeAll(() => {
-  admin = postgres(inject('dbUrl'), { max: 1, onnotice: () => {} });
-  root = mkdtempSync(path.join(tmpdir(), 'carrel-sign-in-'));
-  const u = new URL(inject('dbUrl'));
-  u.pathname = `/${DB}`;
-  url = u.toString();
-});
 /** A server as version 0015 left it, with someone signed in. */
 beforeEach(async () => {
-  await db?.close();
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB}`);
-  await migrateUpTo(url, config.migrationsDir, 13, path.join(root, String(n++)));
-  db = connect(url, { max: 2 });
+  db = await old.at(13);
   await fillOldLibrary(db.sql);
-  await migrateUpTo(url, config.migrationsDir, 15, path.join(root, String(n++)));
+  await to(15);
   await db.sql`insert into sessions (user_id, token_hash, kind) values (${OLD.first}, ${hashToken(session)}, 'web')`;
 });
-afterAll(async () => {
-  await db?.close();
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.end();
-  rmSync(root, { recursive: true, force: true });
-});
+afterAll(() => old.close());
 
-const to = (version: number) =>
-  migrateUpTo(url, config.migrationsDir, version, path.join(root, String(n++)));
 const toThis = () => to(16);
 const applied = async () =>
   (await db.sql`select count(*)::int as n from drizzle.__drizzle_migrations`)[0]!.n as number;

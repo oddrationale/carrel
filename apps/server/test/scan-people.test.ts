@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import postgres from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { connect, type Database } from '../src/db/index.js';
 import { workStatus } from '../src/mcp/tasks.js';
@@ -18,12 +18,13 @@ import type { AppCtx, PersonCtx } from '../src/services/context.js';
 import { listSources, requestScan } from '../src/services/sources.js';
 import { receiveUpload } from '../src/services/uploads.js';
 import { runScan } from '../src/worker/index.js';
+import { ownDatabase } from './database.js';
 import { emptyLibrary } from './full-library.js';
 import { epub } from './make-epub.js';
 import { addAccount, system, withAccess } from './people.js';
 
-const DB = 'carrel_scan_people_test';
-let admin: postgres.Sql;
+const own = ownDatabase('scan_people');
+
 let db: Database;
 let app: AppCtx;
 let root: string;
@@ -32,15 +33,11 @@ let ahab: PersonCtx;
 let starbuck: PersonCtx;
 
 beforeAll(async () => {
-  const url = new URL(inject('dbUrl'));
-  admin = postgres(url.toString(), { max: 1, onnotice: () => {} });
-  await admin.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin.unsafe(`create database ${DB} template ${inject('templateDb')}`);
-  url.pathname = `/${DB}`;
+  await own.create();
   root = mkdtempSync(path.join(tmpdir(), 'carrel-scan-people-'));
   const config = {
     ...loadConfig({}),
-    databaseUrl: url.toString(),
+    databaseUrl: own.url,
     libraryDir: path.join(root, 'library'),
     sourcesDir: path.join(root, 'sources'),
     backupDir: path.join(root, 'backups'),
@@ -54,8 +51,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db?.close();
-  await admin?.unsafe(`drop database if exists ${DB} with (force)`);
-  await admin?.end();
+  await own.drop();
   if (root) rmSync(root, { recursive: true, force: true });
 });
 

@@ -114,6 +114,20 @@ export {
   pct,
   placeInBook,
 } from '@carrel/shared';
+export {
+  CHOOSE_FILE,
+  fileDetails,
+  fileGroups,
+  fileLabel,
+  fileLine,
+  fileMoves,
+  hoursMinutes,
+  olderAudio,
+  openable,
+  readable,
+  readEdition,
+  studyLine,
+} from '@carrel/shared';
 export { PASSAGE_BOOK_PAGE_SIZE } from '@carrel/shared';
 export { onlyTheirsLine } from '@carrel/shared';
 export {
@@ -727,4 +741,5 @@ export * from './heard.js';
 export * from './overtaken.js';
 export * from './share-books.js';
 export * from './share-preview.js';
+export * from './who-sees.js';
 export { putOnShelf, sharedElsewhere, whyNotShelved } from './shelving.js';

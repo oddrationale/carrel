@@ -1,16 +1,17 @@
 import {
+  createWhoSees,
   EDITION_SHARING,
   effectWords,
   STAYS_WITH_THEM,
   type BookDetail,
   type EditionSharing,
   type OneShared,
+  type WhoSeesOptions,
 } from '@carrel/client';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
 import { useInvalidateLibrary } from '@/api/queries';
-import { createWhoSees, type WhoSeesOptions } from '@/lib/who-sees';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
@@ -28,7 +29,7 @@ const ownWords = {
   ],
 };
 
-/** Changes who sees one thing of a book (lib/who-sees.ts). `sheet` asks first, and belongs at the end of the screen. */
+/** Changes who sees one thing of a book (`createWhoSees`). `sheet` asks first, and belongs at the end of the screen. */
 export function useWhoSees({
   book,
   onLastShared,

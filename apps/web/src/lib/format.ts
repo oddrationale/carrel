@@ -8,15 +8,6 @@ export function clock(ms: number): string {
   return (h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0');
 }
 
-/** "9 min", "1 h 12 min" */
-export function left(ms: number): string {
-  const sec = Math.max(0, ms / 1000);
-  const h = Math.floor(sec / 3600);
-  const m = Math.round((sec % 3600) / 60);
-  if (h) return m ? `${h} h ${m} min` : `${h} h`;
-  return `${Math.max(1, m)} min`;
-}
-
 export function plural(n: number, one: string, many = one + 's'): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -33,7 +24,7 @@ export function bytes(n: number): string {
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, '')} ${units[i]}`;
 }
 
-export { pct } from '@carrel/shared';
+export { hoursMinutes as left, pct } from '@carrel/shared';
 
 const rtf =
   typeof Intl !== 'undefined' ? new Intl.RelativeTimeFormat('en', { numeric: 'auto' }) : null;

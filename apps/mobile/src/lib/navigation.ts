@@ -1,6 +1,5 @@
+import { readable, readEdition, type BookDetail } from '@carrel/client';
 import { router } from 'expo-router';
-
-import { readable, readEdition, type ReadableBook } from './read-edition';
 
 /**
  * Open a book's EPUB or PDF in the reader. `start` is a JSON locator; `href` + `q` open a search hit;
@@ -8,7 +7,7 @@ import { readable, readEdition, type ReadableBook } from './read-edition';
  * opens a particular ebook instead of the one Read opens.
  */
 export function openReader(
-  book: ReadableBook,
+  book: Pick<BookDetail, 'id' | 'editions'> & Partial<Pick<BookDetail, 'preferred'>>,
   extra: {
     start?: string;
     href?: string;

@@ -1,4 +1,4 @@
-import { editionName } from '@carrel/client';
+import { editionName, readEdition } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -25,7 +25,6 @@ import { Text } from '@/components/Text';
 import { TranscriptSheet } from '@/components/TranscriptSheet';
 import { clock, hoursMinutes, minutesLeft } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
-import { readEdition } from '@/lib/read-edition';
 import { useTheme } from '@/theme/ThemeProvider';
 
 const SPEEDS = [0.8, 1, 1.2, 1.5, 2];

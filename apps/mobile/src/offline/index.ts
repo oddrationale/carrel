@@ -1,4 +1,5 @@
 import {
+  readable,
   splitEditions,
   type BookDetail,
   type CarrelClient,
@@ -9,7 +10,6 @@ import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
 import { AppState } from 'react-native';
 
-import { readable } from '../lib/read-edition';
 import { KEYS } from '../lib/storage';
 import { androidCarrier } from './android-carrier';
 import type { Downloads } from './downloads';

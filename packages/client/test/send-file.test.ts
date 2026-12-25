@@ -17,6 +17,8 @@ const lost = () => new ApiError(0, 'network_error', '');
 function serverWith({
   speed = 125 * KB,
   trouble = (_n: number): { after?: number; error?: ApiError } | undefined => undefined,
+  /** The phone's limit for a request, in ms. It doesn't hear how much has left, and here all of it is lost. */
+  limit = Infinity,
 } = {}) {
   const uploads = new Map<string, { name: string; key: string; size: number; got: Uint8Array[] }>();
   const got = (id: string) => uploads.get(id)!.got.reduce((n, b) => n + b.length, 0);
@@ -48,6 +50,10 @@ function serverWith({
     },
     put: async (to, body, moved) => {
       const t = trouble(requests++);
+      if ((body.size / speed) * 1000 > limit) {
+        clock += limit;
+        throw lost();
+      }
       const bytes = new Uint8Array(await body.arrayBuffer());
       const arrives = t ? Math.min(t.after ?? 0, bytes.length) : bytes.length;
       moved(arrives);
@@ -94,6 +100,15 @@ describe('sending a file', () => {
     await same(f, s.content(await send(f, s.wire)));
     expect(s.seen.longest).toBeLessThan(15_000);
     expect(s.seen.pieces.length).toBeGreaterThan(8);
+  });
+
+  test('a very slow one makes the pieces small enough for the phone’s limit', async () => {
+    // (100 kbit/s, after a fast connection)
+    pace.bytes = 4 * MB;
+    const s = serverWith({ speed: 12 * KB, limit: 40_000 });
+    const f = fileOf(5 * MB);
+    await same(f, s.content(await send(f, s.wire)));
+    expect(s.seen.waits).toHaveLength(1);
   });
 
   test('on a fast one the pieces get large, and the end of a file doesn’t make them small again', async () => {

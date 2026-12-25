@@ -121,14 +121,16 @@ test('a real media element recovers from an offline seek to another part', async
     } catch (cause) {
       throw new Error(`The player fixture didn’t load. ${faults.join('\n')}`, { cause });
     }
+    // Real playback: a busy runner needs more than the default 1 s to start it and get this far.
+    const playback = { timeout: 10_000 };
     await page.getByRole('button', { name: 'Play' }).click();
-    await expect.poll(async () => (await snapshot())?.positionMs).toBeGreaterThan(500);
+    await expect.poll(async () => (await snapshot())?.positionMs, playback).toBeGreaterThan(500);
     await context.setOffline(true);
     await page.getByRole('button', { name: 'Seek' }).click();
     await expect.poll(async () => (await snapshot())?.reconnecting).toBe(true);
     expect(await snapshot()).toMatchObject({ positionMs: 26_375, playing: false });
     await context.setOffline(false);
-    await expect.poll(async () => (await snapshot())?.positionMs).toBeGreaterThan(26_600);
+    await expect.poll(async () => (await snapshot())?.positionMs, playback).toBeGreaterThan(26_600);
     expect(await snapshot()).toMatchObject({ reconnecting: false, playing: true, error: null });
   } finally {
     await browser.close();

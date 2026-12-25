@@ -13,7 +13,6 @@ import {
   sortTitle,
   splitPeople,
   subtitlesDiffer,
-  trigramSimilarity,
   COVER_PALETTE,
 } from '../src/lib/normalize.js';
 import {
@@ -190,11 +189,6 @@ describe('decideLink', () => {
     expect(
       decideLink(bookKey('Course Lesson 2', 'B. Moran'), [{ ...c, normTitle: 'course lesson 1' }]),
     ).toEqual({ type: 'new' });
-  });
-  it('JS trigram similarity behaves like pg_trgm', () => {
-    expect(trigramSimilarity('moby dick', 'moby dick')).toBe(1);
-    expect(trigramSimilarity('moby dick', 'odyssey')).toBeLessThan(0.2);
-    expect(trigramSimilarity('moby dick', 'moby dick illustrated')).toBeGreaterThan(0.4);
   });
 });
 

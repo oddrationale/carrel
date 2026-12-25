@@ -65,8 +65,6 @@ const timeOf = (iso: string) => Date.parse(iso);
 const fileOf = (disk: Disk, person: string) =>
   new SmallFile<Places>(disk, `${ROOT}/${safe(person)}/places`);
 
-export type PlaceFile = ReturnType<typeof createPlaceFile>;
-
 /** `onFull`: a place can't be written, not even with the reserve. Told once, until it works again. */
 export function createPlaceFile(disk: Disk, person: string, onFull?: () => void) {
   const file = fileOf(disk, person);

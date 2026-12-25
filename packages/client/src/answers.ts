@@ -43,8 +43,6 @@ const isGone = (e: unknown) => codeOf(e) === 'not_found';
 const isRefused = (e: unknown) =>
   ['not_found', 'other_answer', 'invalid_request'].includes(codeOf(e) as string);
 
-export type CardAnswers = ReturnType<typeof createCardAnswers>;
-
 /** One round of reviewing. (`using` is looked at each time: the app can sign in anew meanwhile.) */
 export function createCardAnswers(using: CardAnswersOptions) {
   /** What arrived, the last one at the end. Without its id if the server didn't say it knows it by that. */

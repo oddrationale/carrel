@@ -147,6 +147,12 @@ run = "vp run test"
 description = "Run the tests without reusing remembered passes of the reader's browser tests"
 run = "vp run --no-cache test"
 
+[tasks.lines]
+description = "Count code and test lines in tracked source files (a file under test/ or e2e/ is a test); vendored and generated files are left out"
+run = """
+git ls-files | grep -E '\\.(ts|tsx|js|mjs|kt|py|sh|css|html)$' | grep -Ev '/vendor/|\\.gen\\.ts$' | awk '{k=($0 ~ /(^|\\/)(test|e2e)\\//)?"tests":"code"; while((getline l < $0)>0) n[k]++; close($0)} END{print "code", n["code"], "tests", n["tests"]}'
+"""
+
 [tasks.check]
 description = "Format check, lint and type-check the whole repo in one pass (vp check); --fix to fix"
 run = "vp check"

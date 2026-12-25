@@ -352,20 +352,6 @@ export function useTokenActivity() {
   });
 }
 
-export function useAlignment(
-  audioEditionId: string | undefined,
-  ebookEditionId: string | undefined,
-) {
-  const { client } = useSession();
-  const key = useKey();
-  return useQuery({
-    queryKey: [key, 'alignment', audioEditionId, ebookEditionId],
-    queryFn: () => client.alignment(audioEditionId!, ebookEditionId),
-    enabled: !!audioEditionId,
-    staleTime: Infinity,
-  });
-}
-
 export function useAudio(editionId: string | undefined) {
   const { client } = useSession();
   const key = useKey();

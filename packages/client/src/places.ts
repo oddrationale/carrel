@@ -71,8 +71,6 @@ const isRefused = (error: unknown) => {
   );
 };
 
-export type PlaceKeeper = ReturnType<typeof createPlaceKeeper>;
-
 export function createPlaceKeeper({
   store,
   clock,

@@ -103,8 +103,3 @@ export function authorLine(authors: { name: string }[]): string {
   if (authors.length <= 2) return authors.map((a) => a.name).join(' and ');
   return `${authors[0].name} and others`;
 }
-
-/** Shorter display title for very long Gutenberg-style titles ("Frankenstein; or, The modern Prometheus"). */
-export function shortTitle(title: string): string {
-  return title;
-}

@@ -294,27 +294,6 @@ export function decideLink(
   return { type: 'new' };
 }
 
-/** JS port of pg_trgm similarity (used by tests and as a fallback). */
-export function trigramSimilarity(a: string, b: string): number {
-  const grams = (s: string) => {
-    const set = new Set<string>();
-    for (const word of s
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter(Boolean)) {
-      const w = `  ${word} `;
-      for (let i = 0; i < w.length - 2; i++) set.add(w.slice(i, i + 3));
-    }
-    return set;
-  };
-  const ga = grams(a);
-  const gb = grams(b);
-  if (!ga.size || !gb.size) return 0;
-  let shared = 0;
-  for (const g of ga) if (gb.has(g)) shared++;
-  return shared / (ga.size + gb.size - shared);
-}
-
 // Placeholder palette from the prototype (background, ink).
 export const COVER_PALETTE: ReadonlyArray<readonly [string, string]> = [
   ['#1f3a4d', '#f2efe6'],

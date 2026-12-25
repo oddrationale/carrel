@@ -17,7 +17,6 @@ export const AGAIN_STEP_MS = 10 * 60 * 1000;
 export const TARGET_RETENTION = 0.9;
 
 export const State = { New: 0, Learning: 1, Review: 2, Relearning: 3 } as const;
-export type StateNum = (typeof State)[keyof typeof State];
 export const STATE_NAMES = ['new', 'learning', 'review', 'relearning'] as const;
 export type StateName = (typeof STATE_NAMES)[number];
 

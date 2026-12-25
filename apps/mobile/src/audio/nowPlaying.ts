@@ -109,10 +109,6 @@ export function useNowPlaying(): Store {
   );
 }
 
-export function getNowPlaying() {
-  return store;
-}
-
 /** Root layout hooks this up to invalidate book/library queries after a save on pause. */
 export function setOnProgressSaved(fn: (() => void) | null) {
   onSaved = fn;

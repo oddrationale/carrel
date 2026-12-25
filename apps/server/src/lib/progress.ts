@@ -61,22 +61,6 @@ export interface AudioChapter {
   endMs: number;
 }
 
-export function spineAtFraction(
-  spine: SpineEntry[],
-  fraction: number,
-): { href: string; label: string } | undefined {
-  const total = spine.reduce((n, s) => n + s.chars, 0);
-  if (!spine.length || total <= 0) return undefined;
-  const target = Math.min(Math.max(fraction, 0), 1) * total;
-  let acc = 0;
-  for (const s of spine) {
-    acc += s.chars;
-    if (acc >= target && s.chars > 0) return { href: s.href, label: s.label };
-  }
-  const last = spine[spine.length - 1]!;
-  return { href: last.href, label: last.label };
-}
-
 export function chapterAt(chapters: AudioChapter[], ms: number): AudioChapter | undefined {
   let found: AudioChapter | undefined;
   for (const c of chapters) {

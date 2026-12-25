@@ -104,26 +104,6 @@ export function ProgressBar({
   );
 }
 
-export function PageHeader({
-  title,
-  children,
-  sub,
-}: {
-  title: ReactNode;
-  children?: ReactNode;
-  sub?: ReactNode;
-}) {
-  return (
-    <header className="flex flex-wrap items-end justify-between gap-4 pb-2">
-      <div className="min-w-0">
-        <h1 className="text-display">{title}</h1>
-        {sub && <p className="text-caption muted mt-1">{sub}</p>}
-      </div>
-      {children && <div className="flex items-center gap-2">{children}</div>}
-    </header>
-  );
-}
-
 export function EmptyState({
   icon,
   title,

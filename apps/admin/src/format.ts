@@ -13,8 +13,6 @@ import type {
   StatusResponse,
 } from '@carrel/client';
 
-export const money = (usd: number) => `$${usd.toFixed(2)}`;
-
 /** First 8 characters of an id, which is enough to pass back to `job` or `book`. */
 export const shortId = (id: string) => id.slice(0, 8);
 

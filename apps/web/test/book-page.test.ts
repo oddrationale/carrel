@@ -338,9 +338,10 @@ test('merging shows both books and waits for a yes', async () => {
     await page.getByRole('button', { name: 'Merge…' }).click();
     const dialog = page.getByRole('dialog', { name: 'Merge these books?' });
     // The one that stays comes first, and no undo is promised.
-    const [stays, goes] = await dialog.getByRole('region', { name: 'A Renamed Voyage' }).all();
-    await stays!.getByText('Keeps its title and cover.').waitFor();
-    await goes!
+    const sides = dialog.getByRole('region', { name: 'A Renamed Voyage' });
+    const [stays, goes] = [sides.nth(0), sides.nth(1)];
+    await stays.getByText('Keeps its title and cover.').waitFor();
+    await goes
       .getByText('Its files, places, cards, notes and shelves move to the first book.')
       .waitFor();
     // Two books of one title are told apart. What goes into a shared book stays private.
@@ -363,7 +364,7 @@ test('merging shows both books and waits for a yes', async () => {
     expect(await merge.isDisabled()).toBe(true);
     await page.unroute(lost);
     await changed();
-    await stays!.getByText('Keeps its title and cover.').waitFor();
+    await stays.getByText('Keeps its title and cover.').waitFor();
     expect(sent).toEqual([]);
     await merge.click();
     await dialog.waitFor({ state: 'detached' });

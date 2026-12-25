@@ -57,6 +57,13 @@ const cards = (text: string) =>
         `[${id}] ${q}\n  → ${a}\n  ${from}${aside ? 'suspended' : state === 'new' ? 'new' : IN_REVIEW}`,
     );
 
+/** PDFs have text too, and a book with only a PDF says when it hasn't been read yet (0.19). */
+const noPdfText = (text: string) =>
+  text.startsWith('This book has no text to read here: no EPUB or PDF,') ||
+  text.startsWith('Carrel hasn’t read the text of this PDF yet.')
+    ? 'This book has no text to read here: no EPUB, and no transcript of its audiobook. Its files can be downloaded with get_download_links.'
+    : text;
+
 export const NEW_WORDS: Record<string, Reworded> = {
   // (Since there are shelves of the shared library, 0.10, it says whose these are.)
   'tool library_overview': {
@@ -94,8 +101,9 @@ export const NEW_WORDS: Record<string, Reworded> = {
         'The numbers are for tool calls and count every section. With the user, call chapters by their names.',
       ),
     ),
+    now: noPdfText,
   },
-  'tool read_text': { old: shortAbove },
+  'tool read_text': { old: shortAbove, now: noPdfText },
   'tool get_notes': { old: shortAbove },
   // It says of each card when it is due.
   'tool get_deck': {

@@ -43,8 +43,8 @@ interface Entry {
 const GROUP = 20;
 /** While its entries are longer than this on average, the next level of a contents list is used too. */
 const LONG_CHAPTER = 30;
-/** A page with fewer letters than this may be a picture with a stamp or a page number on it. */
-const FEW_LETTERS = 40;
+/** A page with fewer letters than this may be a picture, with a stamp on it or what a scanner took for words. */
+const FEW_LETTERS = 100;
 
 const letters = (s: string) => s.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
 const clean = (s: string) =>

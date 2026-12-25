@@ -107,6 +107,18 @@ describe('a request with the session cookie', () => {
   });
 });
 
+it('only a site in CORS_ORIGINS gets permission to read the answers', async () => {
+  const asked = async (origin: string) => {
+    const res = await app.request('/api/v1/status', { headers: { origin } });
+    return [
+      res.headers.get('access-control-allow-origin'),
+      res.headers.get('access-control-allow-credentials'),
+    ];
+  };
+  expect((await asked('https://other.test'))[0]).toBeNull();
+  expect(await asked(DEV)).toEqual([DEV, 'true']);
+});
+
 it('tokens and signed links work from anywhere', async () => {
   const other = { origin: 'https://other.test', 'sec-fetch-site': 'cross-site' };
   expect((await upload({ ...other, authorization: `Bearer ${token}` })).status).toBeLessThan(300);

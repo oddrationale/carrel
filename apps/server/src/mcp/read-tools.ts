@@ -39,7 +39,6 @@ import {
   plain,
   plainSnippet,
   quoted,
-  OLD_LIST,
 } from './format.js';
 import { mustNotHave, readTool, type ToolEnv } from './env.js';
 import { idOf } from './ids.js';
@@ -131,7 +130,7 @@ export function registerReadTools(env: ToolEnv) {
         `\nFlashcards due today: ${study.due}`,
         shelves.length ? `\n${shelfLines(shelves)}` : '',
         // (Here, because its name has not changed, so an old list still reaches it.)
-        `\nIds are short on purpose and work as they are. If this app won’t send one, or a tool is missing, ${OLD_LIST}`,
+        '\nIds are short on purpose and work as they are. If this app won’t send one, or a tool is missing, it has an old list of Carrel’s tools: ask the user to refresh or reconnect Carrel in this app and start a new chat.',
       ]
         .filter(Boolean)
         .join('\n');

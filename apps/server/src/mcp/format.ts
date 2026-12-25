@@ -146,7 +146,3 @@ export function clientName(info: { name?: unknown; title?: unknown } | undefined
   // oxlint-disable-next-line no-control-regex -- a client-supplied name shown in the apps
   return (title || name).replace(/[\u0000-\u001f]/g, '').slice(0, 100) || null;
 }
-
-/** For an agent whose app kept the list of tools from when it was connected. */
-export const OLD_LIST =
-  'it has an old list of Carrel’s tools: ask the user to refresh or reconnect Carrel in this app and start a new chat.';

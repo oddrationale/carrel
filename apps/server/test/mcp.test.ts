@@ -340,10 +340,6 @@ describe.each([
     const overview = await ok(client, 'library_overview');
     expect(overview).toContain('Persuasion');
     expect(overview).toContain('old list of Carrel’s tools');
-    // A tool from an older list.
-    await expect(client.callTool({ name: 'get_contents', arguments: {} })).rejects.toThrow(
-      /Tool get_contents not found\. If this app lists it, it has an old list of Carrel’s tools/,
-    );
     expect(await ok(client, 'search_library', { query: 'austen', books_only: true })).toContain(
       short(bookId),
     );

@@ -36,7 +36,7 @@ const holding = <T>(ctx: PersonCtx, work: (now: PersonCtx) => Promise<T>): Promi
 const sameName = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
 
 const nameTaken = (name: string) =>
-  conflict(`You have a view called “${inQuotes(name)}” already.`, 'name_taken');
+  conflict(`You already have a view called “${inQuotes(name)}”.`, 'name_taken');
 
 export function saveView(ctx: PersonCtx, req: SaveViewRequest): Promise<SavedView> {
   return holding(ctx, async (now) => {
@@ -44,7 +44,10 @@ export function saveView(ctx: PersonCtx, req: SaveViewRequest): Promise<SavedVie
     const before = items.find((v) => sameName(v.name, req.name));
     if (before && !req.replace) throw nameTaken(before.name);
     if (!before && items.length >= VIEWS_MAX)
-      throw conflict(`You can save ${VIEWS_MAX} views. Delete one to make room.`, 'too_many_views');
+      throw conflict(
+        `You have ${VIEWS_MAX} views, the maximum. Delete one first.`,
+        'too_many_views',
+      );
     const view: SavedView = {
       id: before?.id ?? randomUUID(),
       name: req.name,

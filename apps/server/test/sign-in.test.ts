@@ -408,7 +408,7 @@ describe('a one-time code', () => {
     // (Between finding it and using it is the hashing of the password.)
     await new Promise((r) => setTimeout(r, 5));
     await ctx.sql`update sign_in_codes set expires_at = now() - interval '1 second' where user_id = ${owner.id}`;
-    await expect(using).rejects.toThrow('That code doesn’t work');
+    await expect(using).rejects.toThrow('This code is wrong, used or expired');
     expect((await login(PASSWORD)).status).toBe(200);
   });
 

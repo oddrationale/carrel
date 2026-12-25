@@ -42,7 +42,7 @@ import { TOKEN_PREFIX } from '../../src/services/tokens.js';
 import { startPostgres, type ThrowawayPostgres } from '../postgres.js';
 import type { Answers, Questions } from './ask.js';
 import { addOthers, addSomeone, makeLibrary } from './made-up.js';
-import { NEW_WORDS } from './words.js';
+import { NEW_WORDS, shorterErrors } from './words.js';
 
 const SERVER = path.resolve(import.meta.dirname, '../..');
 const ROOT = path.resolve(SERVER, '../..');
@@ -622,7 +622,10 @@ const NEW_FIELDS = [
 ];
 
 /** What else this version answers differently on purpose, by question and field: what the old value is now. */
-const NEW_VALUES: Record<string, (old: unknown) => unknown> = {};
+const NEW_VALUES: Record<string, (old: unknown) => unknown> = {
+  '/derived/:id → .body.error.message': shorterErrors,
+  '/derived/:id/content → .body.error.message': shorterErrors,
+};
 
 /** For what each version made anew */
 const NEW_ID = '00000000-0000-4000-8000-000000000000';

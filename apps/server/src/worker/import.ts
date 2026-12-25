@@ -736,7 +736,7 @@ export async function importUnit(
   // it tries once more, since something else may have stopped the worker, and then leaves the file alone.
   if (unchanged && triedTwice) {
     log.warn('left out a file that stopped the worker twice', { path: unit.path });
-    return giveUp('Couldn’t open this file');
+    return giveUp('Can’t open this file');
   }
   await recordSourceFiles(
     sql,
@@ -754,9 +754,7 @@ export async function importUnit(
       parsed = await parseUnit(unit);
     } catch (e) {
       log.warn('could not read file', { path: unit.path, error: String(e) });
-      return await giveUp(
-        e instanceof TooBigError ? 'Too big for Carrel to open' : 'Couldn’t open this file',
-      );
+      return await giveUp(e instanceof TooBigError ? 'File too large' : 'Can’t open this file');
     }
 
     const added = await addUnit(ctx, {

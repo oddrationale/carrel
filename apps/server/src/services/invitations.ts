@@ -73,12 +73,9 @@ export async function invite(
 ): Promise<{ invitation: Invitation; code: OneTimeCode }> {
   checkRunsServer(ctx);
   const { email = null } = req;
-  if (req.send && !email) throw badRequest('Enter the address to send it to.', 'email_needed');
+  if (req.send && !email) throw badRequest('Enter an email address.', 'email_needed');
   if (!email && !ctx.config.mail)
-    throw badRequest(
-      'Enter an email address too. They sign in with it, also though this server can’t send email.',
-      'email_needed',
-    );
+    throw badRequest('Enter an email address. They use it to sign in.', 'email_needed');
   const code = newCode();
   const row = await ctx.sql.begin(async (tx) => {
     // (One at a time, so that two at once don't both find the address free.)
@@ -89,20 +86,17 @@ export async function invite(
     if (has)
       throw conflict(
         has.removed
-          ? `That address is ${has.name}’s, who was removed. You can bring them back below.`
-          : `${has.name} already has an account with that address.`,
+          ? `This address belongs to ${has.name}, who was removed. You can restore them.`
+          : `${has.name} already has an account with this address.`,
         'email_taken',
       );
     const open = await tx<{ email: string | null }[]>`
       select email from sign_in_codes where kind = 'invitation'`;
     if (email && open.some((o) => o.email === email))
-      throw conflict(
-        'That address already has an invitation. Take it back first to make another.',
-        'already_invited',
-      );
+      throw conflict('This address already has an invitation. Delete it first.', 'already_invited');
     if (open.length >= MOST_INVITATIONS)
       throw conflict(
-        `${MOST_INVITATIONS} invitations are waiting. Take one back first.`,
+        `You have ${MOST_INVITATIONS} open invitations, the maximum. Delete one first.`,
         'too_many',
       );
     const [r] = await tx<InvitationRow[]>`
@@ -126,7 +120,7 @@ export async function takeBackInvitation(ctx: PersonCtx, id: string): Promise<vo
   checkRunsServer(ctx);
   const gone =
     await ctx.sql`delete from sign_in_codes where id = ${id}::uuid and kind = 'invitation'`;
-  if (!gone.count) throw notFound('That invitation was used, taken back or is too old.');
+  if (!gone.count) throw notFound('This invitation is used, deleted or expired.');
 }
 
 // ---------------------------------------------------------------------------- for whoever was invited
@@ -134,7 +128,7 @@ export async function takeBackInvitation(ctx: PersonCtx, id: string): Promise<vo
 /** The same for every invitation that doesn't work, whatever the reason. */
 const useless = () =>
   badRequest(
-    'That invitation doesn’t work. It may be mistyped, used, taken back or too old. Ask whoever invited you for a new one.',
+    'This invitation is wrong, used, deleted or expired. Ask your admin for a new one.',
     'bad_code',
   );
 
@@ -173,17 +167,14 @@ export async function acceptInvitation(
   const i = await open(app, req.code);
   const byPassword = await passwordsWork(app);
   if (req.password) await needPasswords(app);
-  else if (byPassword) throw badRequest('Choose a password.', 'password_needed');
+  else if (byPassword) throw badRequest('Enter a password.', 'password_needed');
 
   // Whose address it is: they came here from an email to it, or have a code from one.
   const same = req.email === i.email;
   const proof = req.emailCode ? await provesAddress(app, req.email, req.emailCode) : null;
   const confirmed = !!proof || (same && i.mailed);
   if (!confirmed && !(same && byPassword))
-    throw badRequest(
-      'Show that this address is yours, with the code from an email to it.',
-      'email_code_needed',
-    );
+    throw badRequest('Confirm this address with the code from the email.', 'email_code_needed');
 
   // (Without passwords there is one that nobody knows: signing in with it never works.)
   const hash = await hashPassword(req.password ?? newToken());
@@ -206,8 +197,7 @@ export async function acceptInvitation(
       if (proof) {
         const shown = await tx`
           delete from sign_in_codes where id = ${proof.id}::uuid and expires_at > clock_timestamp()`;
-        if (!shown.count)
-          throw badRequest('That code is too old. Ask for a new email.', 'code_over');
+        if (!shown.count) throw badRequest('This code is expired. Get a new one.', 'code_over');
       }
       const [user] = await tx<Person[]>`
         insert into users (name, email, password_hash, role, email_confirmed_at)
@@ -223,7 +213,7 @@ export async function acceptInvitation(
     // Someone has that address. Only whoever gets its email is told so.
     if (!proof) throw useless();
     throw conflict(
-      'That address already has an account here. Sign in with it instead, or use another one.',
+      'This address already has an account. Sign in, or use another address.',
       'email_taken',
     );
   }

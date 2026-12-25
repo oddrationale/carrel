@@ -142,7 +142,7 @@ const runsServer = (v: Viewer) => v.kind === 'system' || v.role === 'owner';
 
 /** Sources, scans, storage and backups are about the whole server. */
 export function checkRunsServer(ctx: Ctx): void {
-  if (!runsServer(ctx.viewer)) throw forbidden('Only the person who runs this server can do this.');
+  if (!runsServer(ctx.viewer)) throw forbidden('Only the admin can do this.');
 }
 
 /** What a person gets who changes something they can see but didn't add. */
@@ -529,11 +529,9 @@ export async function changeShelf(
 ): Promise<ShelfRef> {
   const s = await shelfRef(ctx, id, ctx.sql`for update`);
   if (!s.changeable)
-    throw forbidden(
-      'Only the person who made this shelf, or who runs this server, can rename or delete it.',
-    );
+    throw forbidden('Only the person who created this shelf or the admin can rename or delete it.');
   if (onlyOwn && s.shared)
-    throw forbidden('Everyone here sees this shelf. Update Carrel to rename or delete it.');
+    throw forbidden('This is a shared shelf. Update Carrel to rename or delete it.');
   return s;
 }
 

@@ -52,7 +52,7 @@ export async function listSources(ctx: PersonCtx): Promise<Source[]> {
 export async function getSource(ctx: Ctx, id: string): Promise<Source> {
   checkRunsServer(ctx);
   const rows = await sourceRows(ctx, id);
-  if (!rows[0]) throw notFound('Source not found.');
+  if (!rows[0]) throw notFound('Folder not found.');
   return sourceFromRow(rows[0]);
 }
 
@@ -73,13 +73,13 @@ export async function resolveSourcePath(
   try {
     abs = await realpath(candidate);
   } catch {
-    throw badRequest('That folder does not exist.', 'not_found');
+    throw badRequest('This folder doesn’t exist.', 'not_found');
   }
   if (abs !== root && !abs.startsWith(root + path.sep)) {
-    throw badRequest('Sources must be inside the sources folder.', 'outside_sources_dir');
+    throw badRequest('Choose a folder inside the sources folder.', 'outside_sources_dir');
   }
   const st = await stat(abs);
-  if (!st.isDirectory()) throw badRequest('That is not a folder.', 'not_a_folder');
+  if (!st.isDirectory()) throw badRequest('This is not a folder.', 'not_a_folder');
   const rel = path.relative(root, abs) || '.';
   return { abs, rel };
 }
@@ -156,13 +156,13 @@ export async function addSource(ctx: PersonCtx, req: CreateSourceRequest): Promi
     await tx`select pg_advisory_xact_lock(727005)`;
     const [active] =
       await tx`select 1 from users where id = ${person}::uuid and removed_at is null for share`;
-    if (!active) throw notFound('Nobody here has that id.');
+    if (!active) throw notFound('Person not found.');
     const [same] = await tx`select 1 from sources where path = ${rel}`;
-    if (same) throw conflict('That folder is already a source.', 'already_exists');
+    if (same) throw conflict('This folder is already watched.', 'already_exists');
     const other = await overlapping({ ...ctx, sql: tx as unknown as postgres.Sql }, abs, person);
     if (other)
       throw conflict(
-        `That folder overlaps with “${other.label}”, whose books go to ${other.person}. Two people’s folders can’t be inside each other. Choose another folder, or remove that source first.`,
+        `This folder overlaps with “${other.label}”, whose books go to ${other.person}. Choose another folder, or stop watching that one first.`,
         'overlaps',
       );
     const [s] = await tx<{ id: string }[]>`
@@ -178,7 +178,7 @@ export async function deleteSource(ctx: PersonCtx, id: string): Promise<void> {
   checkRunsServer(ctx);
   await ctx.sql.begin(async (tx) => {
     const res = await tx`delete from sources where id = ${id}::uuid`;
-    if (res.count === 0) throw notFound('Source not found.');
+    if (res.count === 0) throw notFound('Folder not found.');
     // Imported books stay in the library; forget the seen-file cache so re-adding rescans.
     await tx`delete from source_files where source_id = ${id}::uuid and status <> 'removed'`;
   });
@@ -281,14 +281,11 @@ async function tellOfJob(app: AppCtx, id: string): Promise<void> {
 export async function requestScan(ctx: Ctx, sourceId?: string): Promise<Job> {
   checkRunsServer(ctx);
   const { sql, viewer } = ctx;
-  let label = 'Scanning all sources';
+  let label = 'Scanning all folders';
   if (sourceId) {
     const src = await getSource(ctx, sourceId);
     if (src.person!.removed)
-      throw conflict(
-        `${src.person!.name} was removed, so this folder isn’t scanned.`,
-        'person_removed',
-      );
+      throw conflict(`Paused. ${src.person!.name} was removed.`, 'person_removed');
     label = `Scanning ${src.label}`;
   }
   const key = sourceId ?? 'all';

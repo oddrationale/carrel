@@ -115,7 +115,7 @@ export function createApp(ctx: AppCtx) {
         {
           error: {
             code: APP_TOO_OLD,
-            message: 'This version of Carrel is too old for your server. Please update it.',
+            message: 'This app is too old for the server. Update Carrel.',
           },
         },
         426,
@@ -129,7 +129,7 @@ export function createApp(ctx: AppCtx) {
   const small = bodyLimit({
     maxSize: 16 * 1024,
     onError: (c) =>
-      c.json({ error: { code: 'too_large', message: 'That request is too large.' } }, 413),
+      c.json({ error: { code: 'too_large', message: 'The request is too large.' } }, 413),
   });
   for (const p of [
     '/api/v1/setup',
@@ -148,7 +148,7 @@ export function createApp(ctx: AppCtx) {
   const inMemory = bodyLimit({
     maxSize: 64 * 1024 * 1024,
     onError: (c) =>
-      c.json({ error: { code: 'too_large', message: 'That request is too large.' } }, 413),
+      c.json({ error: { code: 'too_large', message: 'The request is too large.' } }, 413),
   });
   const isFile = (method: string, p: string) =>
     p === '/api/v1/uploads' || (method === 'PUT' && /^\/api\/v1\/uploads\/[^/]+$/.test(p));
@@ -240,7 +240,7 @@ export function createApp(ctx: AppCtx) {
       error: err instanceof Error ? (err.stack ?? err.message) : String(err),
     });
     return c.json(
-      { error: { code: 'internal', message: 'Something went wrong on the server.' } },
+      { error: { code: 'internal', message: 'Something went wrong on the server. Try again.' } },
       500,
     );
   });

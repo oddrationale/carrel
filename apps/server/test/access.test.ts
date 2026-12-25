@@ -321,7 +321,7 @@ const FOR_THE_SERVER: Record<string, (c: PersonCtx, l: FullLibrary) => Promise<u
 
 /** The route asks who runs the server, and so does the service. Each has to hold without the other. */
 describe('what only the person who runs the server may do', () => {
-  const ONLY = 'Only the person who runs this server can do this.';
+  const ONLY = 'Only the admin can do this.';
   beforeEach(reset);
 
   it('is refused by the services, whatever let the request through', async () => {
@@ -386,7 +386,7 @@ describe('whose the library is', () => {
     expect(await listNeedsLook(pretender)).toEqual([]);
     expect(await getSettings(pretender)).toEqual(DEFAULT_SETTINGS);
     expect(await getProgress(pretender, library.ebook)).toBeNull();
-    await expect(getDerived(pretender, library.notes)).rejects.toThrow('wasn’t found');
+    await expect(getDerived(pretender, library.notes)).rejects.toThrow('Item not found');
     await expect(getDeck(pretender, library.deck)).rejects.toThrow('not found');
     await expect(patchCard(pretender, library.card, {})).rejects.toThrow('not found');
     await expect(reviewCard(pretender, library.card, 'good', 1)).rejects.toThrow('not found');
@@ -408,7 +408,7 @@ describe('what another check comes before', () => {
     await expect(getUpload(system(ctx), library.audio)).resolves.toMatchObject({
       id: library.audio,
     });
-    await expect(getUpload(other.ctx, library.audio)).rejects.toThrow('wasn’t found');
+    await expect(getUpload(other.ctx, library.audio)).rejects.toThrow('Upload not found');
   });
 
   it('a job runs as whoever started it, not as whoever runs the server', async () => {
@@ -425,7 +425,7 @@ describe('what another check comes before', () => {
     const [done] = await ctx.sql<{ status: string; error: string }[]>`
       select status, error from jobs where id = ${job!.id}::uuid`;
     expect(done).toMatchObject({ status: 'failed' });
-    expect(done!.error).toContain('upload wasn’t found');
+    expect(done!.error).toContain('Upload not found');
     expect(await everything()).toEqual(before);
     // The owner doesn't see it among their jobs, and its own person does.
     const jobsOf = async (p: TestPerson) =>

@@ -61,12 +61,8 @@ export async function makeEmailCode(
 }
 
 const over = () =>
-  badRequest(
-    'That code doesn’t work any more: it was used, is too old or was tried too often. Ask for a new email.',
-    'code_over',
-  );
-const wrong = () =>
-  badRequest('That isn’t the code from the email. Check it and try again.', 'wrong_code');
+  badRequest('This code is used, expired or was tried too often. Get a new one.', 'code_over');
+const wrong = () => badRequest('Wrong code. Check it and try again.', 'wrong_code');
 
 /**
  * Try a 6-digit code. Counted before it's compared, so many tries at once don't get more of them. The count is
@@ -165,7 +161,7 @@ export async function confirmEmail(
   } catch (e) {
     // (Only said to someone who gets that address's email.)
     if ((e as { code?: string }).code === '23505')
-      throw conflict('Someone else on this server has that address.', 'email_taken');
+      throw conflict('This address belongs to another account.', 'email_taken');
     throw e;
   }
 }

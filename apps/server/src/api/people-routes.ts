@@ -273,7 +273,7 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
       tried.right();
       mailer();
       if (!byInvitation.hit(id) || !toAddress.hit(hashToken(email)))
-        throw tooMany('That’s enough emails for now. Use the newest one, or wait a while.');
+        throw tooMany('Too many emails. Use the newest one, or try again later.');
       const made = await makeEmailCode(app, { kind: 'invited', email, request });
       await sendNow(
         email,

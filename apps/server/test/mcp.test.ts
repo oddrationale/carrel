@@ -251,7 +251,7 @@ describe('access tokens', () => {
     const card = { bookId, question: 'Q', answer: 'A' };
     const refused = await call('POST', '/api/v1/cards', card, readToken);
     expect(refused.status).toBe(403);
-    expect(refused.json.error.message).toContain('only read');
+    expect(refused.json.error.message).toContain('is Read only');
     const made = await call('POST', '/api/v1/cards', card, writeToken);
     expect(made.status).toBeLessThan(300);
     await call('DELETE', `/api/v1/cards/${made.json.id}`);

@@ -347,7 +347,7 @@ describe('adding ebooks', () => {
     const big = epub({ chapters: [`<p>${'a'.repeat(30 * KB)}</p>`] });
     await expect(add(await upload('big.epub', big))).rejects.toMatchObject({
       status: 400,
-      message: '“big.epub” is too big for Carrel to open.',
+      message: '“big.epub” is too large to open.',
     });
     const { bookId } = await add(await upload('good.epub', epub({ title: 'Good' })));
     const edition = await app.request(`/api/v1/books/${bookId}/editions`, {
@@ -357,7 +357,7 @@ describe('adding ebooks', () => {
     });
     expect(edition.status).toBe(400);
     expect(((await edition.json()) as any).error.message).toBe(
-      '“bigger.epub” is too big for Carrel to open.',
+      '“bigger.epub” is too large to open.',
     );
     expect((await app.request('/api/v1/books', { headers: auth() })).status).toBe(200);
   });
@@ -377,7 +377,7 @@ describe('adding ebooks', () => {
     PARSE_LIMITS.zip = SMALL;
     writeFileSync(at('sources/big.epub'), epub({ chapters: [`<p>${'a'.repeat(30 * KB)}</p>`] }));
     expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, unreadable: 1 });
-    expect(await looks()).toEqual(['Too big for Carrel to open']);
+    expect(await looks()).toEqual(['File too large']);
     expect(await runScan(system(ctx), null, null)).toMatchObject({ skipped: 1, unreadable: 0 });
   });
 
@@ -400,7 +400,7 @@ describe('adding ebooks', () => {
     writeFileSync(at('sources/a.epub'), epub({ title: 'Second' }));
     await crashOn('a.epub', 2);
     expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, unreadable: 1 });
-    expect(await looks()).toEqual(['Couldn’t open this file']);
+    expect(await looks()).toEqual(['Can’t open this file']);
     expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, skipped: 1 });
 
     writeFileSync(at('sources/a.epub'), epub({ title: 'Second, mended' }));
@@ -463,7 +463,7 @@ describe('adding ebooks', () => {
     expect(queued).toEqual([id, id]);
     expect(await row()).toMatchObject({
       status: 'failed',
-      error: expect.stringContaining('stopped twice'),
+      error: expect.stringContaining('may be damaged'),
     });
     await runLibraryJob(system(jobs), id);
     expect((await row()).status).toBe('failed');

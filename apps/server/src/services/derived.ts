@@ -222,7 +222,7 @@ async function itemOrThrow(ctx: PersonCtx, id: string): Promise<ItemRow> {
     ctx.sql`i.id = ${id}::uuid and ${showsDerived(ctx, 'i')}
       and exists (select 1 from books b where b.id = i.book_id and ${inLibrary(ctx, 'b')})`,
   );
-  if (!r) throw notFound('That item wasn’t found.');
+  if (!r) throw notFound('Item not found.');
   return r;
 }
 
@@ -330,14 +330,13 @@ async function versionRow(app: AppCtx, itemId: string, version?: number): Promis
         select * from derived_versions where item_id = ${itemId}::uuid and version = ${version}`
     : await app.sql<VersionRow[]>`
         select * from derived_versions where item_id = ${itemId}::uuid order by version desc limit 1`;
-  if (!v) throw notFound('That version wasn’t found.');
+  if (!v) throw notFound('Version not found.');
   return v;
 }
 
 /** A version of an item the viewer sees: of someone else's, only the newest. */
 function versionSeen(ctx: PersonCtx, item: ItemRow, version?: number) {
-  if (item.from_other && version && version !== item.version)
-    throw notFound('That version wasn’t found.');
+  if (item.from_other && version && version !== item.version) throw notFound('Version not found.');
   return versionRow(ctx, item.id, version);
 }
 
@@ -663,7 +662,7 @@ export async function deleteDerivedVersion(
   const bookId = await movingFiles(ctx, async (tx, moves) => {
     const [item, book] = await holdItem(ctx, tx, id);
     if (item.versions <= 1)
-      throw conflict('This is the only version. Remove the item instead.', 'only_version');
+      throw conflict('This is the only version. Delete the item instead.', 'only_version');
     const which = tx`v.item_id = ${id}::uuid and v.version = ${version}`;
     for (const f of await versionFiles(tx, which, ctx.config.libraryDir)) moves.drop(f);
     await tx`delete from derived_versions where item_id = ${id}::uuid and version = ${version}`;

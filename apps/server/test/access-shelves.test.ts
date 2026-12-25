@@ -144,7 +144,7 @@ describe('changing a shared shelf', () => {
         const rows = await everyRow();
         expect(await status(ask()), `${name}: ${key}`).toBe(r.answers[i]);
         if (r.answers[i] === 403) {
-          await expect(ask()).rejects.toThrow('who runs this server, can rename or delete it');
+          await expect(ask()).rejects.toThrow('or the admin can rename or delete it');
           expect(await everyRow()).toEqual(rows);
         } else expect(await everyRow(), `${name}: ${key}`).not.toEqual(rows);
         await restore();
@@ -159,7 +159,7 @@ describe('changing a shared shelf', () => {
         const a = await useAgreed(client, tool, { shelf_id: shelf, ...args() });
         expect(a.isError, `${name}, ${tool}: ${a.text}`).toBe(!may[i]);
         if (a.isError) expect(await everyRow()).toEqual(rows);
-        if (a.isError) expect(a.text).toContain('Only the person who made this shelf');
+        if (a.isError) expect(a.text).toContain('Only the person who created this shelf');
         else expect(a.text).toContain('the shared shelf “For everyone”');
         await restore();
       }
@@ -184,8 +184,7 @@ it('isn’t renamed or deleted by an app that would call it the person’s own',
     for (const level of [10, 11]) {
       const old = requestsOf(() => p, level);
       const rows = await everyRow();
-      const refused =
-        /^403 .*Everyone here sees this shelf\. Update Carrel to rename or delete it\./;
+      const refused = /^403 .*This is a shared shelf\. Update Carrel to rename or delete it\./;
       await expect(old('PATCH', `/shelves/${shelf}`, { name: 'x' })).rejects.toThrow(refused);
       await expect(old('DELETE', `/shelves/${shelf}`)).rejects.toThrow(refused);
       expect(await everyRow()).toEqual(rows);
@@ -195,7 +194,7 @@ it('isn’t renamed or deleted by an app that would call it the person’s own',
       if (level === 11) await old('DELETE', `/shelves/${own}`);
     }
   await expect(requestsOf(() => third, 11)('DELETE', `/shelves/${shelf}`)).rejects.toThrow(
-    'Only the person who made this shelf',
+    'Only the person who created this shelf',
   );
 });
 
@@ -275,7 +274,7 @@ it('says what an agent makes, and for whom', async () => {
 it('takes no book that isn’t shared, and says so only to whoever has it', async () => {
   const rows = await everyRow();
   await expect(put(asOther, shelf, otherLibrary.book)).rejects.toThrow(
-    /^409 .*“Nantucket Nights” isn’t shared, so it can’t go on a shelf that everyone sees/,
+    /^409 .*“Nantucket Nights” is not shared/,
   );
   await expect(put(asOther, shelf, library.other)).rejects.toThrow(/^404 .*Book not found/);
   await expect(put(asOwner, shelf, otherLibrary.book)).rejects.toThrow(/^404 .*Book not found/);
@@ -286,7 +285,7 @@ it('takes no book that isn’t shared, and says so only to whoever has it', asyn
     book_ids: [library.book, otherLibrary.book],
   });
   expect(said).toMatchObject({ isError: true });
-  expect(said.text).toContain('“Nantucket Nights” isn’t shared');
+  expect(said.text).toContain('“Nantucket Nights” is not shared');
   expect(await everyRow()).toEqual(rows);
 });
 

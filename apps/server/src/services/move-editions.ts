@@ -328,9 +328,12 @@ export async function separateEdition(
     const book = (await lockBooks(tx, book_id)).get(book_id);
     // (Again, now that nothing else can change them.)
     if (!book || (await changeEdition(now, editionId)).book_id !== book_id)
-      throw conflict('This edition was just moved. Try again.', 'moved');
+      throw conflict('This file was just moved. Try again.', 'moved');
     if (await isOnlyEdition(now, editionId))
-      throw conflict('This is the book’s only edition, so it’s a book already.', 'last_edition');
+      throw conflict(
+        'This book has no other ebook or audiobook, so you can’t move this one to a new book.',
+        'last_edition',
+      );
     await assertStaysOpenToOthers(now, editionId);
     await assertNoActiveJob(now, book_id);
     await check?.(now);

@@ -307,7 +307,7 @@ describe('a shelf', () => {
     expect(items.find((s: any) => s.name === 'Sea')).toMatchObject({ bookCount: 1 });
     // One that everyone sees takes no private book.
     const all = { new_shelf: 'All', shared: true, book_ids: [library.book] };
-    await expect(says('add_to_shelf', all)).rejects.toThrow('isn’t shared');
+    await expect(says('add_to_shelf', all)).rejects.toThrow('is not shared');
     expect(await shelves()).not.toContain('All');
   });
 

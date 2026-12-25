@@ -266,7 +266,7 @@ describe('the 6-digit code', () => {
     expect((await enter('made-up', mine.code)).code).toBe('code_over');
     const typed = await useCode(mine.code);
     expect(typed.code).toBe('bad_code');
-    expect(typed.message).toContain('6-digit code only works on the screen');
+    expect(typed.message).toContain('6-digit code on the screen');
     expect((await enter(mine.request, mine.code)).status).toBe(200);
   });
 
@@ -890,14 +890,14 @@ describe('turning passwords off', () => {
     ] as Record<string, string>[]) {
       const res = await login({ headers });
       expect(res.status).toBe(403);
-      expect(res.message).toMatch(/Close Carrel and open it again.*one-time code/);
+      expect(res.message).toMatch(/close and reopen it.*one-time code/);
     }
     // (From somewhere else: sign-ins from one place are limited.)
     const from = '198.51.100.30';
     const now = await login({ from, headers: { [API_LEVEL_HEADER]: '4' } });
-    expect(now.message).toMatch(/Get a code by email/);
+    expect(now.message).toMatch(/with a code by email/);
     const web = await login({ from }, { kind: 'web' });
-    expect(web.message).toMatch(/Get a code by email/);
+    expect(web.message).toMatch(/with a code by email/);
   });
 
   it('counts only while the server has settings for email', async () => {

@@ -183,11 +183,13 @@ describe('sending', () => {
 
   it('never without encryption, or to a server with another certificate', async () => {
     server.reset({ startTls: false });
-    await expect(send().sent).rejects.toThrow('no safe connection');
+    await expect(send().sent).rejects.toThrow('no encryption or a wrong certificate');
     server.reset({ answer: { STARTTLS: '454 Not now' } });
-    await expect(send().sent).rejects.toThrow('no safe connection');
+    await expect(send().sent).rejects.toThrow('no encryption or a wrong certificate');
     server.reset();
-    await expect(send({ ca: undefined }).sent).rejects.toThrow('no safe connection');
+    await expect(send({ ca: undefined }).sent).rejects.toThrow(
+      'no encryption or a wrong certificate',
+    );
     // Nothing that counts was said.
     expect(server.lines.join('\n')).not.toMatch(/AUTH|MAIL|the-mail-password/);
     expect(server.received).toEqual([]);
@@ -204,9 +206,9 @@ describe('sending', () => {
     const cases: [string, Mode, RegExp][] = [
       ['wrong password', { answer: { AUTH: `535 ${leak}` } }, /SMTP_USER and SMTP_PASSWORD/],
       ['sender', { answer: { 'MAIL FROM': `550 ${leak}` } }, /MAIL_FROM/],
-      ['recipient', { answer: { 'RCPT TO': `550 ${leak}` } }, /address it should go to \(550\)/],
+      ['recipient', { answer: { 'RCPT TO': `550 ${leak}` } }, /recipient’s address \(550\)/],
       ['too many', { answer: { DATA: `451 ${leak}` } }, /MAIL_FROM.*limits/],
-      ['refused at the end', { answer: { END: `554 ${leak}` } }, /didn’t take the email \(554\)/],
+      ['refused at the end', { answer: { END: `554 ${leak}` } }, /refused the email \(554\)/],
       ['silent', { silent: true }, /didn’t answer/],
       ['hangs while encrypting', { hangAt: 'TLS' }, /didn’t answer/],
       ['hangs', { hangAt: 'MAIL FROM' }, /didn’t answer/],
@@ -281,7 +283,7 @@ describe('sending', () => {
       'a@[127.0.0.1]',
     ]) {
       server.reset();
-      await expect(send({}, to).sent, to).rejects.toThrow('That isn’t an email address.');
+      await expect(send({}, to).sent, to).rejects.toThrow('Enter a valid email address.');
       expect(server.connections, to).toBe(0);
     }
   });

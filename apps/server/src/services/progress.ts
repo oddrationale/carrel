@@ -57,7 +57,7 @@ export async function putProgress(
   if (Number.isNaN(moved.getTime())) throw badRequest('clientUpdatedAt must be an ISO time.');
   // An app keeps what it couldn't send, and by then someone else can have signed in there.
   if (req.userId && req.userId !== ctx.viewer.userId)
-    throw conflict('This place belongs to someone else.', 'other_person');
+    throw conflict('This place belongs to another account.', 'other_person');
   // Nobody has moved later than now. (A clock that is fast would win over every other device.)
   const at = new Date(Math.min(moved.getTime(), Date.now()));
   // Also in the trash: an app that was offline sends its last place later.

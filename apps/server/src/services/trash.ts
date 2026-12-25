@@ -112,7 +112,7 @@ async function inTrash(ctx: Ctx, id: string): Promise<boolean> {
 export async function restoreBook(ctx: PersonCtx, id: string, how: How = {}): Promise<void> {
   const inIt = async (now: PersonCtx) => {
     const [b] = await trashedByIds(now, [id]);
-    if (!b) throw notFound('That book isn’t in the trash.');
+    if (!b) throw notFound('This book is not in the trash.');
     return b;
   };
   await inIt(ctx);
@@ -169,7 +169,7 @@ export async function trashedByIds(ctx: PersonCtx, ids: string[]): Promise<Trash
 
 /** Delete one book in the trash for good. An agent's person has to agree to it first. */
 export async function deleteFromTrash(ctx: PersonCtx, id: string, how: How = {}): Promise<void> {
-  if (!(await inTrash(ctx, id))) throw notFound('That book isn’t in the trash.');
+  if (!(await inTrash(ctx, id))) throw notFound('This book is not in the trash.');
   let effects!: DeleteTrashedBookEffects;
   await deleteBook(ctx, id, {
     ownerId: ctx.viewer.userId,
@@ -178,7 +178,7 @@ export async function deleteFromTrash(ctx: PersonCtx, id: string, how: How = {})
       const now = { ...ctx, sql };
       await holdAsker(now);
       const [b] = await trashedByIds(now, [id]);
-      if (!b) throw notFound('That book isn’t in the trash.');
+      if (!b) throw notFound('This book is not in the trash.');
       effects = {
         operation: 'deleteTrashedBook',
         book: namedBook(b),

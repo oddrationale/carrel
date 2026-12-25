@@ -494,7 +494,7 @@ describe('bringing someone back', () => {
 
   it('is for whoever runs the server', async () => {
     await remove(other);
-    await expect(bringBack(third.ctx, other.id)).rejects.toThrow('Only the person who runs');
+    await expect(bringBack(third.ctx, other.id)).rejects.toThrow('Only the admin');
     expect(
       (await call('POST', `people/${other.id}/restore`, undefined, third.session)).status,
     ).toBe(403);
@@ -537,7 +537,7 @@ describe('a sign-in link for someone else', () => {
     await make();
     const got = await mail.next(1);
     expect(got.to).toEqual([other.email]);
-    expect(headerOf(got, 'Subject')).toBe('A sign-in link was made for your Carrel account');
+    expect(headerOf(got, 'Subject')).toBe('New sign-in link for your Carrel account');
     // (With no way in, or the link would be anyone's who reads their email.)
     expect(textOf(got)).not.toMatch(/https?:|[0-9A-Z]{4}-[0-9A-Z]{4}/);
     expect(Date.parse(await told(phone))).toBeGreaterThan(Date.now() - 10_000);

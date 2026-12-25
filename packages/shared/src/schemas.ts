@@ -564,7 +564,7 @@ export const NewCardsPerDay = z.union([z.literal(10), z.literal(20), z.literal(3
 const TimeZone = z
   .string()
   .max(64)
-  .refine((name) => knownTimeZone(name) !== undefined, 'This server doesn’t know that time zone.');
+  .refine((name) => knownTimeZone(name) !== undefined, 'Unknown time zone.');
 
 export const Settings = z.object({
   newCardsPerDay: NewCardsPerDay,

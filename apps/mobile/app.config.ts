@@ -25,7 +25,7 @@ const config: ExpoConfig = {
     package: 'org.carrel.app',
     versionCode: major * 10_000 + minor * 100 + patch,
     adaptiveIcon: {
-      backgroundColor: '#1d6b57',
+      backgroundColor: '#63352a',
       foregroundImage: './assets/images/adaptive-foreground.png',
       monochromeImage: './assets/images/adaptive-monochrome.png',
     },

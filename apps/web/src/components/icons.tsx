@@ -1,3 +1,4 @@
+import { logo } from '@carrel/ui-tokens';
 import type { SVGProps } from 'react';
 
 type P = SVGProps<SVGSVGElement> & { size?: number };
@@ -106,34 +107,21 @@ export function SkipNext(p: P) {
   );
 }
 
-/** The Carrel mark: a nook (the C) holding a 2:3 cover. */
+/** The study nook, either on its tile or tinted for the wordmark. */
 export function LogoMark({ size = 28, tile = false }: { size?: number; tile?: boolean }) {
-  if (tile)
-    return (
-      <svg width={size} height={size} viewBox="0 0 48 48" role="img" aria-label="Carrel">
-        <rect width="48" height="48" rx="11" fill="#1d6b57" />
-        <path
-          d="M35 12H20a7 7 0 0 0-7 7v10a7 7 0 0 0 7 7h15"
-          fill="none"
-          stroke="#fff"
-          strokeWidth="4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <rect x="21" y="18" width="8" height="12" rx="1.5" fill="#fff" />
-      </svg>
-    );
   return (
-    <svg width={size} height={size} viewBox="10 10 28 28" aria-hidden="true">
-      <path
-        d="M35 12H20a7 7 0 0 0-7 7v10a7 7 0 0 0 7 7h15"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <rect x="21" y="18" width="8" height="12" rx="1.5" fill="var(--color-primary)" />
+    <svg
+      width={size}
+      height={size}
+      viewBox={tile ? '0 0 512 512' : '100 123 312 280'}
+      role={tile ? 'img' : undefined}
+      aria-label={tile ? 'Carrel' : undefined}
+      aria-hidden={tile ? undefined : true}
+    >
+      {tile && <rect width={512} height={512} rx={117} fill={logo.tile} />}
+      {logo.parts.map(({ d, fill }, i) => (
+        <path key={d} d={d} fill={tile ? fill : i < 2 ? 'currentColor' : 'var(--color-primary)'} />
+      ))}
     </svg>
   );
 }

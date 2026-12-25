@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { NOTHING_TO_SHARE, sharingWords, type BookSummary, type Shelf } from '@carrel/shared';
-import { BOOKS_NOT_KNOWN } from '@carrel/client';
+import { BOOKS_NOT_KNOWN, sharedElsewhere } from '@carrel/client';
+import { Check } from 'lucide-react';
 import { errorMessage, invalidateLibrary, queryClient } from '../lib/api';
 import { plural } from '../lib/format';
 import { useListSays } from '../lib/how-sure';
@@ -12,10 +13,10 @@ import {
   PREVIEW_QUERY,
   sameAsSeen,
   shareBooks,
-  usePressOn,
   type SharingBook,
 } from '../lib/share-preview';
 import { putOnShelf, whyNotShelved } from '../lib/shelving';
+import { AgreeButton } from './AgreeButton';
 import { Dialog } from './Dialog';
 import { SeenOfBook } from './SharingPreview';
 import { useSnack } from './Snackbar';
@@ -60,20 +61,34 @@ export function ShelveDialog({
   const [sharedNow, setSharedNow] = useState(new Set<string>());
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string>();
-  const own = shelf.shared ? books.filter((b) => !b.shared && !sharedNow.has(b.id)) : [];
+  /** Shared from somewhere else, says the server. The lists, and what was chosen from them, can be older. */
+  const [elsewhere, setElsewhere] = useState(new Set<string>());
+  /** One's own that weren't shared by what is known here: the server is asked about them. */
+  const unsure = shelf.shared ? books.filter((b) => !b.shared && !sharedNow.has(b.id)) : [];
+  const own = unsure.filter((b) => !elsewhere.has(b.id));
   const ready = books.filter((b) => !own.includes(b));
   /** Shared from here, but for those that aren't there any more. */
-  const youShared = books.filter((b) => sharedNow.has(b.id)).length;
+  const youShared = books.filter((b) => sharedNow.has(b.id) && !elsewhere.has(b.id)).length;
+  const othersShared = books.filter((b) => elsewhere.has(b.id)).length;
   // What everyone would see of one's own, listed under each before it can be ticked.
   const look = useQuery({
-    queryKey: ['preview', 'setBookSharing', own.map((b) => b.id)],
-    queryFn: () => lookAtSharing(own.map((b) => b.id)),
-    enabled: review && !running && own.length > 0,
+    queryKey: ['preview', 'setBookSharing', unsure.map((b) => b.id)],
+    queryFn: () => lookAtSharing(unsure.map((b) => b.id)),
+    enabled: review && !running && unsure.length > 0,
     ...PREVIEW_QUERY,
   });
   const shown = look.data;
-  // A tick is for the list that was on screen when they pressed.
-  const isPressOn = usePressOn(shown);
+  const moved = unsure.filter((b) => {
+    const seen = shown?.get(b.id);
+    return seen && !!seen.already !== elsewhere.has(b.id);
+  });
+  if (moved.length) {
+    const next = new Set(elsewhere);
+    for (const { id } of moved)
+      if (shown!.get(id)!.already) next.add(id);
+      else next.delete(id);
+    setElsewhere(next);
+  }
   // A tick counts for what was on screen then. When the book is different it comes off, and stays off, also if the
   // book is changed back.
   const stale = [...ticked]
@@ -95,6 +110,7 @@ export function ShelveDialog({
     setError(undefined);
     let ids = [...ready, ...share].map((b) => b.id);
     let lost = '';
+    let already: string[] = [];
     try {
       if (share.length) {
         const r = await shareBooks(
@@ -102,6 +118,8 @@ export function ShelveDialog({
           shown!,
         );
         setSharedNow((before) => new Set([...before, ...r.done]));
+        setElsewhere((before) => new Set([...before, ...r.already]));
+        already = r.already;
         void queryClient.invalidateQueries({ queryKey: ['study'] });
         // Those that aren't there any more are neither done nor left. They go on no shelf.
         const gone = share
@@ -134,15 +152,19 @@ export function ShelveDialog({
         return onClose();
       }
       await putOnShelf(shelf.id, ids);
-      const shared = share.filter((b) => ids.includes(b.id)).length;
+      const shared = share.filter((b) => ids.includes(b.id) && !already.includes(b.id)).length;
       const also = shared ? ` Everyone here sees ${shared} more.` : '';
       say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}${lost && ` ${lost}`}`);
       onDone();
     } catch (e) {
       const { text, gone, notShared } = await whyNotShelved(e, ids);
       setError(text);
-      // One isn't shared any more, and it may be one that was shared from here: all of those are looked at again.
-      if (notShared) setSharedNow(new Set());
+      // One isn't shared any more, and it may be one that was shared a moment ago: all of those are looked at again.
+      if (notShared) {
+        setSharedNow(new Set());
+        setElsewhere(new Set());
+        if (shown) void look.refetch();
+      }
       if (gone.length) {
         setSomeGone(true);
         onGone?.(gone);
@@ -159,9 +181,22 @@ export function ShelveDialog({
     </p>
   );
   // Shared from here, and not on the shelf yet: that much is done, and the shelf can be tried again.
-  const done = youShared > 0 && <p>You shared {plural(youShared, 'book')}.</p>;
+  const done = (
+    <>
+      {youShared > 0 && <p>You shared {plural(youShared, 'book')}.</p>}
+      {othersShared > 0 && <p>{sharedElsewhere(othersShared)}</p>}
+    </>
+  );
+  const readyIds = ready.map((b) => b.id).join();
   const again = !chosen.length && sharedNow.size > 0 && ready.length > 0;
   const close = () => !running && onClose();
+  const tick = (some: BookSummary[]) => {
+    const ids = some.map((b) => b.id);
+    setTicked((before) => new Map([...before, ...ids.map((id) => [id, shown!.get(id)!] as const)]));
+    setTookOff((before) => new Set([...before].filter((id) => !ids.includes(id))));
+  };
+  const untick = (some: BookSummary[]) =>
+    setTicked((before) => new Map([...before].filter(([id]) => !some.some((b) => b.id === id))));
 
   if (review) {
     const all = chosen.length === can.length;
@@ -197,18 +232,23 @@ export function ShelveDialog({
             >
               Back
             </button>
-            <button
-              type="button"
+            <AgreeButton
               className="btn btn-primary"
-              disabled={running || (!again && (!chosen.length || look.isFetching))}
-              onClick={() => void save(chosen)}
+              disabled={
+                running ||
+                (!again && (own.length ? !chosen.length || look.isFetching : !ready.length))
+              }
+              to={[shown, ticked, readyIds]}
+              onAgree={() => void save(chosen)}
             >
               {chosen.length
                 ? `Share ${chosen.length} and add ${ready.length + chosen.length}`
                 : again
                   ? 'Try the shelf again'
-                  : 'Share and add'}
-            </button>
+                  : own.length
+                    ? 'Share and add'
+                    : `Add ${plural(ready.length, 'book')}`}
+            </AgreeButton>
           </>
         }
       >
@@ -224,18 +264,14 @@ export function ShelveDialog({
             <>
               <p>Under each book is what everyone will see.</p>
               {can.length > 0 && (
-                <button
-                  type="button"
+                <AgreeButton
                   className="btn btn-sm self-start"
                   disabled={running || look.isFetching}
-                  onClick={() => {
-                    if (!isPressOn(shown)) return;
-                    setTicked(new Map(all ? [] : can.map((b) => [b.id, shown.get(b.id)!])));
-                    if (!all) setTookOff(new Set());
-                  }}
+                  to={[shown, all]}
+                  onAgree={() => (all ? untick : tick)(can)}
                 >
                   {all ? 'Untick all' : `Tick all ${can.length}`}
-                </button>
+                </AgreeButton>
               )}
             </>
           ) : look.isError ? (
@@ -255,32 +291,31 @@ export function ShelveDialog({
           <ul className="-mx-6 flex flex-col" aria-label="Your books to share">
             {own.map((b) => {
               const seen = shown?.get(b.id);
+              const on = stillTicked(b.id);
               return (
                 <li
                   key={b.id}
                   // Hundreds of rows: only those in view are drawn.
                   style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 64px' }}
                 >
-                  <label className="row !min-h-12 cursor-pointer !items-start !rounded-none !px-6">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 size-5 flex-none accent-[var(--color-primary)]"
-                      checked={stillTicked(b.id)}
-                      disabled={running || look.isFetching || !seen || !!seen.cannot}
-                      aria-describedby={seen ? `seen-of-${b.id}` : undefined}
-                      onChange={() => {
-                        if (!isPressOn(shown)) return;
-                        const next = new Map(ticked);
-                        if (stillTicked(b.id)) next.delete(b.id);
-                        else next.set(b.id, seen!);
-                        setTicked(next);
-                        setTookOff(new Set([...tookOff].filter((id) => id !== b.id)));
-                      }}
-                    />
+                  <AgreeButton
+                    role="checkbox"
+                    aria-checked={on}
+                    className="row !min-h-12 !items-start !rounded-none !bg-transparent !px-6"
+                    disabled={running || look.isFetching || !seen || !!seen.cannot}
+                    aria-describedby={seen ? `seen-of-${b.id}` : undefined}
+                    to={[shown, on]}
+                    onAgree={() => (on ? untick : tick)([b])}
+                  >
+                    <span
+                      className={`mt-0.5 flex size-5 flex-none items-center justify-center rounded border-2 ${on ? 'border-primary-fill bg-primary-fill text-on-primary-fill' : 'border-outline'} ${seen && !seen.cannot ? '' : 'opacity-45'}`}
+                    >
+                      {on && <Check size={14} strokeWidth={3} aria-hidden />}
+                    </span>
                     <span className="grow">
                       <span className="break-words">{titleOf(b)}</span>
                     </span>
-                  </label>
+                  </AgreeButton>
                   {shown && !seen && (
                     <p className="-mt-2 pr-6 pb-2 pl-[60px] text-caption text-text-muted">
                       This book isn’t in your library any more.
@@ -335,11 +370,11 @@ export function ShelveDialog({
             </button>
           )}
           {ready.length > 0 && (
-            <button
-              type="button"
+            <AgreeButton
               className="btn btn-primary"
               disabled={running}
-              onClick={() => void save([])}
+              to={[readyIds]}
+              onAgree={() => void save([])}
               data-autofocus
             >
               {running
@@ -347,7 +382,7 @@ export function ShelveDialog({
                 : own.length
                   ? `Add the ${ready.length} shared`
                   : `Add ${plural(ready.length, 'book')}`}
-            </button>
+            </AgreeButton>
           )}
         </>
       }

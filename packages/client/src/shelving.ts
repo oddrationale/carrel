@@ -2,6 +2,10 @@ import { SHELF_ADD_MAX } from '@carrel/shared';
 import { loadBookPages } from './book-pages.js';
 import { ApiError, type CarrelClient } from './index.js';
 
+/** Of some that were chosen for a shared shelf: by the lists they aren't shared, but the server says they are. */
+export const sharedElsewhere = (n: number): string =>
+  n === 1 ? 'One of them is shared already.' : `${n} of them are shared already.`;
+
 /** Some went on, and then it failed. */
 class PartlyShelved extends Error {
   constructor(

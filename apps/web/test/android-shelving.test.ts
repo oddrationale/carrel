@@ -307,6 +307,37 @@ describe('a shared shelf', () => {
   });
 });
 
+describe('one that was shared somewhere else, before the lists here know', () => {
+  it('isn’t one’s own any more, and goes on the shelf with the others', async () => {
+    const t = open(OURS, [anchors, currents]);
+    t.says.set('anchors', { already: true });
+    await t.shelving.review();
+    expect(t.ids(t.shelving.now.own)).toEqual(['currents']);
+    expect(t.ids(t.shelving.now.ready)).toEqual(['anchors']);
+    expect([...t.shelving.now.elsewhere]).toEqual(['anchors']);
+    t.shelving.back();
+    expect(t.ids(t.shelving.now.own)).toEqual(['currents']);
+    // Private again by the next time it's asked.
+    t.says.delete('anchors');
+    await t.shelving.review();
+    expect(t.ids(t.shelving.now.own)).toEqual(['anchors', 'currents']);
+  });
+
+  it('isn’t counted as shared by you', async () => {
+    const t = open(OURS, [anchors, currents]);
+    await t.shelving.review();
+    t.tickAll();
+    t.says.set('anchors', { already: true });
+    t.client.addManyToShelf.mockRejectedValueOnce(new ApiError(503, 'busy', 'Try later.', null));
+    await t.shelving.shareAndAdd();
+    expect([...t.shelving.now.shared]).toEqual(['currents']);
+    expect([...t.shelving.now.elsewhere]).toEqual(['anchors']);
+    expect(t.shelving.now.again).toBe(true);
+    await t.shelving.addReady();
+    expect(t.sent.at(-1)).toEqual({ to: 'ours', ids: ['anchors', 'currents'] });
+  });
+});
+
 describe('any shelf', () => {
   it('takes one’s own as they are, and goes on without one that is gone', async () => {
     const t = open(MINE, [anchors, breakers]);
@@ -374,6 +405,23 @@ describe('a press', () => {
     expect(did).toEqual(['untick']);
     // The next one is about what is there now, also without a finger.
     redrawn.onPress();
+    expect(did).toEqual(['untick', 'tick']);
+  });
+
+  it('is forgotten when it ends in nothing, as by scrolling', async () => {
+    const pressed = createPresses();
+    const did: string[] = [];
+    const drawn = pressed('all', () => did.push('untick'));
+    drawn.onPressIn();
+    // (React Native says that it ended just before it says that it was a press.)
+    drawn.onPressOut();
+    drawn.onPress();
+    expect(did).toEqual(['untick']);
+    drawn.onPressIn();
+    drawn.onPressOut();
+    await new Promise((done) => setTimeout(done, 1));
+    // From a screen reader, later.
+    pressed('all', () => did.push('tick')).onPress();
     expect(did).toEqual(['untick', 'tick']);
   });
 });

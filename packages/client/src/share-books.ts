@@ -3,8 +3,12 @@ import type { HowSure } from './heard.js';
 import type { CarrelClient } from './index.js';
 import { isGone, shareAsShown, wasRefused, type SharingBook } from './share-preview.js';
 
-/** `unknown`: of some that are left it isn't known whether it was done, because no answer came. */
-export type BooksShared = ManyShared & { unknown: boolean };
+export type BooksShared = ManyShared & {
+  /** Of some that are left it isn't known whether it was done, because no answer came. */
+  unknown: boolean;
+  /** Of those that are done, these were shared before this, from somewhere else. */
+  already: string[];
+};
 
 /** After sharing some of them, or stopping, got no answer from Carrel. */
 export const BOOKS_NOT_KNOWN =
@@ -34,6 +38,7 @@ export async function shareBooks(
   /** Sent, and without an answer. */
   let unknown = false;
   let ended = false;
+  const already: string[] = [];
   const sending: typeof client = {
     previewChange: client.previewChange,
     // (One that is given up on goes on being a change until it has ended.)
@@ -52,10 +57,12 @@ export async function shareBooks(
   };
   const result = await shareMany(bookIds, {
     send: (ids, givenUp) =>
-      share && shown ? shareAsShown(sending, ids, shown, givenUp) : sending.shareBooks(ids, share),
+      share && shown
+        ? shareAsShown(sending, ids, shown, givenUp, (some) => already.push(...some))
+        : sending.shareBooks(ids, share),
     isGone,
     ...how,
   });
   ended = true;
-  return { ...result, unknown };
+  return { ...result, unknown, already };
 }

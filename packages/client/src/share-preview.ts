@@ -97,6 +97,8 @@ export async function shareAsShown(
   bookIds: string[],
   shown: ReadonlyMap<string, SharingBook>,
   givenUp: () => boolean = () => false,
+  /** These were shared by now, from somewhere else. */
+  onAlready: (ids: string[]) => void = () => {},
 ) {
   const now = await preview(client, bookIds);
   // (These were reported as left while the answer was on its way: nothing of theirs is written any more.)
@@ -105,7 +107,9 @@ export async function shareAsShown(
     // (One that is shared by now has nothing left to show.)
     if (!book.already && !sameAsSeen(book, shown.get(book.id)))
       throw new ChangedSince(CHANGED_SINCE);
-  return client.shareBooks(bookIds, true, now.mark);
+  const answer = await client.shareBooks(bookIds, true, now.mark);
+  onAlready(now.books.filter((b) => b.already).map((b) => b.id));
+  return answer;
 }
 
 /** One file of a book, or a summary or notes about it. */

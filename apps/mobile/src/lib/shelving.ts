@@ -48,6 +48,8 @@ interface Asked {
   tookOff: ReadonlySet<string>;
   /** Shared from here already, when the rest didn't work. */
   shared: ReadonlySet<string>;
+  /** Shared from somewhere else, says the server. The lists, and what was chosen from them, can be older. */
+  elsewhere: ReadonlySet<string>;
   /** Not in the library any more. */
   gone: ReadonlySet<string>;
   running: boolean;
@@ -80,6 +82,7 @@ export function createShelving(
     ticked: new Map(),
     tookOff: new Set(),
     shared: new Set(),
+    elsewhere: new Set(),
     gone: new Set(),
     running: false,
   };
@@ -89,8 +92,10 @@ export function createShelving(
 
   const viewOf = (a: Asked) => {
     const there = books.filter((b) => !a.gone.has(b.id));
+    /** One's own that weren't shared by what is known here: the server is asked about them. */
+    const unsure = shelf.shared ? there.filter((b) => !b.shared && !a.shared.has(b.id)) : [];
     /** One's own that nobody else sees. */
-    const own = shelf.shared ? there.filter((b) => !b.shared && !a.shared.has(b.id)) : [];
+    const own = unsure.filter((b) => !a.elsewhere.has(b.id));
     /** Those that can go on the shelf as they are. */
     const ready = there.filter((b) => !own.includes(b));
     /** Those that can be ticked. */
@@ -98,6 +103,7 @@ export function createShelving(
     const chosen = can.filter((b) => a.ticked.has(b.id));
     return {
       ...a,
+      unsure,
       own,
       ready,
       can,
@@ -106,7 +112,8 @@ export function createShelving(
       unticked: own.some((b) => a.tookOff.has(b.id) && !a.ticked.has(b.id)),
       /** Shared from here, and not on the shelf yet: the shelf alone can be tried again. */
       again: !chosen.length && a.shared.size > 0 && ready.length > 0,
-      shared: new Set([...a.shared].filter((id) => !a.gone.has(id))),
+      shared: new Set([...a.shared].filter((id) => !a.gone.has(id) && !a.elsewhere.has(id))),
+      elsewhere: new Set([...a.elsewhere].filter((id) => !a.gone.has(id))),
       lost: a.gone.size ? lostLine(a.gone.size) : '',
     };
   };
@@ -124,15 +131,20 @@ export function createShelving(
     try {
       const shown = await askWhatOthersWillSee(
         options().client,
-        view.own.map((b) => b.id),
+        view.unsure.map((b) => b.id),
       );
       if (mine !== turn) return;
+      const elsewhere = new Set(asked.elsewhere);
+      for (const [id, seen] of shown ?? [])
+        if (seen.already) elsewhere.add(id);
+        else elsewhere.delete(id);
       // When a book is different its tick comes off, and stays off, also if the book is changed back.
       const stale = [...asked.ticked.keys()].filter(
         (id) => shown?.has(id) && !sameAsSeen(shown.get(id)!, asked.ticked.get(id)),
       );
       set({
         shown,
+        elsewhere,
         looking: false,
         ticked: new Map([...asked.ticked].filter(([id]) => !stale.includes(id))),
         tookOff: new Set([...asked.tookOff, ...stale]),
@@ -166,7 +178,10 @@ export function createShelving(
             stopped: () => false,
           },
         );
-        set({ shared: new Set([...asked.shared, ...r.done]) });
+        set({
+          shared: new Set([...asked.shared, ...r.done]),
+          elsewhere: new Set([...asked.elsewhere, ...r.already]),
+        });
         // Those that aren't there any more are neither done nor left. They go on no shelf.
         const gone = share
           .map((b) => b.id)
@@ -191,7 +206,7 @@ export function createShelving(
         return onClose();
       }
       await putOnShelf(client, shelf.id, ids);
-      const shared = share.filter((b) => ids.includes(b.id)).length;
+      const shared = share.filter((b) => ids.includes(b.id) && !asked.elsewhere.has(b.id)).length;
       const also = shared ? ` Everyone here sees ${shared} more.` : '';
       say(`Added ${plural(ids.length, 'book')} to ${shelf.name}.${also}${lost && ` ${lost}`}`);
       onDone();
@@ -199,9 +214,9 @@ export function createShelving(
       const { text, gone, notShared } = await whyNotShelved(client, e, ids, message);
       set({ problem: text });
       lose(gone);
-      // One isn't shared any more, and it may be one that was shared from here: all of those are looked at again.
-      if (notShared && asked.shared.size) {
-        set({ shared: new Set() });
+      // One isn't shared any more, and it may be one that was shared a moment ago: all of those are looked at again.
+      if (notShared && asked.shared.size + asked.elsewhere.size) {
+        set({ shared: new Set(), elsewhere: new Set() });
         if (asked.review) void look(true);
       }
     } finally {

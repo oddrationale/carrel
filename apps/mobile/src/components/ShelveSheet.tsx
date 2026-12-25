@@ -1,4 +1,10 @@
-import { CHANGED_SINCE, sharingWords, type BookSummary, type Shelf } from '@carrel/client';
+import {
+  CHANGED_SINCE,
+  sharedElsewhere,
+  sharingWords,
+  type BookSummary,
+  type Shelf,
+} from '@carrel/client';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, FlatList, Pressable, View } from 'react-native';
 
@@ -74,12 +80,13 @@ interface Page {
   onClose: () => void;
 }
 
-/** What was shared from here already, and what isn't there any more. */
+/** What was shared already, from here or not, and what isn't there any more. */
 function SoFar({ now }: Pick<Page, 'now'>) {
-  const { shared, lost, problem } = now;
+  const { shared, elsewhere, lost, problem } = now;
   return (
     <>
       {shared.size ? <Text>{`You shared ${plural(shared.size, 'book')}.`}</Text> : null}
+      {elsewhere.size ? <Text>{sharedElsewhere(elsewhere.size)}</Text> : null}
       {lost && !problem ? <Text>{lost}</Text> : null}
     </>
   );
@@ -214,10 +221,12 @@ function Review({ shelving, now, shelf, onClose }: Page) {
                 ? `Share ${chosen.length} and add ${ready.length + chosen.length}`
                 : again
                   ? 'Try the shelf again'
-                  : 'Share and add'
+                  : own.length
+                    ? 'Share and add'
+                    : `Add ${plural(ready.length, 'book')}`
             }
             loading={running}
-            disabled={!again && (!chosen.length || looking)}
+            disabled={!again && (own.length ? !chosen.length || looking : !ready.length)}
             onPress={() => void (chosen.length ? shelving.shareAndAdd() : shelving.addReady())}
           />
         </View>

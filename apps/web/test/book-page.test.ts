@@ -1,13 +1,8 @@
-import {
-  chromium,
-  type Browser,
-  type BrowserContextOptions,
-  type Locator,
-  type Page,
-} from 'playwright-core';
+import { chromium, type Browser, type BrowserContextOptions, type Locator } from 'playwright-core';
 import { createServer, type ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test, vi } from 'vite-plus/test';
 import { answer } from './answer';
+import { hold, WAYS } from './press';
 
 // Made-up data: Jo's shared book, with a file Sam added, one Lee added and Jo hid, and Jo's own notes.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -526,6 +521,35 @@ test('the choice to share is for the books it was made for, and no others', asyn
   }
 }, 30_000);
 
+test('a file is removed by a press that began when what goes with it was on screen', async () => {
+  // (On a phone: there the button stays where it is when the answer comes.)
+  const { page, sent, close } = await open(`/books/${id(10)}`, {
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  });
+  try {
+    let answerIt = () => {};
+    const looked = new Promise<void>((done) => (answerIt = done));
+    await page.route('**/api/v1/preview', async (r) => (await looked, r.fallback()));
+    const gone = () => sent.filter((s) => s.method === 'DELETE');
+    await page.getByRole('button', { name: 'More for Made-up maps' }).click();
+    await page.getByRole('menuitem', { name: 'Remove…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Remove this edition?' });
+    const remove = dialog.getByRole('button', { name: 'Remove', exact: true });
+    const lift = await hold(page, remove);
+    answerIt();
+    await expect.poll(() => remove.isEnabled()).toBe(true);
+    await lift();
+    await page.waitForTimeout(100);
+    expect(gone()).toEqual([]);
+    await WAYS.touch!(page, remove);
+    await dialog.waitFor({ state: 'detached' });
+    expect(gone().map((s) => s.agreed)).toEqual(['mark-1']);
+  } finally {
+    await close();
+  }
+}, 30_000);
+
 test('taking the last file others can open out of a shared book offers to stop sharing', async () => {
   const { page, sent, close } = await open(`/books/${id(10)}`, { lastOne: true });
   try {
@@ -640,25 +664,6 @@ const sharingOf = (...labels: string[]) => ({
   },
 });
 
-/** Puts a finger on it, and answers how to lift it. (With one, the browser makes the whole click when it's lifted.) */
-async function hold(page: Page, on: Locator) {
-  // (Where it is once the dialog has come in.)
-  await expect
-    .poll(() =>
-      on.evaluate(
-        () =>
-          document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity)
-            .length,
-      ),
-    )
-    .toBe(0);
-  const { x, y, width, height } = (await on.boundingBox())!;
-  const finger = await page.context().newCDPSession(page);
-  const touchPoints = [{ x: x + width / 2, y: y + height / 2 }];
-  await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
-  return () => finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-}
-
 test('before a book is shared, what everyone will see is listed, and only that is shared', async () => {
   const { page, sent, close } = await open(`/books/${id(10)}`, {
     shown: { ...book, shared: false, editions: book.editions.slice(0, 2) },
@@ -728,6 +733,8 @@ test('a press on Share that began before the new list was there shares nothing',
     await dialog.getByText('PDF').first().waitFor();
     await page.waitForTimeout(100);
     expect(await dialog.getByTestId('sharing-yes').isEnabled()).toBe(true);
+    // (Another press or key meanwhile has nothing to do with it.)
+    await page.keyboard.press('a');
     await lift();
     await page.waitForTimeout(200);
     expect(sent).toEqual([]);
@@ -738,6 +745,34 @@ test('a press on Share that began before the new list was there shares nothing',
     await close();
   }
 }, 30_000);
+
+test.each(Object.keys(WAYS))(
+  'sharing takes one press: %s',
+  async (way) => {
+    const press = WAYS[way]!;
+    const { page, sent, close } = await open(`/books/${id(10)}`, {
+      shown: { ...book, shared: false, editions: book.editions.slice(0, 2) },
+      hasTouch: true,
+    });
+    try {
+      await page.route('**/api/v1/preview', (r) => answer(r, { json: sharingOf('EPUB') }));
+      await page.route('**/api/v1/books/sharing', (r) => {
+        sent.push({ method: 'PUT', path: 'sharing', body: undefined, agreed: undefined });
+        return answer(r, { json: { failed: [] } });
+      });
+      await page.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: 'Share with everyone here…' }).click();
+      const dialog = page.getByRole('dialog', { name: `Share “${book.title}”?` });
+      await dialog.getByText('EPUB').first().waitFor();
+      await press(page, dialog.getByTestId('sharing-yes'));
+      await dialog.waitFor({ state: 'detached' });
+      expect(sent).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  },
+  30_000,
+);
 
 test('after a rename, the question names the book by its title now', async () => {
   const { page, close } = await open(`/books/${id(10)}`, {

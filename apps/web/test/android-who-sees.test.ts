@@ -360,7 +360,7 @@ describe('sharing whole books', () => {
   it('leaves nothing said of those that were sent, and says when it isn’t known whether it was done', async () => {
     const done = await run(async () => ({ failed: [] }));
     expect(done).toMatchObject({ during: ['unknown'], after: ['unknown'] });
-    expect(done.result).toEqual({ done: ['b0'], left: [], unknown: false });
+    expect(done.result).toEqual({ done: ['b0'], left: [], unknown: false, already: [] });
     const refused = await run(refuse(409, 'changed'));
     expect(refused.result).toMatchObject({ left: ['b0'], unknown: false });
     // The first hundred went, the answer about the second got lost, and the rest was never sent.
@@ -406,7 +406,7 @@ describe('sharing whole books', () => {
 
   it('takes a book for gone only when the server says so', async () => {
     const gone = await run(refuse(404, 'not_found'));
-    expect(gone.result).toEqual({ done: [], left: [], unknown: false });
+    expect(gone.result).toEqual({ done: [], left: [], unknown: false, already: [] });
     const other = await run(refuse(429, 'rate_limited'));
     expect(other.result).toMatchObject({ done: [], left: ['b0'], unknown: false });
     const trouble = await run(refuse(500, 'internal'));

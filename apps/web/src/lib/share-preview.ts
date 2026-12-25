@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import * as preview from '@carrel/client';
 import { sameAsSeen, type SharingBook } from '@carrel/client';
 import { api, invalidateLibrary } from './api';
@@ -38,30 +38,6 @@ export function useReadDifferently(shown: Map<string, SharingBook> | undefined) 
       setDiffers(true);
   }
   return [differs, () => setDiffers(false)] as const;
-}
-
-/**
- * What a press is about is settled when it begins: what is under the finger can be another list by the time it lifts,
- * and the browser takes that for a click on it. Says whether the click that has come began on this list. (One from a
- * screen reader has no beginning.)
- */
-export function usePressOn<T>(shown: T): (now: T) => boolean {
-  const began = useRef<{ shown: T } | undefined>(undefined);
-  useEffect(() => {
-    const note = () => void (began.current = { shown });
-    // (All over: a press on a button that is off goes to what is behind it, and the button can be on when it ends.)
-    document.addEventListener('pointerdown', note, true);
-    document.addEventListener('keydown', note, true);
-    return () => {
-      document.removeEventListener('pointerdown', note, true);
-      document.removeEventListener('keydown', note, true);
-    };
-  }, [shown]);
-  return (now) => {
-    const on = began.current;
-    began.current = undefined;
-    return !on || on.shown === now;
-  };
 }
 
 /** Shares these books, as long as they are still what was `shown`. Without that, it stops sharing them. */

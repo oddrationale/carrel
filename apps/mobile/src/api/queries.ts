@@ -185,21 +185,25 @@ export function useMe() {
   return useQuery({ queryKey: [key, 'me'], queryFn: () => client.me() });
 }
 
-/** From the cards on this phone. Until it has them, the server is asked. */
-export function useStudySummary() {
+type CardsHere = ReturnType<ReturnType<typeof useSession>['phone']['study']['over']>;
+
+/**
+ * From the cards on this phone. Until it has them, the server is asked. To ask again (`refetch`) is to get them from
+ * the server first: only reading them here again would say the same.
+ */
+function useCards<T>(what: string[], ask: (study: CardsHere) => Promise<T>, enabled = true) {
   const { client, phone } = useSession();
   const key = useKey();
-  return useQuery({
-    queryKey: [key, 'study-summary'],
-    queryFn: () => phone.study.over(client).studySummary(),
-  });
+  const refetch = useInvalidateStudy();
+  const queryFn = () => ask(phone.study.over(client));
+  return { ...useQuery({ queryKey: [key, ...what], queryFn, enabled }), refetch };
 }
 
-export function useDecks() {
-  const { client, phone } = useSession();
-  const key = useKey();
-  return useQuery({ queryKey: [key, 'decks'], queryFn: () => phone.study.over(client).decks() });
-}
+export const useStudySummary = () => useCards(['study-summary'], (study) => study.studySummary());
+
+export const useDecks = () => useCards(['decks'], (study) => study.decks());
+
+export const useDeck = (id: string) => useCards(['deck', id], (study) => study.deck(id), !!id);
 
 /** Cover image source with the bearer header (falls back to the placeholder on 404), or from the phone. */
 export function useCoverSource() {
@@ -404,16 +408,6 @@ export function useShelves(enabled = true) {
   const { client } = useSession();
   const key = useKey();
   return useQuery({ queryKey: [key, 'shelves'], queryFn: () => client.shelves(), enabled });
-}
-
-export function useDeck(id: string | undefined) {
-  const { client, phone } = useSession();
-  const key = useKey();
-  return useQuery({
-    queryKey: [key, 'deck', id],
-    queryFn: () => phone.study.over(client).deck(id!),
-    enabled: !!id,
-  });
 }
 
 export function useStudyStats() {

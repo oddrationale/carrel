@@ -11,14 +11,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
 import { useLibraryLists } from '@/api/library';
-import {
-  useDecks,
-  useInvalidateStudy,
-  useListCover,
-  useQueryKey,
-  useStudyStats,
-  useStudySummary,
-} from '@/api/queries';
+import { useDecks, useListCover, useQueryKey, useStudyStats, useStudySummary } from '@/api/queries';
 import { Button } from '@/components/Button';
 import { Cover } from '@/components/Cover';
 import { Icon } from '@/components/Icon';
@@ -188,7 +181,6 @@ export default function StudyScreen() {
   const { study } = useSession().phone;
   const qc = useQueryClient();
   const key = useQueryKey();
-  const invalidate = useInvalidateStudy();
   const [refreshing, setRefreshing] = useState(false);
   const s = summary.data;
   const items = decks.data?.items ?? [];
@@ -207,7 +199,7 @@ export default function StudyScreen() {
       refreshing={refreshing}
       onRefresh={async () => {
         setRefreshing(true);
-        await invalidate().finally(() => setRefreshing(false));
+        await summary.refetch().finally(() => setRefreshing(false));
       }}
     >
       <View className="px-4">

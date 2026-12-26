@@ -1,4 +1,7 @@
 import { ApiError, type CarrelClient, type StudyCards } from '@carrel/client';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk, type FolderDisk } from './folder-disk';
@@ -6,6 +9,11 @@ import { noBookmarksOrCards, offline } from './phone-server';
 
 // Flashcards on Android: the server's last answer with all of them, kept on the phone. (What the app says from it is
 // held against the server in apps/server/test/phone-study.test.ts.)
+
+vi.mock('@/session/SessionProvider', () => ({ useSession: () => ({ phone, client: online }) }));
+vi.mock('@/session/appVersion', () => ({}));
+vi.mock('@/lib/query-key', () => ({ queryKeyOf: () => 'me' }));
+vi.mock('@/offline/hooks', () => ({}));
 
 let disk: FolderDisk;
 let phone: Phone;
@@ -229,4 +237,35 @@ it('keeps the bookmarks of an app from before there were cards here', async () =
   connect();
   await sync();
   expect([phone.bookmarks.unsent, await here()]).toEqual([1, ['Who?']]);
+});
+
+it.each([
+  ['useDeck', ['deck', 'deck']],
+  ['useDecks', ['decks']],
+  ['useStudySummary', ['study-summary']],
+])('asks the server when a screen asks again: %s', async (hook, what) => {
+  // (Not by its name: the type check here doesn't know the paths that it imports.)
+  const queries = new URL('../../mobile/src/api/queries.ts', import.meta.url).href;
+  const use = (await import(queries))[hook] as (id: string) => { refetch: () => Promise<unknown> };
+  connect();
+  await sync();
+  const qc = new QueryClient();
+  let again!: () => Promise<unknown>;
+  const Screen = () => {
+    again = use('deck').refetch;
+    return null;
+  };
+  renderToStaticMarkup(createElement(QueryClientProvider, { client: qc }, createElement(Screen)));
+  const queryKey = ['me', ...what];
+  const shown = new QueryObserver(qc, qc.getQueryCache().find({ queryKey })!.options as never);
+  const stop = shown.subscribe(() => {});
+  await vi.waitFor(() => expect(shown.getCurrentResult().isSuccess).toBe(true));
+  const before = JSON.stringify(shown.getCurrentResult().data);
+  // On another device, while nothing told this one.
+  questions = ['Who?', 'Where?'];
+  await again();
+  expect(asked).toEqual([undefined, 'Who?']);
+  expect(JSON.stringify(shown.getCurrentResult().data)).not.toBe(before);
+  stop();
+  qc.clear();
 });

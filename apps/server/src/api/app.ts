@@ -123,6 +123,8 @@ export function createApp(ctx: AppCtx) {
     else await next();
     c.header(API_LEVEL_HEADER, String(API_LEVEL));
     c.header(SERVER_TIME_HEADER, String(Date.now()));
+    // Without a word about it, Android keeps an answer, and gives it again once the phone's clock was set back.
+    if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'private, no-store');
   });
 
   // Requests anyone can send stay small.

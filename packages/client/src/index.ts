@@ -45,6 +45,9 @@ import type {
   Bookmark,
   BookmarkList,
   PutBookmarkRequest,
+  Highlight,
+  HighlightList,
+  PutHighlightRequest,
   Progress,
   PutProgressRequest,
   ReviewNextResponse,
@@ -729,6 +732,17 @@ export function createClient(opts: ClientOptions) {
       put<Bookmark>(`/bookmarks/${enc(id)}`, body),
     deleteBookmark: (id: string, userId: string) =>
       request<void>('DELETE', `/bookmarks/${enc(id)}`, undefined, { userId }),
+
+    async highlights(tag?: string) {
+      const answer = await getWhole<HighlightList>('/highlights', tag, (a) =>
+        Array.isArray(a?.items),
+      );
+      return answer && { tag: answer.tag, highlights: answer.body.items };
+    },
+    putHighlight: (id: string, body: PutHighlightRequest) =>
+      put<Highlight>(`/highlights/${enc(id)}`, body),
+    deleteHighlight: (id: string, userId: string) =>
+      request<void>('DELETE', `/highlights/${enc(id)}`, undefined, { userId }),
 
     // Search
     search: (query: SearchQuery) => get<SearchResult>('/search', query as Query),

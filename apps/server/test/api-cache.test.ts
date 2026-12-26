@@ -10,6 +10,7 @@ const OWN: Record<string, string> = {
   'GET /derived/:id/content': 'private, no-cache',
   'GET /events': 'no-cache',
   'GET /files/:id': 'private, max-age=86400',
+  'GET /highlights': 'private, no-cache',
   'GET /library/catalog': 'private, no-cache',
   'GET /oauth/request': 'no-store',
   'GET /reports/:id/screenshot': 'private, no-cache',
@@ -77,7 +78,7 @@ it.each(['GET /files/:id', 'GET /books/:id/cover'])('lets apps keep %s', async (
     expect([cacheOf(res), res.headers.get('etag')]).toEqual([OWN[key], etag]);
 });
 
-it.each(['GET /library/catalog', 'GET /bookmarks', 'GET /study/cards'])(
+it.each(['GET /library/catalog', 'GET /bookmarks', 'GET /highlights', 'GET /study/cards'])(
   'lets apps ask whether their copy is still right: %s',
   async (key) => {
     const etag = (await get(pathOf(key))).headers.get('etag')!;

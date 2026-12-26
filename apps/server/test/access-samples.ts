@@ -27,6 +27,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'GET /library/home': () => ({ path: '/library/home', other: 200 }),
   'GET /library/catalog': () => ({ path: '/library/catalog', other: 200 }),
   'GET /bookmarks': () => ({ path: '/bookmarks', other: 200 }),
+  'GET /highlights': () => ({ path: '/highlights', other: 200 }),
   'GET /library/places': () => ({ path: '/library/places', other: 200 }),
   'GET /books': (l) => ({
     path: '/books',
@@ -220,6 +221,26 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   }),
   'DELETE /bookmarks/:id': (l) => ({
     path: `/bookmarks/${randomUUID()}?userId=${l.person}`,
+    owner: 204,
+    other: 409,
+  }),
+  'PUT /highlights/:id': (l) => ({
+    path: `/highlights/${randomUUID()}`,
+    body: {
+      userId: l.person,
+      editionId: l.ebook,
+      locator: { cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:12)' },
+      fraction: 0.9,
+      label: 'Chapter',
+      createdAt: now(),
+      changedAt: now(),
+      changeId: randomUUID(),
+      baseVersion: null,
+    },
+    other: 409,
+  }),
+  'DELETE /highlights/:id': (l) => ({
+    path: `/highlights/${randomUUID()}?userId=${l.person}`,
     owner: 204,
     other: 409,
   }),
@@ -451,6 +472,7 @@ const TOOLS: Record<string, (l: FullLibrary) => ToolSample | ToolSample[]> = {
   run_read_operation: (l) => [
     { args: { operation: 'listSeries' }, other: 'nothing' },
     { args: { operation: 'listBookmarks' }, other: 'nothing' },
+    { args: { operation: 'listHighlights' }, other: 'nothing' },
     {
       args: { operation: 'listBooks', arguments: { has: 'ebook', audience: 'private' } },
       other: 'nothing',

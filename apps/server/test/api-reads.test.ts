@@ -84,7 +84,7 @@ describe('the list', () => {
 
   it('runs only what looks, and names what there is in its answer', async () => {
     const all = await operations();
-    expect(RUN).toHaveLength(9);
+    expect(RUN).toHaveLength(10);
     for (const [name, listed] of RUN) {
       const o = all.get(name)!;
       expect(o.method, name).toBe('get');
@@ -132,11 +132,12 @@ describe('finding', () => {
       ['books missing an audiobook format', 'listBooks'],
       ['file size of an edition', 'getEdition'],
       ['failed imports', 'listJobs'],
+      ['highlighted passages', 'listHighlights'],
     ] as const)
       expect(await find(about), about).toContain(`- ${name}: `);
     expect(await find('books')).toContain('- listSeries: ');
     // Something fits, but not all of it.
-    expect(await find('highlighted passages')).toMatch(/Nothing here is about: highlight\./);
+    expect(await find('export highlighted passages')).toMatch(/Nothing here is about: export\./);
   });
 
   it('says nothing of what is for people, or takes more than the connection has', async () => {
@@ -419,11 +420,11 @@ describe('what is kept', () => {
 
   it('counts each general word by itself, also at the same time', async () => {
     await Promise.all(
-      Array.from({ length: 8 }, () => find('Export the highlighted passages of Emma')),
+      Array.from({ length: 8 }, () => find('Export the tags on highlighted passages of Emma')),
     );
     expect((await readCounts(system(ctx))).missed).toEqual([
       { what: 'export', n: 8 },
-      { what: 'highlight', n: 8 },
+      { what: 'tag', n: 8 },
     ]);
   });
 

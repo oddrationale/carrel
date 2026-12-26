@@ -158,6 +158,19 @@ async function extras() {
     createdAt: at,
     changedAt: at,
   });
+  await asOwner('PUT', `/highlights/${randomUUID()}`, {
+    userId: me,
+    editionId: library.ebook,
+    locator: { cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:12)' },
+    fraction: 0.3,
+    label: MARK,
+    text: NASTY,
+    note: MARK,
+    createdAt: at,
+    changedAt: at,
+    changeId: randomUUID(),
+    baseVersion: null,
+  });
   await sql`update books set series_name = ${MARK} where id = ${library.book}::uuid`;
   await sql`update files set replaced_at = now() where id = (
     select id from files where edition_id = ${library.audiobook}::uuid limit 1)`;
@@ -226,6 +239,7 @@ it('looks like a name wherever it is', { timeout: 120_000 }, async () => {
     'progress.label',
     'marks.label',
     'marks.name',
+    'marks.note',
     'shelves.name',
     'text_segments.chapter_label',
     'users.name',

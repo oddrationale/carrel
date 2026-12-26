@@ -482,6 +482,14 @@ it('stays at its place in an older copy of an audiobook, and on the server', asy
   copy.mockRestore();
 });
 
+it('is as far in the audiobook as it is now, also when only a later chapter changed', async () => {
+  audio = recording(['one', 10], ['two-again', 30]);
+  listenTo('a', recording(['one', 10], ['two', 10]), 5);
+  connect();
+  await sync();
+  expect([minutesThere('a'), server.get('a')!.fraction]).toEqual([5, 5 / 40]);
+});
+
 it('is where it was made when the audiobook is played from the server', async () => {
   audio = recording(['one', 10], ['two', 10]);
   listenTo('a', audio, 12);

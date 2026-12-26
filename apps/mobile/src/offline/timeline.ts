@@ -43,9 +43,10 @@ export function inTimesOf<T extends { locator: Locator; fraction: number }>(
 ): T {
   const { inFile, ...locator }: AudioPlace = body.locator;
   if (!inFile) return body;
-  const audioMs = audio ? msIn(audio.tracks, body.locator) : locator.audioMs;
-  if (!audio?.durationMs || audioMs === locator.audioMs) return { ...body, locator };
-  const fraction = Math.min(1, audioMs! / audio.durationMs);
+  if (!audio?.durationMs) return { ...body, locator };
+  const audioMs = msIn(audio.tracks, body.locator)!;
+  // (Also at the same time: a later chapter can have another length now.)
+  const fraction = Math.min(1, audioMs / audio.durationMs);
   return { ...body, locator: { ...locator, audioMs }, fraction };
 }
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0](https://github.com/oddrationale/carrel/compare/v0.35.0...v0.36.0) (2026-12-26)
+
+
+### New
+
+* Highlight text and write notes in PDFs on the web ([#428](https://github.com/oddrationale/carrel/issues/428)) ([923e4a8](https://github.com/oddrationale/carrel/commit/923e4a82234773831b83545c69870426c5d91859))
+
 ## [0.35.0](https://github.com/oddrationale/carrel/compare/v0.34.0...v0.35.0) (2026-12-26)
 
 

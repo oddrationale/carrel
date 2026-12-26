@@ -6,7 +6,7 @@ import type { CatalogBook, LibraryCatalog } from '@carrel/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
-import { makeServer, offline } from './phone-server';
+import { makeServer, noBookmarks, offline } from './phone-server';
 
 const KINDS: Trouble[] = ['fails', 'cut', 'ends', 'full', 'unreadable', 'blank', 'blind'];
 let disk: FolderDisk;
@@ -45,6 +45,7 @@ const book = (id: string) => ({ id, coverUrl: coverUrl(id) });
 const connect = () => {
   const client = {
     book: (id: string) => server.remote.book(id),
+    ...noBookmarks,
     progress: async () => null,
     putProgress: () => Promise.reject(offline()),
     libraryCatalog: async (tag?: string) => {

@@ -174,6 +174,7 @@ export default function SettingsScreen() {
 
   function confirmSignOut() {
     const unsent = phone.unsent;
+    const marks = phone.bookmarks.unsent;
     const message = [
       books.length
         ? `Your downloads (${plural(books.length, 'book')}, ${bytes(booksSize)}) will be removed from this phone.`
@@ -181,6 +182,10 @@ export default function SettingsScreen() {
       unsent
         ? `Your latest place in ${plural(unsent, 'book')} is not saved on the server. You will lose it. To keep it, connect to the internet first.`
         : null,
+      marks
+        ? `Your latest changes to ${plural(marks, 'bookmark')} are not saved on the server. You will lose them. To keep them, connect to the internet first.`
+        : null,
+      marks === null ? 'Bookmarks that are not on the server yet may be lost.' : null,
     ];
     Alert.alert('Sign out?', message.filter(Boolean).join('\n\n'), [
       { text: 'Cancel', style: 'cancel' },

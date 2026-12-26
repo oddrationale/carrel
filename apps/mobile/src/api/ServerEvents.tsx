@@ -43,7 +43,8 @@ export function ServerEvents() {
     phone.howSure.outdate();
     // What an agent (or another device) changed. Places saved here come back too; skip those.
     const onLibrary = ({ reason, bookId }: LibraryEvent) => {
-      if (reason === 'progress' || reason === 'bookmarks') return;
+      if (reason === 'progress') return;
+      if (reason === 'bookmarks') return void phone.bookmarks.sync();
       // A sign-in link was made for this person.
       if (reason === 'helped') return invalidate('me');
       phone.howSure.outdate(bookId);

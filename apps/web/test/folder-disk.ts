@@ -13,7 +13,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { withSureLists, type Disk } from '../../mobile/src/offline/disk.js';
+import { DatabaseSync } from 'node:sqlite';
+import { withSureLists, type Db, type Disk } from '../../mobile/src/offline/disk.js';
 
 /**
  * What goes wrong at the operation with this number:
@@ -125,6 +126,24 @@ export function folderDisk(like?: { root: string }) {
     },
     free: () => (disk.full ? 0 : disk.room),
     uri: (path: string) => `file://${at(path)}`,
+
+    /** On Node's own SQLite. What only looks can't fill the phone. */
+    openDb(path: string): Db {
+      step('open', path);
+      mkdirSync(dirname(at(path)), { recursive: true });
+      const db = new DatabaseSync(at(path));
+      return {
+        run(sql, ...values) {
+          disk.touch(/^(begin|rollback|pragma)/.test(sql) ? 'get' : 'set', path);
+          db.prepare(sql).run(...values);
+        },
+        all(sql, ...values) {
+          disk.touch('get', path);
+          return db.prepare(sql).all(...values) as never;
+        },
+        close: () => db.isOpen && db.close(),
+      };
+    },
 
     /** A step of something else, like the secure storage, that can have the same trouble. */
     touch(op: 'get' | 'set' | 'remove', key: string) {

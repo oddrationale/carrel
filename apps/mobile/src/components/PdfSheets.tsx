@@ -4,7 +4,6 @@ import { FlatList, Pressable, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { Button } from './Button';
-import { Sheet } from './Sheet';
 import { SwitchVisual } from './Switch';
 import { Text } from './Text';
 import { TextField } from './TextField';
@@ -20,17 +19,13 @@ export interface PdfTocItem {
 }
 
 /** The contents list of a PDF, and going to a page by its number. */
-export function PdfContentsSheet({
-  visible,
-  onClose,
+export function PdfContents({
   toc,
   page,
   pageCount,
   onPage,
   onPick,
 }: {
-  visible: boolean;
-  onClose: () => void;
   toc: PdfTocItem[] | null;
   page: number | undefined;
   pageCount: number | undefined;
@@ -50,7 +45,7 @@ export function PdfContentsSheet({
     onPage(Math.min(wanted, pageCount));
   };
   return (
-    <Sheet visible={visible} onClose={onClose} title="Contents">
+    <>
       {pageCount ? (
         <View className="flex-row items-end gap-3 px-6 pb-3">
           <View className="flex-1">
@@ -108,7 +103,7 @@ export function PdfContentsSheet({
           );
         }}
       />
-    </Sheet>
+    </>
   );
 }
 

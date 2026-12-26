@@ -23,6 +23,15 @@ export interface Disk {
   /** How much room is left on the phone, in bytes. */
   free(): number;
   uri(path: string): string;
+  /** A database in one file, with the folders on the way. It is made when it isn't there. */
+  openDb(path: string): Db;
+}
+
+/** On expo-sqlite in the app (phone-db.ts), on Node's own in the tests. */
+export interface Db {
+  run(sql: string, ...values: (string | null)[]): void;
+  all<T>(sql: string, ...values: (string | null)[]): T[];
+  close(): void;
 }
 
 /** In every folder, so that a listing without it is known to be wrong. */
@@ -58,10 +67,10 @@ export function withSureLists(disk: Disk & { isThere(folder: string): boolean })
 export function closable(disk: Disk) {
   let closed = false;
   const only =
-    <A extends unknown[]>(run: (...a: A) => void) =>
+    <A extends unknown[], R>(run: (...a: A) => R) =>
     (...a: A) => {
       if (closed) throw new Error('Someone else can be signed in by now.');
-      run(...a);
+      return run(...a);
     };
   return {
     disk: {
@@ -69,6 +78,7 @@ export function closable(disk: Disk) {
       write: only((path: string, content: string | Uint8Array) => disk.write(path, content)),
       move: only((from: string, to: string) => disk.move(from, to)),
       remove: only((path: string) => disk.remove(path)),
+      openDb: only((path: string) => disk.openDb(path)),
     } satisfies Disk,
     get closed() {
       return closed;

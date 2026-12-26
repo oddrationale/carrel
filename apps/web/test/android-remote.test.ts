@@ -4,6 +4,7 @@ import { runDue } from '../../mobile/src/lib/later';
 import { queryKeyOf } from '../../mobile/src/lib/query-key';
 import { fetchSignedIn } from '../../mobile/src/lib/url';
 
+vi.mock('../../mobile/node_modules/expo-sqlite', () => ({}));
 vi.mock('../../mobile/node_modules/expo-file-system', () => ({
   Directory: class {},
   File: class {

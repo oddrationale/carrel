@@ -1330,6 +1330,31 @@ export const ReviewResponse = z.object({
   review: ReviewReceipt.optional(),
 });
 
+/** All of someone's flashcards, for a copy on a device. With it and the time, it can say which card is next. */
+export const StudyCards = z.object({
+  /** Whose midnight starts the next day */
+  zone: z.string(),
+  /** When the day of this answer started */
+  dayStart: isoTime,
+  newCardsPerDay: z.number(),
+  /** The answers since then that count, in their order. `first`: the card was new */
+  today: z.array(z.object({ cardId: z.string(), rating: Rating, at: isoTime, first: z.boolean() })),
+  decks: z.array(z.object({ id, bookId: z.string(), bookTitle: z.string() })),
+  /** In the order they were made. `memory`: what the scheduler needs besides the card's own state and dates */
+  cards: z.array(
+    Card.extend({
+      memory: z.object({
+        stability: z.number(),
+        difficulty: z.number(),
+        scheduledDays: z.number(),
+        learningSteps: z.number(),
+        reps: z.number(),
+        lapses: z.number(),
+      }),
+    }),
+  ),
+});
+
 /** Which answer to take back, and of which card. */
 export const UndoRequest = z.object({
   reviewId: z.string().uuid().toLowerCase(),
@@ -1863,6 +1888,7 @@ export type ReviewNextResponse = z.infer<typeof ReviewNextResponse>;
 export type ReviewRequest = z.infer<typeof ReviewRequest>;
 export type ReviewReceipt = z.infer<typeof ReviewReceipt>;
 export type ReviewResponse = z.infer<typeof ReviewResponse>;
+export type StudyCards = z.infer<typeof StudyCards>;
 export type UndoRequest = z.infer<typeof UndoRequest>;
 export type UndoResponse = z.infer<typeof UndoResponse>;
 export type LibraryEvent = z.infer<typeof LibraryEvent>;

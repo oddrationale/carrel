@@ -229,6 +229,7 @@ export const OPERATIONS: Record<string, Listed> = {
   listViews: 'people',
   listImportIssues: 'people',
   getNextReviewCard: 'people',
+  listStudyCards: 'people',
   streamLibraryEvents: 'people',
   getFileLink: 'people',
   getBookCoverLink: 'people',

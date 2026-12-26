@@ -10,7 +10,7 @@ import {
   stateName,
   type RatingName,
   type Schedule,
-} from '../src/lib/fsrs.js';
+} from '@carrel/shared/schedule';
 import {
   asOther,
   asOwner,

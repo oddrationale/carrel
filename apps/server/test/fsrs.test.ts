@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { AGAIN_STEP_MS, newSchedule, previewIntervals, schedule, State } from '../src/lib/fsrs.js';
+import {
+  AGAIN_STEP_MS,
+  newSchedule,
+  previewIntervals,
+  schedule,
+  State,
+} from '@carrel/shared/schedule';
 import { formatInterval, hasRetention } from '@carrel/shared';
 
 const now = new Date('2026-03-01T09:00:00Z');

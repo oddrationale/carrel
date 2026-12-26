@@ -9,7 +9,7 @@ import postgres from 'postgres';
 import { afterAll, beforeEach, expect, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { runMigrations, type Database } from '../src/db/index.js';
-import { newSchedule, RATINGS, schedule, type RatingName } from '../src/lib/fsrs.js';
+import { newSchedule, RATINGS, schedule, type RatingName } from '@carrel/shared/schedule';
 import { forPerson, type Role } from '../src/services/context.js';
 import { reviewCard, reviewNext, studyStats, undoReview } from '../src/services/study.js';
 import { oldServer } from './database.js';

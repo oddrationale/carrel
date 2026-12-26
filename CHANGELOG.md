@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/oddrationale/carrel/compare/v0.33.1...v0.34.0) (2026-12-26)
+
+
+### New
+
+* Carrel can save private highlights and notes ([#421](https://github.com/oddrationale/carrel/issues/421)) ([60ae8d6](https://github.com/oddrationale/carrel/commit/60ae8d6181adb1a027063653d899899bc6d37837))
+
 ## [0.33.1](https://github.com/oddrationale/carrel/compare/v0.33.0...v0.33.1) (2026-12-26)
 
 

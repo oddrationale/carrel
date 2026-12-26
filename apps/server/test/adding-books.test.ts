@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { PDF_COVER_LIMITS } from '../src/worker/parse.js';
+import { fillPdfCovers } from '../src/worker/pdf-cover-fill.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
 import { uploadDirOf } from '../src/services/uploads.js';
 import { asOther, asOwner, ctx, reset, startWorld, stopWorld } from './access-world.js';
@@ -56,7 +58,8 @@ function audio(file: string, book: string, track: string, pitch: number): Buffer
 
 async function pdf(title: string): Promise<Buffer> {
   const doc = await PDFDocument.create();
-  doc.addPage();
+  doc.addPage([400, 600]).drawText('First page', { x: 40, y: 500 });
+  doc.addPage([600, 400]).drawText('Second page', { x: 40, y: 300 });
   doc.setTitle(title);
   doc.setAuthor('Ada Quill');
   return Buffer.from(await doc.save());
@@ -153,10 +156,81 @@ describe.each([
     expect(waiting()).toEqual([]);
   });
 
-  it('a PDF', async () => {
+  const coverOf = async (id: string) => {
+    const [cover] =
+      await ctx.sql`select cover_path, cover_aspect, cover_from from books where id = ${id}::uuid`;
+    return cover;
+  };
+
+  it('shows the first page of a PDF until an EPUB brings artwork', async () => {
     const { book } = await add(['charts.pdf', await pdf('Sea Charts')]);
     expect(book).toMatchObject({ title: 'Sea Charts', joined: false });
     expect(await editions(book.id)).toMatchObject([{ kind: 'ebook', format: 'pdf' }]);
+    expect(await coverOf(book.id)).toMatchObject({
+      cover_path: 'cover.jpg',
+      cover_from: 'pdf_page',
+    });
+    expect((await coverOf(book.id))?.cover_aspect).toBeCloseTo(2 / 3);
+
+    const image = execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=green:s=400x400',
+      '-frames:v',
+      '1',
+      '-c:v',
+      'mjpeg',
+      '-f',
+      'image2pipe',
+      '-',
+    ]);
+    const [upload] = await send([
+      ['charts.epub', epub('Sea Charts', 'Ada Quill', ['Tides.'], image)],
+    ]);
+    await as()('POST', `/books/${book.id}/editions`, { files: [{ upload }] });
+    expect(await coverOf(book.id)).toMatchObject({ cover_from: 'ebook', cover_aspect: 1 });
+  });
+
+  it('adds locked and damaged PDFs with the plain cover', async () => {
+    const locked = readFileSync(
+      new URL('../../../packages/reader/test/locked.pdf', import.meta.url),
+    );
+    const { book } = await add(['locked.pdf', locked]);
+    expect(await coverOf(book.id)).toMatchObject({ cover_path: null });
+    const damaged = await add(['damaged.pdf', Buffer.from('%PDF-1.7\nmissing pages')]);
+    expect(await coverOf(damaged.book.id)).toMatchObject({ cover_path: null });
+  });
+
+  it('fills missing PDF covers in the worker and remembers an unsuccessful draw', async () => {
+    const present = await add(['present.pdf', await pdf('Already Covered')]);
+    const previous = await coverOf(present.book.id);
+    expect(previous?.cover_from).toBe('pdf_page');
+    const original = PDF_COVER_LIMITS.ms;
+    let missing: string;
+    let damaged: string;
+    PDF_COVER_LIMITS.ms = 1;
+    try {
+      missing = (await add(['missing.pdf', await pdf('Cover To Fill')])).book.id;
+      damaged = (await add(['damaged.pdf', Buffer.from('%PDF-1.7\nmissing pages')])).book.id;
+    } finally {
+      PDF_COVER_LIMITS.ms = original;
+    }
+    expect(await coverOf(missing)).toMatchObject({ cover_path: null });
+    await fillPdfCovers(system(ctx));
+    expect(await coverOf(missing)).toMatchObject({ cover_from: 'pdf_page' });
+    expect(await coverOf(damaged)).toMatchObject({ cover_path: null });
+    expect(await coverOf(present.book.id)).toEqual(previous);
+    const failures = () =>
+      ctx.sql`select value, updated_at from settings where key = 'pdfsWithoutCover'`;
+    const first = await failures();
+    const [file] = await ctx.sql`
+      select f.id from files f join editions e on e.id = f.edition_id where e.book_id = ${damaged}::uuid`;
+    expect(first[0]?.value[file!.id]).toBe(true);
+    await fillPdfCovers(system(ctx));
+    expect(await failures()).toEqual(first);
   });
 
   it('an audiobook in one M4B', async () => {

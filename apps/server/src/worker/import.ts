@@ -38,7 +38,8 @@ import {
 } from '../lib/normalize.js';
 import type { StoredProvenance } from '../db/schema.js';
 import { parseOpfMetadata, publicationYear, type BookMeta, type EpubSegment } from './epub.js';
-import { parseFile, TooBigError } from './parse.js';
+import { parseFile, TooBigError, tryPdfCover } from './parse.js';
+import type { PdfCover } from './pdf-cover.js';
 import type { PdfMeta } from './pdf.js';
 import {
   extractCover,
@@ -127,6 +128,7 @@ export interface Parsed {
     file?: string;
     embeddedFrom?: { file: string; stream: number };
     ext: string;
+    pdfPage?: PdfCover;
   };
 }
 
@@ -169,8 +171,9 @@ async function addMissingCover(ctx: PersonCtx, unit: Unit): Promise<void> {
   const paths = unit.files.map((f) => f.path);
   const [b] = await ctx.sql<{ id: string; edition_id: string }[]>`
     select b.id, e.id as edition_id from source_files s join editions e on e.id = s.edition_id
+      or (${unit.format === 'pdf'} and s.status = 'duplicate' and e.format = 'pdf' and e.content_hash = s.sha256)
     join books b on b.id = e.book_id
-    where s.path = any(${paths}) and s.status = 'imported' and b.cover_path is null and b.deleted_at is null
+    where s.path = any(${paths}) and s.status in ('imported', 'duplicate') and (b.cover_path is null or b.cover_from = 'pdf_page') and b.deleted_at is null
       and ${ownBook(ctx, 'b')} and ${fillsBook(ctx, 'e')}
     group by b.id, e.id having count(*) = ${paths.length}`;
   if (!b) return;
@@ -290,6 +293,10 @@ export async function parseUnit(unit: Unit): Promise<Parsed> {
       if (p.author) base.authors = splitPeople(p.author);
       if (p.pageCount) base.pageCount = p.pageCount;
       if (p.year) base.meta.year = p.year;
+      if (!unit.folderCover) {
+        const pdfPage = await tryPdfCover(firstFile);
+        if (pdfPage) base.cover = { ext: 'jpg', pdfPage };
+      }
     }
   } else {
     const probes: ProbeResult[] = [];
@@ -436,7 +443,7 @@ export async function uniquePath(abs: string): Promise<string> {
 /**
  * Give a book the cover that came with one of its editions, in one step with the book held: the edition is still on
  * it and may fill it. Reading a file takes a while, and it can have been split off or hidden meanwhile. An ebook's
- * cover takes the place of an audiobook's when `replaces` says so. Whether the book has it now.
+ * cover takes the place of an audiobook's when `replaces` says so. A PDF page is a fallback for any artwork.
  */
 export async function coverFromEdition(
   ctx: Pick<PersonCtx, 'sql' | 'config'>,
@@ -452,13 +459,16 @@ export async function coverFromEdition(
     const [b] = await tx<{ folder: string }[]>`
       select b.folder from books b join editions e on e.book_id = b.id
       where b.id = ${bookId}::uuid and e.id = ${editionId}::uuid and ${fillsBook({ sql: tx }, 'e')}
-        and (b.cover_path is null or (${replaces && kind === 'ebook'} and b.cover_from = 'audiobook'))`;
+        and b.deleted_at is null
+        and (b.cover_path is null or (${!cover.pdfPage} and (
+          b.cover_from = 'pdf_page' or (${replaces && kind === 'ebook'} and b.cover_from = 'audiobook')
+        )))`;
     if (!b) return false;
     // (The files have the same names every time, so they're written only when the book will take them.)
     const names = await writeCovers(ctx, absInLibrary(ctx.config.libraryDir, b.folder), cover);
     if (!names) return false;
     await tx`update books set cover_path = ${names.lg}, cover_sm_path = ${names.sm}, cover_aspect = ${names.aspect},
-      cover_from = ${kind}, updated_at = now() where id = ${bookId}::uuid`;
+      cover_from = ${cover.pdfPage ? 'pdf_page' : kind}, updated_at = now() where id = ${bookId}::uuid`;
     return true;
   })) as boolean;
 }
@@ -469,6 +479,13 @@ export async function writeCovers(
   cover: NonNullable<Parsed['cover']>,
 ): Promise<{ lg: string; sm: string; aspect: number | null } | null> {
   await mkdir(bookFolderAbs, { recursive: true });
+  if (cover.pdfPage) {
+    const { large, small, aspect } = cover.pdfPage;
+    await writeFile(path.join(bookFolderAbs, 'cover.jpg'), large);
+    await writeFile(path.join(bookFolderAbs, 'cover-sm.jpg'), small);
+    await rm(path.join(bookFolderAbs, SMALLEST_COVER), { force: true });
+    return { lg: 'cover.jpg', sm: 'cover-sm.jpg', aspect };
+  }
   const ext = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(cover.ext)
     ? cover.ext === 'jpeg'
       ? 'jpg'
@@ -577,7 +594,8 @@ async function knownFiles(sql: postgres.Sql, userId: string, paths: string[]) {
   const rows = await sql<KnownFile[]>`
     select f.path, f.size_bytes, f.mtime_ms, f.sha256, f.status, f.edition_id,
       exists (select 1 from editions e join books b on b.id = e.book_id
-              where e.id = f.edition_id and b.cover_path is null and b.deleted_at is null
+              where (e.id = f.edition_id or (f.status = 'duplicate' and e.format = 'pdf' and e.content_hash = f.sha256))
+                and b.owner_id = ${userId}::uuid and (b.cover_path is null or b.cover_from = 'pdf_page') and b.deleted_at is null
                 and ${fillsBook({ sql }, 'e')}) as lacks_cover
     from source_files f where f.path = any(${paths})
       and (f.status <> 'removed'
@@ -685,6 +703,7 @@ export async function importUnit(
       shas,
       samePath ? existing.id : null,
     );
+    if (!existing.trashed && unit.format === 'pdf') await addMissingCover(ctx, unit);
     return { outcome: samePath ? 'skipped' : 'duplicate' };
   }
 

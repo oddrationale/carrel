@@ -13,8 +13,6 @@ catalog:
 overrides:
   vite@*: 'catalog:'
   vitest@*: 'catalog:'
-  # Drawing PDFs in Node, with native code for each platform. Carrel only draws them in the browser.
-  'pdfjs-dist>@napi-rs/canvas': '-'
   # The server's database library can also work with the Android app's, and would take all of Expo with it.
   'drizzle-orm>expo-sqlite': '-'
 # Only take package versions that have been out for one week (in minutes), so that a freshly published,

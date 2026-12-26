@@ -10,6 +10,7 @@ import { NO_PDF_TEXT, type NoPdfText } from '../services/text.js';
 import { log } from '../lib/log.js';
 import { insertSegments } from './import.js';
 import { PARSE_LIMITS, parseFile, TooBigError } from './parse.js';
+import { fillPdfCovers } from './pdf-cover-fill.js';
 import type { PdfText } from './pdf-text.js';
 
 /** Between tries, when it wasn't the PDF itself: the bucket can't be reached, or its file is missing. */
@@ -96,13 +97,24 @@ export function startPdfReading(ctx: SystemCtx): { now: () => void; stop: () => 
       .catch((e) => stopped || log.warn('reading PDFs failed', { error: String(e) }))
       .finally(() => (busy = false));
   };
+  let filling = false;
+  const fill = () => {
+    if (filling || stopped) return;
+    filling = true;
+    fillPdfCovers(ctx, () => stopped)
+      .catch(() => stopped || log.warn('filling PDF covers failed'))
+      .finally(() => (filling = false));
+  };
   now();
+  fill();
+  const coverTimer = setInterval(fill, 3600_000);
   const timer = setInterval(now, 60_000);
   return {
     now,
     stop: () => {
       stopped = true;
       clearInterval(timer);
+      clearInterval(coverTimer);
     },
   };
 }

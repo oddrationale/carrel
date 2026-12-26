@@ -676,7 +676,8 @@ export async function coverFromShown(ctx: PersonCtx, editionId: string): Promise
         (select f.id from files f where f.edition_id = e.id and f.replaced_at is null
           order by f.track_index, f.name limit 1) as file
       from editions e join books b on b.id = e.book_id
-      where e.id = ${editionId}::uuid and b.cover_path is null and ${fillsBook(ctx, 'e')}`;
+      where e.id = ${editionId}::uuid and (b.cover_path is null or (b.cover_from = 'pdf_page' and e.format <> 'pdf'))
+        and ${fillsBook(ctx, 'e')}`;
     if (!e?.file) return;
     const added = await withStoredFile(ctx, e.file, async (file) => {
       const { cover } = await parseUnit({

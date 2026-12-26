@@ -15,7 +15,11 @@ export async function parsePdf(file: string): Promise<PdfMeta> {
     ignoreEncryption: true,
     updateMetadata: false,
     throwOnInvalidObject: false,
+  }).catch((error) => {
+    if (!buf.subarray(0, 1024).includes('%PDF-')) throw error;
+    return undefined;
   });
+  if (!doc) return {};
   // Every detail is optional: encrypted PDFs and odd ones have titles, dates or page lists that can't be
   // read, and still open fine in a reader.
   const read = <T>(get: () => T): T | undefined => {

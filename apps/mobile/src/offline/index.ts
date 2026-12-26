@@ -11,6 +11,7 @@ import * as SecureStore from 'expo-secure-store';
 import { AppState } from 'react-native';
 
 import { KEYS } from '../lib/storage';
+import { unsureAnswer } from '../lib/unsureAnswer';
 import { androidCarrier } from './android-carrier';
 import type { Downloads } from './downloads';
 import type { LibraryView } from './library-view';
@@ -77,6 +78,7 @@ export function phoneOf(userId: string): Phone {
     onFull: () => onFull?.(),
     emptyImages: () => Promise.all([Image.clearDiskCache(), Image.clearMemoryCache()]),
     viewBefore,
+    unsure: unsureAnswer,
   });
   return phone;
 }

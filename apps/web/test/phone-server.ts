@@ -17,6 +17,8 @@ export const noBookmarksOrCards = {
   deleteBookmark: () => Promise.reject(offline()),
   audio: () => Promise.reject(offline()),
   studyCards: () => Promise.reject(offline()),
+  review: () => Promise.reject(offline()),
+  undoReview: () => Promise.reject(offline()),
 };
 
 /** A server with books in it, which can be out of reach, and drop the connection halfway a file. */

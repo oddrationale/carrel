@@ -22,6 +22,7 @@ const tests = [
   'pdf',
   'pdf-loading',
   'bookmarks',
+  'highlights',
   'phone',
 ];
 const testTasks = Object.fromEntries(

@@ -35,6 +35,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@carrel/ui-tokens": "workspace:*",
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {

@@ -10,10 +10,12 @@ import type {
   ReadAlongSpan,
   ReaderBookmark,
   ReaderFlow,
+  ReaderHighlight,
   ReaderLayout,
   ReaderLocator,
   ReaderTheme,
   SearchHit,
+  SelectionEvent,
 } from './types.js';
 
 /**
@@ -33,7 +35,8 @@ type OutMessage =
   | { type: 'error'; message: string }
   | { type: 'bookmarks'; here: string[] }
   | { type: 'tap'; x: number; y: number }
-  | { type: 'selection'; text: string | null; cfi?: string; href?: string }
+  | { type: 'highlightTap'; id: string }
+  | ({ type: 'selection' } & (SelectionEvent | { text: null }))
   | { type: 'readAlongSeek'; spanIndex: number }
   | { type: 'spanOnScreen'; onScreen: boolean; id?: string | number }
   | { type: 'spanAt'; spanIndex: number | null; id?: string | number };
@@ -57,6 +60,7 @@ type Command = { v?: number } & (
   | { type: 'clearSelection' }
   | { type: 'flush' }
   | { type: 'setBookmarks'; bookmarks: ReaderBookmark[] }
+  | { type: 'setHighlights'; highlights: ReaderHighlight[] }
   | { type: 'goToFirstMatch'; href: string; phrase?: string; q?: string }
   | { type: 'highlightPhrase'; text: string }
   | { type: 'nextSection' }
@@ -86,6 +90,7 @@ const COMMANDS = new Set([
   'clearSelection',
   'flush',
   'setBookmarks',
+  'setHighlights',
   'goToFirstMatch',
   'highlightPhrase',
   'nextSection',
@@ -224,6 +229,7 @@ if (srcParam && !src) {
     },
     onBookmarks: (here) => post({ type: 'bookmarks', here }),
     onTap: (e) => post({ type: 'tap', ...e }),
+    onHighlight: (id) => post({ type: 'highlightTap', id }),
     onSelect: (e) => post({ type: 'selection', ...(e ?? { text: null }) }),
     onReadAlongSeek: (e) => post({ type: 'readAlongSeek', spanIndex: e.spanIndex }),
     onError: (err) => {
@@ -298,6 +304,9 @@ if (srcParam && !src) {
         break;
       case 'setBookmarks':
         reader.setBookmarks(Array.isArray(cmd.bookmarks) ? cmd.bookmarks : []);
+        break;
+      case 'setHighlights':
+        reader.setHighlights(Array.isArray(cmd.highlights) ? cmd.highlights : []);
         break;
       case 'goToFirstMatch': {
         const href = cmd.href;

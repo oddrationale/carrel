@@ -1,3 +1,5 @@
+import type { HighlightColorName } from '@carrel/ui-tokens';
+
 export type ReaderTheme = 'light' | 'sepia' | 'dark';
 
 /** scrolled: one continuous column per section. paginated: one page (two on wide screens) at a time. */
@@ -71,11 +73,37 @@ export interface TapEvent {
 
 /** Text the reader selected in the book. */
 export interface SelectionEvent {
-  /** The selected text, at most 500 characters. */
+  /** The selected text, at most 5,000 characters. */
   text: string;
   /** Where the selection starts. */
   cfi: string;
   href: string;
+  /**
+   * Where it is on the screen, 0..1 across the reader: from its first line's `top` to its last line's `bottom`
+   * and `right`. Only the lines that can be seen count; not given when there are none.
+   */
+  at?: { top: number; bottom: number; right: number };
+  /** What a highlight of it keeps, besides the text. Not in a fixed layout, where none can be drawn yet. */
+  highlight?: {
+    /** The exact range. */
+    locator: { cfi: string };
+    /** The 50 characters around it, to find it again in another file. */
+    before: string;
+    after: string;
+    /** Of its start: how far through the book, and the chapter. */
+    fraction: number;
+    label: string;
+  };
+}
+
+/** A highlight, as far as the reader needs it to draw it. */
+export interface ReaderHighlight {
+  id: string;
+  /** Its exact range. */
+  cfi: string;
+  color: HighlightColorName;
+  /** Has a note: a small sign in the margin shows it. */
+  note: boolean;
 }
 
 /** What one read-along span covers: a phrase (part of a paragraph) or a whole paragraph. */
@@ -161,7 +189,9 @@ export interface ReaderOptions {
    * paginated flow, taps near the left and right edges turn the page instead.
    */
   onTap?(e: TapEvent): void;
-  /** Text was selected, or (`null`) the selection went away. */
+  /** A tap on a highlight, where a tap would otherwise be told as `onTap`. */
+  onHighlight?(id: string): void;
+  /** Text was selected or has moved on the screen, or (`null`) the selection went away. */
   onSelect?(e: SelectionEvent | null): void;
   /** While read-along is on: a tap on a paragraph asks for the audio to jump to this span. */
   onReadAlongSeek?(e: ReadAlongSeekEvent): void;
@@ -213,6 +243,8 @@ export interface ReaderHandle {
   clearHighlights(): void;
   /** The book's bookmarks, to hear which are on the page (`onBookmarks`). Replaces any earlier ones. */
   setBookmarks(bookmarks: ReaderBookmark[]): void;
+  /** The book's highlights, to draw them. Replaces any earlier ones. The last is on top, and gets the tap. */
+  setHighlights(highlights: ReaderHighlight[]): void;
   setTheme(theme: ReaderTheme): void;
   setFontSize(px: number): void;
   /** Always `paginated` for a book with a fixed layout. */

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/oddrationale/carrel/compare/v0.32.0...v0.33.0) (2026-12-26)
+
+
+### New
+
+* **android:** Review flashcards without a connection ([#417](https://github.com/oddrationale/carrel/issues/417)) ([9069ad7](https://github.com/oddrationale/carrel/commit/9069ad7833ac663e935e7102d1bbbc2300cedf7b))
+
 ## [0.32.0](https://github.com/oddrationale/carrel/compare/v0.31.2...v0.32.0) (2026-12-26)
 
 

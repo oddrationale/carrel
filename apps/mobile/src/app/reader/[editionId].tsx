@@ -399,8 +399,9 @@ export default function ReaderScreen() {
     setSelection(null);
   };
   const canListen = ra.available && !ra.starting;
-  // (An older server's page doesn't say all that a highlight needs.)
+  // (Not in PDFs yet. And an older server's page doesn't say all that a highlight needs.)
   const selected = highlights.canAdd &&
+    !pdf &&
     selection?.highlight && { text: selection.text, highlight: selection.highlight };
   /** The bar for what is selected: at the foot, or at the top when the text is there. */
   const barAt = () => {
@@ -894,9 +895,12 @@ export default function ReaderScreen() {
             highlights.list.length || (highlights.canAdd && !pdf && !fixed)
               ? {
                   list: highlights.list,
-                  onPick: ({ locator }) => {
+                  onPick: ({ locator, fraction }) => {
                     setSheet(null);
-                    send({ type: 'goTo', locator });
+                    // (In a PDF, made on the web: to its page.)
+                    const place =
+                      'cfi' in locator ? locator : { href: `#page=${locator.page}`, fraction };
+                    send({ type: 'goTo', locator: place });
                   },
                   onEdit: editHighlight,
                 }

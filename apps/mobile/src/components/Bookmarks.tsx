@@ -1,12 +1,14 @@
 import type { Bookmark } from '@carrel/client';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { uuid } from 'expo';
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { FlatList, Pressable, useWindowDimensions, View } from 'react-native';
 
-import { whereIs } from '@/lib/bookmark';
+import { newBookmark, whereIs, type PlaceOnPage } from '@/lib/bookmark';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
 import { Button, IconButton } from './Button';
+import { Segmented } from './Segmented';
 import { Sheet } from './Sheet';
 import { Text } from './Text';
 import { TextField } from './TextField';
@@ -19,7 +21,7 @@ export function useBookmarks(editionId: string): Bookmark[] {
 }
 
 /** Runs a change of a bookmark. Returns whether the phone could keep it, and says so if not. */
-export function useKeepBookmark() {
+function useKeepBookmark() {
   const snack = useSnackbar();
   return (change: () => void): boolean => {
     try {
@@ -32,15 +34,52 @@ export function useKeepBookmark() {
   };
 }
 
-export function BookmarkList({
-  bookmarks,
-  onPick,
-  onEdit,
-}: {
+/** Adds one, and offers to name it. */
+export function useAddBookmark(editionId: string, onName: (id: string) => void) {
+  const { phone } = useSession();
+  const snack = useSnackbar();
+  const keep = useKeepBookmark();
+  return (place: PlaceOnPage) => {
+    const id = uuid.v4();
+    const bookmark = newBookmark(editionId, place, id, phone.clock.now().at);
+    if (keep(() => phone.bookmarks.save(bookmark)))
+      snack.show('Bookmark added.', { action: 'Add name', onAction: () => onName(id) });
+  };
+}
+
+interface ListProps {
   bookmarks: Bookmark[];
+  /** The parts that say where one is. Without a name the first is its title. */
+  where?: (bookmark: Bookmark) => string[];
   onPick: (bookmark: Bookmark) => void;
   onEdit: (bookmark: Bookmark) => void;
-}) {
+}
+
+/** What is in the book (`children`) and the bookmarks beside it, for the readers and the player. */
+export function ContentsTabs({
+  label,
+  children,
+  ...list
+}: ListProps & { label: string; children: ReactNode }) {
+  const [tab, setTab] = useState<'contents' | 'bookmarks'>('contents');
+  return (
+    <>
+      <Segmented
+        className="mx-6 mb-3"
+        label="Show"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { value: 'contents', label },
+          { value: 'bookmarks', label: 'Bookmarks', count: list.bookmarks.length },
+        ]}
+      />
+      {tab === 'contents' ? children : <BookmarkList {...list} />}
+    </>
+  );
+}
+
+function BookmarkList({ bookmarks, where: whereOf = whereIs, onPick, onEdit }: ListProps) {
   const { height } = useWindowDimensions();
   return (
     <FlatList
@@ -53,7 +92,7 @@ export function BookmarkList({
         </Text>
       }
       renderItem={({ item: b }) => {
-        const where = whereIs(b);
+        const where = whereOf(b);
         const title = b.name ?? where.shift()!;
         return (
           <View className="flex-row items-center pr-3">
@@ -81,10 +120,12 @@ export function BookmarkList({
 export function BookmarkSheet({
   visible,
   bookmark,
+  where = whereIs,
   onClose,
 }: {
   visible: boolean;
   bookmark: Bookmark | undefined;
+  where?: ListProps['where'];
   onClose: () => void;
 }) {
   const { bookmarks } = useSession().phone;
@@ -111,7 +152,7 @@ export function BookmarkSheet({
       visible={visible}
       onClose={onClose}
       title="Bookmark"
-      note={whereIs(bookmark).join(' · ')}
+      note={where(bookmark).join(' · ')}
       closeButton={false}
       footer={
         // (With large text they need two lines.)

@@ -36,6 +36,20 @@ export function msIn(tracks: Tracks, place: AudioPlace): number | undefined {
   return before ? before.startMs + before.durationMs : 0;
 }
 
+/** The same by the times of this audio, and only with what the server knows. */
+export function inTimesOf<T extends { locator: Locator; fraction: number }>(
+  audio: Pick<AudioResponse, 'tracks' | 'durationMs'> | null | undefined,
+  body: T,
+): T {
+  const { inFile, ...locator }: AudioPlace = body.locator;
+  if (!inFile) return body;
+  if (!audio?.durationMs) return { ...body, locator };
+  const audioMs = msIn(audio.tracks, body.locator)!;
+  // (Also at the same time: a later chapter can have another length now.)
+  const fraction = Math.min(1, audioMs / audio.durationMs);
+  return { ...body, locator: { ...locator, audioMs }, fraction };
+}
+
 /** Whether a time in one is the same place in the other. */
 export const sameTracks = (a: Tracks, b: Tracks) =>
   a.length === b.length &&

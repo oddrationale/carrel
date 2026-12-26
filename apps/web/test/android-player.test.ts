@@ -135,7 +135,7 @@ const copies = new Map<string, { audio: AudioResponse; files: { id: string; uri:
 const held = new Map<string, number>();
 /** Who hears that a download got further. */
 const downloads = new Set<() => void>();
-const { playBook, setOnListenedElsewhere, setSleep, stopPlayback, stopStreaming } =
+const { msOf, placeAt, playBook, setOnListenedElsewhere, setSleep, stopPlayback, stopStreaming } =
   await import('../../mobile/src/audio/nowPlaying');
 
 /** Whoever signs in on this phone. The one before is gone then. */
@@ -933,6 +933,18 @@ describe('an audiobook on the phone', () => {
     const at = progressPlayer.getState().positionMs;
     expect(at).toBeGreaterThan(14 * MINUTE + 15_000);
     expect(at).toBeLessThan(14 * MINUTE + 22_000);
+  });
+
+  it('has the time in the file for a bookmark, by what is loaded', async () => {
+    download();
+    await playBook(library(), book, { editionId: 'a' });
+    change(['preface', 2], ['one', 10], ['two', 10]);
+    const { audioMs, inFile } = placeAt('a', 12 * MINUTE);
+    expect([audioMs, inFile]).toEqual([12 * MINUTE, { id: 'two', ms: 2 * MINUTE, after: 'one' }]);
+    expect(msOf(placeAt('a', 12 * MINUTE))).toBe(12 * MINUTE);
+    await stopPlayback();
+    await playBook(library(), book, { editionId: 'a' });
+    expect(msOf({ editionId: 'a', audioMs, inFile } as never)).toBe(14 * MINUTE);
   });
 
   it('starts at a new recording of the chapter that was playing', async () => {

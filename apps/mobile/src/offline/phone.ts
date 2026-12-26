@@ -11,7 +11,6 @@ import {
   type Moment,
   type PlaceInBook,
   type Progress,
-  type PutProgressRequest,
 } from '@carrel/client';
 
 import { createBookmarks, type BookmarkAsks } from './bookmarks';
@@ -50,7 +49,7 @@ import {
   type PlaceFromHere,
   type ToldPlaces,
 } from './told-places';
-import { msIn, type AudioPlace } from './timeline';
+import { inTimesOf } from './timeline';
 import { whyItFailed } from './why';
 
 type Asks = Pick<CarrelClient, 'book' | 'progress' | 'putProgress' | 'libraryCatalog'>;
@@ -133,6 +132,7 @@ export function openPhone({
     person: userId ?? '',
     now: () => clock.now().at,
     isClosed: () => access.closed,
+    isHere: (editionId) => downloads.copy(editionId) !== null,
   });
   const howSure = createHowSure({ isReached: () => catalog.reachable === true });
   const catalog = createCatalog({
@@ -162,17 +162,6 @@ export function openPhone({
   /** The last answer to `placesOfBooks`, and what it went by. */
   let ofBooks: { by: readonly unknown[]; places: Map<string, PlaceInBook> } | undefined;
   const savedListeners = new Set<(progress: Progress) => void>();
-  /** A listening place that was reached in an older copy, by the times of the one that is here now. */
-  const asOnServer = (editionId: string, body: PutProgressRequest): PutProgressRequest => {
-    const { inFile, ...locator }: AudioPlace = body.locator;
-    if (!inFile) return body;
-    const audio = downloads.copy(editionId)?.audio;
-    const audioMs = audio ? msIn(audio.tracks, body.locator) : locator.audioMs;
-    if (!audio?.durationMs || audioMs === locator.audioMs) return { ...body, locator };
-    const fraction = Math.min(1, audioMs! / audio.durationMs);
-    return { ...body, locator: { ...locator, audioMs }, fraction };
-  };
-
   const signedIn = () => {
     if (!server) throw new Error('Not signed in');
     return server.client;
@@ -190,8 +179,11 @@ export function openPhone({
   const places = createPlaceKeeper({
     store: placeFile.store,
     clock,
-    put: (editionId, body) =>
-      sender.send(editionId, asOnServer(editionId, body), placeFile.cutSince(editionId)),
+    put(editionId, body) {
+      // (It can have been reached in an older copy than the one that is here now.)
+      const now = inTimesOf(downloads.copy(editionId)?.audio, body);
+      return sender.send(editionId, now, placeFile.cutSince(editionId));
+    },
     onSaved: (progress) => {
       placeFile.setCut(progress.editionId, undefined);
       placeFile.heard(progress, true);

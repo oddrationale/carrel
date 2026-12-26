@@ -1,9 +1,13 @@
-import { isRefused, type Bookmark, type CarrelClient } from '@carrel/client';
+import { isRefused, type AudioResponse, type Bookmark, type CarrelClient } from '@carrel/client';
 
 import type { Db, Disk } from './disk';
 import { hasOwn, openOwn, transaction } from './own-db';
+import { audioPlace, inTimesOf, type AudioPlace } from './timeline';
 
-export type BookmarkAsks = Pick<CarrelClient, 'bookmarks' | 'putBookmark' | 'deleteBookmark'>;
+export type BookmarkAsks = Pick<
+  CarrelClient,
+  'bookmarks' | 'putBookmark' | 'deleteBookmark' | 'audio'
+>;
 type Waits = 'save' | 'delete' | null;
 interface Row {
   id: string;
@@ -21,17 +25,23 @@ const NONE: readonly Bookmark[] = [];
  * Someone's bookmarks: what the server last told, and over it what it doesn't have yet. A row that waits is its own
  * place in the queue. It is sent as it is now, as often as it takes: its id and `changedAt` make the same one count
  * once. What waits is only changed by the person, or by the answer to exactly what was sent.
+ *
+ * In an audiobook on the phone they have the time in the file too (timeline.ts): a chapter can get new audio on the
+ * server while the older copy still plays. The server's own times of that moment turn one into the other.
  */
 export function createBookmarks({
   disk,
   person,
   now,
   isClosed,
+  isHere,
 }: {
   disk: Disk;
   person: string;
   now: () => number;
   isClosed: () => boolean;
+  /** Whether this edition is on the phone. */
+  isHere: (editionId: string) => boolean;
 }) {
   let db: Db | null = null;
   let read: { list: readonly Bookmark[]; unsent: number | null } | null = null;
@@ -76,6 +86,17 @@ export function createBookmarks({
     const mine = client;
     const over = () => isClosed() || client !== mine;
     if (!mine || over()) return;
+    const asked = new Map<string, Promise<AudioResponse | null>>();
+    const audioOf = (editionId: string) => {
+      const audio =
+        asked.get(editionId) ??
+        mine.audio(editionId).catch((error: unknown) => {
+          if (isRefused(error)) return null;
+          throw error;
+        });
+      asked.set(editionId, audio);
+      return audio;
+    };
     for (const { id, body, waits } of rows()) {
       if (!waits) continue;
       try {
@@ -86,7 +107,10 @@ export function createBookmarks({
           continue;
         }
         const { id: _, ...bookmark } = JSON.parse(body) as Bookmark;
-        const kept = JSON.stringify(await mine.putBookmark(id, { ...bookmark, userId: person }));
+        const { inFile }: AudioPlace = bookmark.locator;
+        const there = inFile ? inTimesOf(await audioOf(bookmark.editionId), bookmark) : bookmark;
+        if (over()) return;
+        const kept = JSON.stringify(await mine.putBookmark(id, { ...there, userId: person }));
         if (over()) return;
         // (Unless it was renamed or deleted here meanwhile.)
         const sent =
@@ -101,12 +125,20 @@ export function createBookmarks({
     }
     const told = await mine.bookmarks(tag);
     if (over() || !told) return;
+    const list: Bookmark[] = [];
+    for (const b of told.bookmarks) {
+      const { audioMs } = b.locator;
+      const audio = audioMs !== undefined && isHere(b.editionId) && (await audioOf(b.editionId));
+      const place = audio && audioPlace(b.editionId, audio.tracks, audioMs!);
+      list.push(place ? { ...b, locator: { ...b.locator, ...place } } : b);
+    }
+    if (over()) return;
     // (Whoever has none gets no database.)
-    if (told.bookmarks.length || hasOwn(disk, person))
+    if (list.length || hasOwn(disk, person))
       change((own) => {
         own.run('delete from bookmarks where waits is null');
         const add = 'insert into bookmarks (id, body) values (?, ?) on conflict (id) do nothing';
-        for (const b of told.bookmarks) own.run(add, b.id, JSON.stringify(b));
+        for (const b of list) own.run(add, b.id, JSON.stringify(b));
       });
     tag = told.tag ?? undefined;
   };

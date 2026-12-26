@@ -1,7 +1,8 @@
-import type { Bookmark, CarrelClient, PutBookmarkRequest } from '@carrel/client';
+import type { AudioResponse, Bookmark, CarrelClient, PutBookmarkRequest } from '@carrel/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { newBookmark, whereIs } from '../../mobile/src/lib/bookmark';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
+import { audioPlace, msIn } from '../../mobile/src/offline/timeline';
 import { leave } from '../../mobile/src/session/session-store';
 import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
 
@@ -17,6 +18,8 @@ let asked: string[];
 let hidden: boolean;
 /** What happens to the next request: it never arrives, or its answer gets lost. */
 let trouble: null | 'offline' | 'lost';
+/** The audiobook as the server has it. */
+let audio: AudioResponse | null;
 /** Called while a request is on its way. */
 let meanwhile: (() => void) | null;
 
@@ -58,6 +61,11 @@ const client = {
     request(`delete ${id}`, () => {
       if (server.has(id)) server.set(id, null);
     }),
+  audio: () =>
+    request('audio', () => {
+      if (!audio) throw fail(404, 'not_found');
+      return audio;
+    }),
 } as unknown as CarrelClient;
 
 function start(userId = 'ishmael') {
@@ -90,6 +98,7 @@ beforeEach(() => {
   hidden = false;
   trouble = null;
   meanwhile = null;
+  audio = null;
   start();
 });
 afterEach(() => {
@@ -411,6 +420,88 @@ it('a full phone, or an app that ends, takes nothing away and brings nothing bac
       expect(phone.bookmarks.unsent, at).toBe(0);
       if (!hit) break;
     }
+});
+
+/** An audiobook of these files, with their minutes. */
+const recording = (...files: [string, number][]) => {
+  let startMs = 0;
+  const tracks = files.map(([fileId, minutes]) => {
+    const track = { fileId, startMs, durationMs: minutes * MINUTE };
+    startMs += track.durationMs;
+    return track;
+  });
+  return { tracks, durationMs: startMs, chapters: [] } as unknown as AudioResponse;
+};
+const MINUTE = 60_000;
+const listenTo = (id: string, from: AudioResponse, minute: number) => {
+  const place = { locator: audioPlace('moby', from.tracks, minute * MINUTE), chapterLabel: 'Two' };
+  const fraction = (minute * MINUTE) / from.durationMs;
+  phone.bookmarks.save(newBookmark('moby', { ...place, fraction }, id, time));
+};
+const minutesThere = (id: string) => server.get(id)!.locator.audioMs! / MINUTE;
+
+it('stays at its place in an older copy of an audiobook, and on the server', async () => {
+  const old = recording(['one', 10], ['two', 10]);
+  const copy = vi
+    .spyOn(phone.downloads, 'copy')
+    .mockReturnValue({ audio: old, files: [] } as never);
+  listenTo('here', old, 12);
+  // There is a longer first chapter now, and an introduction.
+  audio = recording(['preface', 2], ['one-again', 13], ['two', 10]);
+  trouble = 'offline';
+  connect();
+  await sync();
+  trouble = null;
+  await sync();
+  expect(server.get('here')!.locator).toEqual({ editionId: 'moby', audioMs: 17 * MINUTE });
+  expect(server.get('here')!.fraction).toBeCloseTo(17 / 25);
+
+  const add = (id: string, minute: number) => {
+    const b = { ...server.get('here')!, id, fraction: minute / 25 };
+    server.set(id, { ...b, locator: { editionId: 'moby', audioMs: minute * MINUTE } });
+  };
+  add('elsewhere', 20);
+  add('new chapter', 9);
+  asked = [];
+  await sync();
+  const inCopy = () =>
+    phone.bookmarks.all.map((b) => [b.id, msIn(old.tracks, b.locator)! / MINUTE]);
+  // (What isn't in the copy is at the start of it.)
+  expect(inCopy()).toEqual([
+    ['new chapter', 0],
+    ['here', 12],
+    ['elsewhere', 15],
+  ]);
+  expect(asked).toEqual(['all', 'audio']);
+
+  // A name goes with the place that it has there.
+  phone.bookmarks.save({ ...phone.bookmarks.all[2]!, name: 'Whale' });
+  await sync();
+  expect([server.get('elsewhere')!.name, minutesThere('elsewhere')]).toEqual(['Whale', 20]);
+  expect(inCopy()[2]).toEqual(['elsewhere', 15]);
+  copy.mockRestore();
+});
+
+it('is as far in the audiobook as it is now, also when only a later chapter changed', async () => {
+  audio = recording(['one', 10], ['two-again', 30]);
+  listenTo('a', recording(['one', 10], ['two', 10]), 5);
+  connect();
+  await sync();
+  expect([minutesThere('a'), server.get('a')!.fraction]).toEqual([5, 5 / 40]);
+});
+
+it('is where it was made when the audiobook is played from the server', async () => {
+  audio = recording(['one', 10], ['two', 10]);
+  listenTo('a', audio, 12);
+  connect();
+  await sync();
+  expect(server.get('a')!.locator).toEqual({ editionId: 'moby', audioMs: 12 * MINUTE });
+  expect(phone.bookmarks.all[0]!.locator).toEqual({ editionId: 'moby', audioMs: 12 * MINUTE });
+  // The audiobook can't be opened now: that is for the bookmark itself to hear.
+  audio = null;
+  listenTo('b', recording(['one', 10], ['two', 10]), 3);
+  await sync();
+  expect(minutesThere('b')).toBe(3);
 });
 
 it('is saved and named as on the web', () => {

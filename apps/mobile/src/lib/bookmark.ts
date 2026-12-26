@@ -2,8 +2,8 @@ import type { Bookmark, Locator } from '@carrel/client';
 
 import { percent } from './format';
 
-/** What the reader says of where it is, as far as a bookmark needs it. `page`: in a PDF. */
-interface PlaceOnPage {
+/** Where the reader or the player is, as far as a bookmark needs it. `page`: in a PDF. */
+export interface PlaceOnPage {
   locator: Omit<Locator, 'editionId'>;
   fraction: number;
   chapterLabel: string;

@@ -1,4 +1,4 @@
-import type { AudioResponse, Locator } from '@carrel/client';
+import { isRefused, type AudioResponse, type Locator } from '@carrel/client';
 
 /**
  * A place in an audiobook, by the file and the time in it. An audiobook can get another chapter, or a new
@@ -34,6 +34,22 @@ export function msIn(tracks: Tracks, place: AudioPlace): number | undefined {
   if (track) return track.startMs + inFile.ms;
   const before = tracks.find((t) => t.fileId === inFile.after);
   return before ? before.startMs + before.durationMs : 0;
+}
+
+/** The files that the server has for an audiobook now, asked for once. Null: it can't be opened there. */
+export function askOnce(ask: (editionId: string) => Promise<AudioResponse>) {
+  const asked = new Map<string, Promise<AudioResponse | null>>();
+  return (editionId: string) => {
+    const audio =
+      asked.get(editionId) ??
+      ask(editionId).catch((error: unknown) => {
+        if (isRefused(error)) return null;
+        asked.delete(editionId);
+        throw error;
+      });
+    asked.set(editionId, audio);
+    return audio;
+  };
 }
 
 /** The same by the times of this audio, and only with what the server knows. */

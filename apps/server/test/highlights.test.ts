@@ -101,6 +101,21 @@ it('saves a range once and keeps the two kinds of mark apart', async () => {
   expect(await items()).toEqual([first]);
 });
 
+it('removes NULs before saving and joining notes, including on retry', async () => {
+  const id = randomUUID();
+  const data = { ...body(), text: 'a\0b', before: 'c\0d', after: 'e\0f', note: 'g\0h' };
+  const first = await saved(id, data);
+  expect(first).toMatchObject({ text: 'ab', before: 'cd', after: 'ef', note: 'gh' });
+  expect(await saved(id, data)).toEqual(first);
+
+  const edit = { ...data, baseVersion: first.version, changeId: randomUUID(), note: 'i\0j' };
+  await saved(id, edit);
+  const concurrent = { ...edit, changeId: randomUUID(), note: 'k\0l' };
+  const joined = await saved(id, concurrent);
+  expect(joined.note).toBe('ij\n\n---\n\nkl');
+  expect(await saved(id, concurrent)).toEqual(joined);
+});
+
 it('accepts PDF areas at the page edge and rejects a place of the wrong format', async () => {
   const id = randomUUID();
   const data = {

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/oddrationale/carrel/compare/v0.29.0...v0.30.0) (2026-12-26)
+
+
+### New
+
+* **android:** Bookmarks in the reader, also without a connection ([#403](https://github.com/oddrationale/carrel/issues/403)) ([98fa4ea](https://github.com/oddrationale/carrel/commit/98fa4eadb444848ce6003cc2357f6d4d04849fca))
+
 ## [0.29.0](https://github.com/oddrationale/carrel/compare/v0.28.0...v0.29.0) (2026-12-25)
 
 

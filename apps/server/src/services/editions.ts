@@ -61,6 +61,7 @@ import type {
   StoredWasBook,
 } from '../db/schema.js';
 import { contentHashOf } from '../lib/hash.js';
+import { readPdfCover } from '../worker/parse.js';
 import {
   coverFromEdition,
   insertSegments,
@@ -680,6 +681,12 @@ export async function coverFromShown(ctx: PersonCtx, editionId: string): Promise
         and ${fillsBook(ctx, 'e')}`;
     if (!e?.file) return;
     const added = await withStoredFile(ctx, e.file, async (file) => {
+      if (e.format === 'pdf') {
+        const pdfPage = await readPdfCover(file);
+        return (
+          !!pdfPage && coverFromEdition(ctx, e.book_id, editionId, { ext: 'jpg', pdfPage }, e.kind)
+        );
+      }
       const { cover } = await parseUnit({
         kind: e.kind,
         format: e.format,

@@ -194,7 +194,7 @@ export const mergeWords = (
   into: SharedBook & { title: string },
   as: MergeAs,
 ) => ({
-  into: 'Keeps its title and cover.',
+  into: 'Keeps its title.',
   // (A workbook's shelves aren't the book's.)
   from: `Its files, places, cards${as === 'full' ? ', notes and shelves' : ' and notes'} move to the first book.`,
   text: [movedSharing([from], into), 'This can’t be undone.'].filter((t) => !!t),

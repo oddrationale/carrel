@@ -183,6 +183,37 @@ describe('moving books into another book', () => {
     expect(r.json.shelves).toEqual([{ id: shelf.id, name: 'Sport' }]);
   });
 
+  it('keeps a merged PDF page provisional and prefers later artwork', async () => {
+    const target = await add({ title: 'Course Notes', authors: ['Ada Prow'] });
+    const first = await add({
+      title: 'First Draft',
+      authors: ['Ada Prow'],
+      kind: 'ebook',
+      cover: true,
+    });
+    await ctx.sql`update books set cover_from = 'pdf_page' where id = ${first.id}::uuid`;
+    expect((await call('POST', `/books/${target.id}/merge`, { bookIds: [first.id] })).status).toBe(
+      200,
+    );
+    const source = () => ctx.sql`select cover_from from books where id = ${target.id}::uuid`;
+    expect(await source()).toMatchObject([{ cover_from: 'pdf_page' }]);
+
+    const real = await add({
+      title: 'Illustrated Notes',
+      authors: ['Ada Prow'],
+      kind: 'ebook',
+      cover: true,
+    });
+    expect((await call('POST', `/books/${target.id}/merge`, { bookIds: [real.id] })).status).toBe(
+      200,
+    );
+    expect(await source()).toMatchObject([{ cover_from: 'merged' }]);
+    const cover = await app.request(`/api/v1/books/${target.id}/cover`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(await cover.text()).toBe('cover of Illustrated Notes');
+  });
+
   it('moves nothing when one of them can’t move', async () => {
     const main = await add({ title: 'Row Well', authors: ['Ada Prow'] });
     const w1 = await add({ title: 'Lesson 1', authors: ['Ben Stern'], kind: 'ebook' });

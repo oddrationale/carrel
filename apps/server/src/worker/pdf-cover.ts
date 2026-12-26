@@ -9,7 +9,7 @@ export interface PdfCover {
 }
 
 /** Runs only in the one-file parser process. */
-export async function drawPdfCover(file: string): Promise<PdfCover> {
+export async function drawPdfCover(file: string): Promise<PdfCover | undefined> {
   // The renderer gets bytes and local font resources only, and cannot fetch via PDF.js.
   globalThis.fetch = async () => {
     throw new Error('PDF cover rendering cannot fetch.');
@@ -34,8 +34,7 @@ export async function drawPdfCover(file: string): Promise<PdfCover> {
     const pdf = await task.promise;
     const page = await pdf.getPage(1);
     const { width, height } = page.getViewport({ scale: 1 });
-    if (!Number.isFinite(width + height) || width <= 0 || height <= 0)
-      throw new Error('The first page has no usable size.');
+    if (!Number.isFinite(width + height) || width <= 0 || height <= 0) return undefined;
     const viewport = page.getViewport({ scale: 900 / Math.max(width, height) });
     const factory = pdf.canvasFactory as {
       create(
@@ -56,8 +55,7 @@ export async function drawPdfCover(file: string): Promise<PdfCover> {
     const { canvas, context } = factory.create(w, h);
     await page.render({ canvas, viewport, annotationMode: pdfjs.AnnotationMode.DISABLE }).promise;
     // PDF.js can skip an image it could not decode. A wholly white result is of no use as a cover.
-    if (!context.getImageData(0, 0, w, h).data.some((channel) => channel < 255))
-      throw new Error('The first page is blank.');
+    if (!context.getImageData(0, 0, w, h).data.some((channel) => channel < 255)) return undefined;
     const scale = Math.min(1, 320 / w);
     const smallW = Math.ceil(w * scale);
     const smallH = Math.ceil(h * scale);
@@ -68,6 +66,10 @@ export async function drawPdfCover(file: string): Promise<PdfCover> {
       small: small.canvas.toBuffer('image/jpeg'),
       aspect: w / h,
     };
+  } catch (e) {
+    if (e instanceof pdfjs.InvalidPDFException || e instanceof pdfjs.PasswordException)
+      return undefined;
+    throw e;
   } finally {
     await task.destroy();
   }

@@ -7,6 +7,7 @@
  * most books, so when one has ended the next is started, to wait for its book.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,8 @@ import type { PdfText, PdfTextProblem } from './pdf-text.js';
 import { TooBigError, type ZipLimits } from './zip.js';
 
 export { TooBigError };
+
+class PdfFileTooLarge extends TooBigError {}
 
 const MB = 1024 * 1024;
 
@@ -45,7 +48,7 @@ interface Results {
   epub: EpubResult;
   structure: Map<string, ParagraphsDetail>;
   pdf: PdfMeta;
-  pdfCover: PdfCover;
+  pdfCover: PdfCover | undefined;
   pdfText: PdfText | { problem: PdfTextProblem };
 }
 export type ParseKind = keyof Results;
@@ -73,18 +76,18 @@ function start(memoryMb: number, drawing = false): ChildProcessWithoutNullStream
     CHILD,
     ...(drawing ? ['--pdf-cover'] : []),
   ];
-  // Linux enforces an address-space ceiling even between RSS samples. The room above the
-  // resident-memory limit is for the virtual ranges V8 and the native renderer reserve.
-  const child =
-    drawing && process.platform === 'linux'
-      ? spawn('/bin/sh', [
-          '-c',
-          'ulimit -c 0 && ulimit -v 3145728 && MALLOC_ARENA_MAX=2 RAYON_NUM_THREADS=2 exec "$@"',
-          'pdf-cover',
-          process.execPath,
-          ...args,
-        ])
-      : spawn(process.execPath, args);
+  // Linux also enforces an address-space limit between RSS samples when prlimit is available.
+  const prlimit = drawing && process.platform === 'linux' && existsSync('/usr/bin/prlimit');
+  const options = drawing
+    ? { env: { ...process.env, MALLOC_ARENA_MAX: '2', RAYON_NUM_THREADS: '2' } }
+    : undefined;
+  const child = prlimit
+    ? spawn(
+        '/usr/bin/prlimit',
+        ['--core=0', '--as=3221225472', '--', process.execPath, ...args],
+        options,
+      )
+    : spawn(process.execPath, args, options);
   // (What goes wrong is seen when it's given a book. These are so that it doesn't end this process.)
   child.on('error', () => {});
   child.stdin.on('error', () => {});
@@ -236,7 +239,7 @@ export async function parseFile<K extends ParseKind>(
   limits: ParseLimits = PARSE_LIMITS,
 ): Promise<Results[K]> {
   if (kind.startsWith('pdf') && (await stat(file)).size > limits.pdf)
-    throw new TooBigError('The PDF is too big to read.');
+    throw new PdfFileTooLarge('The PDF is too big to read.');
   const turn = last.then(() => run(kind, file, limits));
   last = turn.catch(() => {});
   const reply = await turn;
@@ -252,8 +255,18 @@ export const PDF_COVER_LIMITS: ParseLimits = {
   pdf: 100 * MB,
 };
 
+/** Undefined only for a file that can't supply a cover. Storage can retry a thrown read error. */
+export async function readPdfCover(file: string): Promise<PdfCover | undefined> {
+  try {
+    return await parseFile('pdfCover', file, PDF_COVER_LIMITS);
+  } catch (e) {
+    if (e instanceof PdfFileTooLarge) return undefined;
+    throw e;
+  }
+}
+
 export async function tryPdfCover(file: string): Promise<PdfCover | undefined> {
-  return parseFile('pdfCover', file, PDF_COVER_LIMITS).catch(() => undefined);
+  return readPdfCover(file).catch(() => undefined);
 }
 
 /** Why an ebook wasn't added, for the person who added it. */

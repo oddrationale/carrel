@@ -3,14 +3,23 @@
  * kind of file, the same file again, an audiobook joining its ebook, and large work done by a job.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { PDF_COVER_LIMITS } from '../src/worker/parse.js';
+import { PDF_COVER_LIMITS, readPdfCover } from '../src/worker/parse.js';
 import { fillPdfCovers } from '../src/worker/pdf-cover-fill.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
+import { withStoredFile } from '../src/services/storage.js';
 import { uploadDirOf } from '../src/services/uploads.js';
 import { asOther, asOwner, ctx, reset, startWorld, stopWorld } from './access-world.js';
 import { epub } from './make-epub.js';
@@ -214,6 +223,7 @@ describe.each([
     PDF_COVER_LIMITS.ms = 1;
     try {
       missing = (await add(['missing.pdf', await pdf('Cover To Fill')])).book.id;
+      await fillPdfCovers(system(ctx));
       damaged = (await add(['damaged.pdf', Buffer.from('%PDF-1.7\nmissing pages')])).book.id;
     } finally {
       PDF_COVER_LIMITS.ms = original;
@@ -231,6 +241,43 @@ describe.each([
     expect(first[0]?.value[file!.id]).toBe(true);
     await fillPdfCovers(system(ctx));
     expect(await failures()).toEqual(first);
+  });
+
+  it('reopens a PDF at its new path if it moves before the cover is drawn', async () => {
+    const { book } = await add(['moving.pdf', await pdf('Moving Cover')]);
+    const [file] = await ctx.sql`
+      select f.id from files f join editions e on e.id = f.edition_id where e.book_id = ${book.id}::uuid`;
+    let moved = false;
+    const cover = await withStoredFile(system(ctx), file!.id, async (at) => {
+      if (!moved) {
+        moved = true;
+        renameSync(at, path.join(path.dirname(at), 'moved.pdf'));
+        await ctx.sql`update files set rel_path = 'moved.pdf' where id = ${file!.id}::uuid`;
+      }
+      return readPdfCover(at);
+    });
+    expect(cover?.aspect).toBeCloseTo(2 / 3);
+  });
+
+  it('retries a timed-out draw only a few times', async () => {
+    const original = PDF_COVER_LIMITS.ms;
+    PDF_COVER_LIMITS.ms = 1;
+    try {
+      const { book } = await add(['slow.pdf', await pdf('Slow Cover')]);
+      const [file] = await ctx.sql`
+        select f.id from files f join editions e on e.id = f.edition_id where e.book_id = ${book.id}::uuid`;
+      for (const attempts of [1, 2, 3]) {
+        await fillPdfCovers(system(ctx));
+        const [failure] = await ctx.sql`
+          select value->${file!.id}::text as count from settings where key = 'pdfsWithoutCover'`;
+        expect(failure?.count).toBe(attempts);
+      }
+      PDF_COVER_LIMITS.ms = original;
+      await fillPdfCovers(system(ctx));
+      expect(await coverOf(book.id)).toMatchObject({ cover_path: null });
+    } finally {
+      PDF_COVER_LIMITS.ms = original;
+    }
   });
 
   it('an audiobook in one M4B', async () => {

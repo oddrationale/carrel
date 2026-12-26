@@ -236,23 +236,29 @@ async function mergeOne(
   ))
     await bring(rel);
 
-  // Bring the cover along when the target has none. (Not one that would show others what is kept from them: files that
-  // are hidden from them don't fill a book.)
+  // Artwork can replace a drawn page, provided it doesn't reveal a hidden edition.
   const [quiet] = await tx`
     select 1 from editions e where e.id = any(${ids}::uuid[]) and ${followsBook(ctx, 'e')}
     having count(*) > 0 and count(*) filter (where ${fillsBook(ctx, 'e')}) = 0`;
-  if (
-    !keptBack &&
-    !quiet &&
-    !into.cover_path &&
-    from.cover_path &&
-    (await bring(from.cover_path))
-  ) {
-    if (from.cover_sm_path && from.cover_sm_path !== from.cover_path)
-      await bring(from.cover_sm_path);
-    await tx`update books set cover_path = ${from.cover_path}, cover_sm_path = ${from.cover_sm_path},
-          cover_aspect = ${from.cover_aspect}, cover_from = 'merged'
+  const replacesPage = into.cover_from === 'pdf_page' && from.cover_from !== 'pdf_page';
+  if (!keptBack && !quiet && (!into.cover_path || replacesPage) && from.cover_path) {
+    // Copy to fresh paths so rolling back a merge can't overwrite the target's cover.
+    const lg = await bring(
+      from.cover_path,
+      replacesPage ? `cover-${fromBookId}.jpg` : from.cover_path,
+    );
+    if (lg) {
+      const small = from.cover_sm_path;
+      const sm =
+        small && small !== from.cover_path
+          ? await bring(small, replacesPage ? `cover-${fromBookId}-sm.jpg` : small)
+          : lg;
+      await tx`update books set cover_path = ${lg}, cover_sm_path = ${sm ?? lg},
+          cover_aspect = ${from.cover_aspect}, cover_from = ${from.cover_from === 'pdf_page' ? 'pdf_page' : 'merged'}
         where id = ${intoBookId}::uuid`;
+      for (const rel of new Set([into.cover_path, into.cover_sm_path]))
+        if (rel) moves.drop(absInLibrary(ctx.config.libraryDir, path.join(into.folder, rel)));
+    }
   }
   if (keptBack)
     await tx`update editions e set hidden_at = coalesce(e.hidden_at, now())

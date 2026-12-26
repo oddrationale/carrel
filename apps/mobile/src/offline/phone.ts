@@ -131,7 +131,12 @@ export function openPhone({
   knowDownloads();
   const isClosed = () => access.closed;
   const own = ownDb(access.disk, userId ?? '');
-  const study = createStudy({ own, clock, isClosed });
+  const study = createStudy({
+    own,
+    clock,
+    isClosed,
+    isAway: () => catalog.reachable === false,
+  });
   const bookmarks = createBookmarks({
     own,
     person: userId ?? '',

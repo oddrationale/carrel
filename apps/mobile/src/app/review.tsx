@@ -37,15 +37,20 @@ export default function ReviewScreen() {
   const snack = useSnackbar();
   const invalidate = useInvalidateStudy();
   const [editing, setEditing] = useState(false);
+  // From the cards on this phone, with and without a connection. Until it has them, the server is asked.
+  const [round] = useState(() => phone.study.begin());
   const options = {
-    client,
+    client: phone.study.over(client),
     clock: phone.clock,
     newId: () => uuid.v4(),
     userId: session?.user.id ?? '',
     store: unsureAnswer,
     deckId,
     say: snack.show,
-    onLeft: () => void invalidate(),
+    onLeft: () => {
+      round.end();
+      void invalidate();
+    },
   };
   const using = useRef(options);
   useEffect(() => void Object.assign(using.current, options));
@@ -54,9 +59,9 @@ export default function ReviewScreen() {
   const { phase, item, revealed, busy, reviewed, book } = now;
   const words = reviewWords(now);
   useEffect(() => {
-    void review.load();
+    void round.ready.then(review.load);
     return review.leave;
-  }, [review]);
+  }, [review, round]);
 
   return (
     <View className="flex-1 bg-bg" style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}>
@@ -184,7 +189,8 @@ export default function ReviewScreen() {
                   label={`Keep reading ${book.title}`}
                   onPress={async () => {
                     try {
-                      const b = await client.book(book.id);
+                      const here = phone.downloads.book(book.id);
+                      const b = here ? phone.withPlaces(here) : await client.book(book.id);
                       router.back();
                       if (!openReader(b))
                         router.push({ pathname: '/book/[id]', params: { id: b.id } });
@@ -207,6 +213,7 @@ export default function ReviewScreen() {
           onClose={() => setEditing(false)}
           onSaved={(card) => {
             setEditing(false);
+            phone.study.edited(card.id, card);
             review.edited(card);
             snack.show(card.suspended ? 'Card suspended.' : 'Card saved.');
           }}
@@ -214,11 +221,13 @@ export default function ReviewScreen() {
             setEditing(false);
             try {
               await client.deleteCard(card.id);
+              phone.study.edited(card.id, null);
               review.edited(null);
               snack.show('Card deleted.', {
                 action: 'Undo',
                 onAction: async () => {
                   await undeleteCard(client, card).catch((e: unknown) => snack.show(messageOf(e)));
+                  phone.study.edited(card.id, undefined);
                   review.edited(null);
                 },
               });

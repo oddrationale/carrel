@@ -386,6 +386,7 @@ export interface EditionRef {
   id: string;
   book_id: string;
   kind: 'ebook' | 'audiobook';
+  format: (typeof editions.$inferSelect)['format'];
   folder: string;
   version: number;
   provenance: StoredProvenance | null;
@@ -395,7 +396,7 @@ export interface EditionRef {
 
 async function editionRef(ctx: Ctx, id: string, where: Condition) {
   const [e] = await ctx.sql<(EditionRef & { own: boolean })[]>`
-    select e.id, e.book_id, e.kind, b.folder, e.version, e.provenance, e.chapters, e.duration_ms,
+    select e.id, e.book_id, e.kind, e.format, b.folder, e.version, e.provenance, e.chapters, e.duration_ms,
       ${ownEdition(ctx, 'e', 'b')} as own
     from editions e join books b on b.id = e.book_id where e.id = ${id}::uuid and ${where}`;
   if (!e) throw notFound('Edition not found.');

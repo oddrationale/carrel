@@ -1,3 +1,4 @@
+import type { HighlightLocator } from '@carrel/shared';
 import type { EditionExtent } from '@carrel/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import {
@@ -646,7 +647,15 @@ export const progress = pgTable(
   ],
 );
 
-/** A person's own bookmarks, including the markers left by deleting them. */
+/** The versions and accepted change IDs of a highlight. */
+export interface HighlightSync {
+  version: number;
+  noteVersion: number;
+  colorAt: number | null;
+  changes: string[];
+}
+
+/** A person's bookmarks and highlights, including their deletion markers. */
 export const marks = pgTable(
   'marks',
   {
@@ -658,10 +667,16 @@ export const marks = pgTable(
       .notNull()
       .references(() => editions.id, { onDelete: 'cascade' }),
     kind: text('kind').notNull().default('bookmark'),
-    locator: jsonb('locator').$type<StoredLocator>().notNull(),
+    locator: jsonb('locator').$type<StoredLocator | HighlightLocator>().notNull(),
     fraction: doublePrecision('fraction').notNull(),
     label: text('label').notNull(),
     name: text('name'),
+    text: text('text'),
+    before: text('before'),
+    after: text('after'),
+    color: text('color'),
+    note: text('note'),
+    highlightSync: jsonb('highlight_sync').$type<HighlightSync>(),
     createdAt: ts('created_at').notNull(),
     changedAt: ts('changed_at').notNull(),
     // Recognize a retry even if the saved time was capped at the server's now.

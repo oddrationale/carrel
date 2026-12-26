@@ -10,6 +10,9 @@ import {
   BookmarkList,
   BookmarkPerson,
   PutBookmarkRequest,
+  Highlight,
+  HighlightList,
+  PutHighlightRequest,
   BookLettersQuery,
   BookLettersResponse,
   BooksQuery,
@@ -105,7 +108,13 @@ import {
   resolveNeedsLook,
 } from '../services/catalog.js';
 import { libraryCatalog } from '../services/library-catalog.js';
-import { deleteBookmark, listBookmarks, putBookmark } from '../services/bookmarks.js';
+import {
+  deleteMark,
+  listBookmarks,
+  listHighlights,
+  putBookmark,
+  putHighlight,
+} from '../services/marks.js';
 import { getProgress, putProgress } from '../services/progress.js';
 import { audioManifest, workFile } from '../services/work-file.js';
 import { trashBook } from '../services/trash.js';
@@ -437,61 +446,73 @@ export function apiRoutes() {
     run: (ctx, { param, json }) => putProgress(ctx, param.editionId, json),
   });
 
-  // ---------------------------------------------------------------- Bookmarks
-  r.openapi(
-    route(READ, {
-      method: 'get',
-      path: '/bookmarks',
-      operationId: 'listBookmarks',
-      summary: 'Get your bookmarks in editions in the library',
-      'x-carrel': { effect: 'read', idempotent: true },
-      tags: ['bookmarks'],
-      responses: {
-        200: json(BookmarkList),
-        304: { description: 'Nothing changed' },
-        401: errors[401],
+  // ---------------------------------------------------------------- Marks
+  for (const [kind, title, item, list, input, read] of [
+    ['bookmark', 'Bookmark', Bookmark, BookmarkList, PutBookmarkRequest, listBookmarks],
+    ['highlight', 'Highlight', Highlight, HighlightList, PutHighlightRequest, listHighlights],
+  ] as const) {
+    const path = `/${kind}s` as const;
+    r.openapi(
+      route(READ, {
+        method: 'get',
+        path,
+        operationId: `list${title}s`,
+        summary: `Get your ${kind}s in editions in the library`,
+        'x-carrel': { effect: 'read', idempotent: true },
+        tags: [`${kind}s`],
+        responses: {
+          200: json(list),
+          304: { description: 'Nothing changed' },
+          401: errors[401],
+        },
+      }),
+      async (c) => {
+        const answer = await read(ctxOf(c));
+        return hadBefore(c, answer) ? c.body(null, 304) : c.json(answer, 200);
       },
-    }),
-    async (c) => {
-      const list = await listBookmarks(ctxOf(c));
-      return hadBefore(c, list) ? c.body(null, 304) : c.json(list, 200);
-    },
-  );
-  thin(r, IN_APP, 'put /bookmarks/{id}', {
-    operationId: 'saveBookmark',
-    summary: 'Add a bookmark or change its name',
-    'x-carrel': { effect: 'change', idempotent: true },
-    tags: ['bookmarks'],
-    request: { params: IdParam, ...bodyOf(PutBookmarkRequest) },
-    responses: {
-      200: json(Bookmark),
-      ...errors,
-      409: json(ApiErrorBody, 'The bookmark is someone else’s (`other_person`)'),
-      410: json(ApiErrorBody, 'Bookmark deleted (`deleted`)'),
-    },
-    run: (ctx, { param, json }) => putBookmark(ctx, param.id, json),
-  });
-  r.openapi(
-    route(IN_APP, {
-      method: 'delete',
-      path: '/bookmarks/{id}',
-      operationId: 'deleteBookmark',
-      summary: 'Delete your bookmark',
-      'x-carrel': { effect: 'delete', idempotent: true },
-      tags: ['bookmarks'],
-      request: { params: IdParam, query: BookmarkPerson },
+    );
+    thin(r, IN_APP, `put ${path}/{id}`, {
+      operationId: `save${title}`,
+      summary: kind === 'bookmark' ? 'Add a bookmark or change its name' : 'Save a highlight',
+      'x-carrel': { effect: 'change', idempotent: true },
+      tags: [`${kind}s`],
+      request: { params: IdParam, ...bodyOf(input) },
       responses: {
-        204: { description: 'Bookmark absent or deleted' },
-        400: errors[400],
-        401: errors[401],
-        409: json(ApiErrorBody, 'The bookmark is someone else’s (`other_person`)'),
+        200: json(item),
+        ...errors,
+        409: json(
+          ApiErrorBody,
+          kind === 'bookmark'
+            ? 'The bookmark is someone else’s (`other_person`)'
+            : 'Wrong account (`other_person`) or highlight version (`highlight_version`)',
+        ),
+        410: json(ApiErrorBody, `${title} deleted (\`deleted\`)`),
       },
-    }),
-    async (c) => {
-      await deleteBookmark(ctxOf(c), c.req.valid('param').id, c.req.valid('query').userId);
-      return c.body(null, 204);
-    },
-  );
+      run: (ctx, { param, json }) =>
+        'changeId' in json ? putHighlight(ctx, param.id, json) : putBookmark(ctx, param.id, json),
+    });
+    r.openapi(
+      route(IN_APP, {
+        method: 'delete',
+        path: `${path}/{id}`,
+        operationId: `delete${title}`,
+        summary: `Delete your ${kind}`,
+        'x-carrel': { effect: 'delete', idempotent: true },
+        tags: [`${kind}s`],
+        request: { params: IdParam, query: BookmarkPerson },
+        responses: {
+          204: { description: `${title} absent or deleted` },
+          400: errors[400],
+          401: errors[401],
+          409: json(ApiErrorBody, `The ${kind} is someone else’s (\`other_person\`)`),
+        },
+      }),
+      async (c) => {
+        await deleteMark(ctxOf(c), kind, c.req.valid('param').id, c.req.valid('query').userId);
+        return c.body(null, 204);
+      },
+    );
+  }
 
   // ---------------------------------------------------------------- Search
   r.openapi(

@@ -11,10 +11,12 @@ import { z } from 'zod';
 import { connectedAgent, type ConnectedAgent } from '../../api/auth.js';
 import type { AppEnv } from '../../api/common.js';
 import { apiRoutes } from '../../api/routes.js';
+import type { Highlight, Progress } from '@carrel/shared';
+import { getProgress } from '../../services/progress.js';
 import { badRequest } from '../../lib/http.js';
 
 import { mustNotHave, readTool, toolNeeds, type ToolEnv } from '../env.js';
-import { inQuotes, moreFrom, quoted } from '../format.js';
+import { inQuotes, moreFrom, percent, quoted } from '../format.js';
 import { wholeInQuotes } from '../../lib/names.js';
 import { idOf } from '../ids.js';
 import { countMissed, countRun, generalWords, wordsOf } from '../../services/agent-reads.js';
@@ -211,8 +213,16 @@ async function run(
   const some = o.pages ? all : all.slice(offset, offset + AT_ONCE);
   const lines: string[] = [];
   let size = 0;
+  const places = new Map<string, Progress | null>();
   for (const item of some) {
-    const line = `- ${partsOf(item as object, o.shows, 'items').join(' · ')}`;
+    const parts = partsOf(item as object, o.shows, 'items');
+    if (name === 'listHighlights') {
+      const { editionId } = item as Highlight;
+      if (!places.has(editionId)) places.set(editionId, await getProgress(env.ctx, editionId));
+      const place = places.get(editionId);
+      parts.push(place ? `reading place: ${percent(place.fraction)}` : 'no saved reading place');
+    }
+    const line = `- ${parts.join(' · ')}`;
     if (lines.length && size + line.length > MOST) break;
     size += line.length;
     lines.push(line);

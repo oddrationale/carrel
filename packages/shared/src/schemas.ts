@@ -1203,20 +1203,22 @@ const HighlightArea = z
     width: z.number().gt(0).max(1),
     height: z.number().gt(0).max(1),
   })
-  .refine(({ x, y, width, height }) => x + width <= 1 && y + height <= 1, {
-    message: 'Keep the highlight area inside the page.',
-  });
+  .refine(
+    ({ x, y, width, height }) =>
+      x + width <= 1 + Number.EPSILON && y + height <= 1 + Number.EPSILON,
+    {
+      message: 'Keep the highlight area inside the page.',
+    },
+  );
+
+// Commas inside assertions or escaped with ^ are literal.
+const cfiAssertion = String.raw`\[(?:\^.|[^\]^])*\]`;
+const cfiPath = String.raw`(?:/\d+(?:${cfiAssertion})?!?)+`;
+const cfiEnd = String.raw`(?:${cfiPath})?(?::\d+(?:${cfiAssertion})?)?`;
+const cfiRange = new RegExp(String.raw`^epubcfi\(${cfiPath},${cfiEnd},${cfiEnd}\)$`);
 
 export const HighlightLocator = z.union([
-  z.strictObject({
-    // A range has three parts. Commas inside assertions or escaped with ^ are literal.
-    cfi: z
-      .string()
-      .max(10_000)
-      .regex(
-        /^epubcfi\((?:\^.|\[(?:\^.|[^\]\^])*\]|[^,\[\]\^])+,(?:\^.|\[(?:\^.|[^\]\^])*\]|[^,\[\]\^])+,(?:\^.|\[(?:\^.|[^\]\^])*\]|[^,\[\]\^])+\)$/,
-      ),
-  }),
+  z.strictObject({ cfi: z.string().max(10_000).regex(cfiRange) }),
   z.strictObject({
     page: z.number().int().min(1).max(1_000_000),
     areas: z.array(HighlightArea).min(1).max(500),

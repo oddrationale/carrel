@@ -97,6 +97,15 @@ it('accepts the same add twice and only changes the name on a newer write', asyn
   expect(await items()).toEqual([renamed]);
 });
 
+it('removes NULs from a bookmark name on creation and rename', async () => {
+  const id = randomUUID();
+  expect((await saved(id, { ...body(), name: 'a\0b' })).name).toBe('ab');
+  const edit = { ...body(), changedAt: renamedAt, name: 'c\0d' };
+  const renamed = await saved(id, edit);
+  expect(renamed.name).toBe('cd');
+  expect(await saved(id, edit)).toEqual(renamed);
+});
+
 it('caps a fast clock, recognizes its retry and still accepts the next real change', async () => {
   const id = randomUUID();
   const data = { ...body(), name: 'Fast clock', changedAt: '2099-01-01T00:00:00.000Z' };

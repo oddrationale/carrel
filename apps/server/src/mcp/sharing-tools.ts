@@ -122,7 +122,7 @@ export function registerSharingTools(env: ToolEnv) {
       title: 'Share or stop sharing',
       description:
         'Change who on this server sees the user’s books, or one file, summary or notes on a shared book. ' +
-        'Sharing books: everyone can read, listen to and download them. The user’s cards, places and notes stay private, except summaries and notes they shared one by one, which the question lists. ' +
+        'Sharing books: everyone can read, listen to and download them. The user’s highlights, cards, places and notes stay private, except summaries and notes they shared one by one, which the question lists. ' +
         'Stopping: only the user sees them. Others keep what they added, in books of their own. Read-along between their files and the user’s is deleted, and sharing again doesn’t bring it back. ' +
         'A file on a book the user shares, added by the user or by someone else: everyone sees it, or only the user and the person who added it. At least one of the user’s own files must stay open to others. ' +
         'A file the user added to someone else’s book: everyone who sees the book, or only the user. ' +

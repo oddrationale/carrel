@@ -186,9 +186,19 @@ async function putMark(
 }
 
 export const putBookmark = async (ctx: PersonCtx, id: string, req: PutBookmarkRequest) =>
-  bookmarkOf(await putMark(ctx, 'bookmark', id, req));
+  bookmarkOf(
+    await putMark(ctx, 'bookmark', id, { ...req, name: req.name?.replaceAll('\0', '') ?? null }),
+  );
 export const putHighlight = async (ctx: PersonCtx, id: string, req: PutHighlightRequest) =>
-  highlightOf(await putMark(ctx, 'highlight', id, req));
+  highlightOf(
+    await putMark(ctx, 'highlight', id, {
+      ...req,
+      text: req.text?.replaceAll('\0', '') ?? req.text,
+      before: req.before?.replaceAll('\0', '') ?? req.before,
+      after: req.after?.replaceAll('\0', '') ?? req.after,
+      note: req.note?.replaceAll('\0', '') ?? req.note,
+    }),
+  );
 
 export async function deleteMark(ctx: PersonCtx, kind: Kind, id: string, userId: string) {
   checkPerson(ctx, kind, userId);

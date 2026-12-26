@@ -13,7 +13,7 @@ export function oneAtATime(run: () => Promise<void>, isClosed: () => boolean) {
   const go = async (): Promise<void> => {
     again = true;
     running ??= (async () => {
-      null; // (So that `running` is set when it asks for more itself.)
+      await Promise.resolve(); // (So that `running` is set when it asks for more itself.)
       while (again && !isClosed()) {
         again = false;
         clearTimeout(later);

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.35.0](https://github.com/oddrationale/carrel/compare/v0.34.0...v0.35.0) (2026-12-26)
+
+
+### New
+
+* Highlight text and write notes in EPUB books on the web ([#422](https://github.com/oddrationale/carrel/issues/422)) ([0266b84](https://github.com/oddrationale/carrel/commit/0266b84a7bb58d5b8138a76b363b3136db020f67))
+
+
+### Fixed
+
+* Highlights and bookmarks with unusual characters are saved ([#425](https://github.com/oddrationale/carrel/issues/425)) ([fda99bb](https://github.com/oddrationale/carrel/commit/fda99bb4533d9ea65220c3e5da00aeb55c927fe4))
+
 ## [0.34.0](https://github.com/oddrationale/carrel/compare/v0.33.1...v0.34.0) (2026-12-26)
 
 

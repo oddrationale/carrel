@@ -12,6 +12,8 @@ const VERSIONS = [
   'create table bookmarks (id text primary key, body text not null, waits text)',
   // One row at most: the server's last answer with all flashcards (study.ts).
   'create table cards (body text not null)',
+  // Answers to cards that aren't in that copy. `waits`: null when the server has it. 'answer' or 'undo': to be sent.
+  'create table answers (id text primary key, body text not null, waits text)',
 ];
 
 function transaction(db: Db, act: () => void) {

@@ -110,6 +110,8 @@ async function appAfter(events: Event[], when: Answer) {
         deleteBookmark: () => Promise.reject(new Error('Not asked')),
         audio: () => Promise.reject(new Error('Not asked')),
         studyCards: () => Promise.reject(new Error('Not asked')),
+        review: () => Promise.reject(new Error('Not asked')),
+        undoReview: () => Promise.reject(new Error('Not asked')),
       },
       url: 'http://carrel.test',
       remote: { book: () => Promise.reject(new Error('Not asked')) } as never,

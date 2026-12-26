@@ -1,4 +1,4 @@
-import type { Bookmark } from '@carrel/client';
+import type { Bookmark, HighlightDraft } from '@carrel/client';
 import { uuid } from 'expo';
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { FlatList, Pressable, useWindowDimensions, View } from 'react-native';
@@ -7,9 +7,10 @@ import { newBookmark, whereIs, type PlaceOnPage } from '@/lib/bookmark';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
-import { Button, IconButton } from './Button';
+import { IconButton } from './Button';
+import { HighlightList } from './Highlights';
+import { MarkSheet, useKeep } from './MarkSheet';
 import { Segmented } from './Segmented';
-import { Sheet } from './Sheet';
 import { Text } from './Text';
 import { TextField } from './TextField';
 
@@ -20,25 +21,11 @@ export function useBookmarks(editionId: string): Bookmark[] {
   return useMemo(() => all.filter((b) => b.editionId === editionId), [all, editionId]);
 }
 
-/** Runs a change of a bookmark. Returns whether the phone could keep it, and says so if not. */
-function useKeepBookmark() {
-  const snack = useSnackbar();
-  return (change: () => void): boolean => {
-    try {
-      change();
-      return true;
-    } catch {
-      snack.show('Can’t save the bookmark: this phone is full. Free up some space.');
-      return false;
-    }
-  };
-}
-
 /** Adds one, and offers to name it. */
 export function useAddBookmark(editionId: string, onName: (id: string) => void) {
   const { phone } = useSession();
   const snack = useSnackbar();
-  const keep = useKeepBookmark();
+  const keep = useKeep('bookmark');
   return (place: PlaceOnPage) => {
     const id = uuid.v4();
     const bookmark = newBookmark(editionId, place, id, phone.clock.now().at);
@@ -55,13 +42,25 @@ interface ListProps {
   onEdit: (bookmark: Bookmark) => void;
 }
 
-/** What is in the book (`children`) and the bookmarks beside it, for the readers and the player. */
+interface HighlightTab {
+  list: readonly HighlightDraft[];
+  onPick: (highlight: HighlightDraft) => void;
+  onEdit: (highlight: HighlightDraft) => void;
+}
+
+/** What is in the book (`children`), and the bookmarks and highlights beside it, for the readers and the player. */
 export function ContentsTabs({
   label,
+  highlights,
   children,
   ...list
-}: ListProps & { label: string; children: ReactNode }) {
-  const [tab, setTab] = useState<'contents' | 'bookmarks'>('contents');
+}: ListProps & {
+  label: string;
+  /** Only where there can be any. */
+  highlights?: HighlightTab;
+  children: ReactNode;
+}) {
+  const [tab, setTab] = useState<'contents' | 'bookmarks' | 'highlights'>('contents');
   return (
     <>
       <Segmented
@@ -72,9 +71,24 @@ export function ContentsTabs({
         items={[
           { value: 'contents', label },
           { value: 'bookmarks', label: 'Bookmarks', count: list.bookmarks.length },
+          ...(highlights
+            ? [
+                {
+                  value: 'highlights' as const,
+                  label: 'Highlights',
+                  count: highlights.list.length,
+                },
+              ]
+            : []),
         ]}
       />
-      {tab === 'contents' ? children : <BookmarkList {...list} />}
+      {tab === 'bookmarks' ? (
+        <BookmarkList {...list} />
+      ) : tab === 'highlights' && highlights ? (
+        <HighlightList {...highlights} />
+      ) : (
+        children
+      )}
     </>
   );
 }
@@ -129,7 +143,7 @@ export function BookmarkSheet({
   onClose: () => void;
 }) {
   const { bookmarks } = useSession().phone;
-  const keep = useKeepBookmark();
+  const keep = useKeep('bookmark');
   const [name, setName] = useState('');
   const id = bookmark?.id;
   useEffect(() => {
@@ -148,22 +162,13 @@ export function BookmarkSheet({
     keep(() => bookmarks.remove(bookmark.id));
   };
   return (
-    <Sheet
+    <MarkSheet
       visible={visible}
-      onClose={onClose}
       title="Bookmark"
       note={where(bookmark).join(' · ')}
-      closeButton={false}
-      footer={
-        // (With large text they need two lines.)
-        <View className="flex-1 flex-row flex-wrap items-center justify-end gap-3">
-          <View className="mr-auto">
-            <Button variant="danger" icon="trash" label="Delete" onPress={remove} />
-          </View>
-          <Button label="Cancel" onPress={onClose} />
-          <Button label="Save" variant="primary" onPress={save} />
-        </View>
-      }
+      onClose={onClose}
+      onSave={save}
+      onDelete={remove}
     >
       <View className="px-6">
         <TextField
@@ -176,6 +181,6 @@ export function BookmarkSheet({
           returnKeyType="done"
         />
       </View>
-    </Sheet>
+    </MarkSheet>
   );
 }

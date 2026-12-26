@@ -2,10 +2,12 @@ import {
   followReading,
   isFromReader,
   readerLink,
+  type HighlightDraft,
   type Locator,
   type Moment,
   type Progress,
 } from '@carrel/client';
+import type { SelectionEvent } from '@carrel/reader';
 import { dark, light, type Palette } from '@carrel/ui-tokens';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -37,6 +39,7 @@ import { setRate } from '@/audio/nowPlaying';
 import { useBook, useProgress, useQueryKey, useSearch } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { BookmarkSheet, ContentsTabs, useAddBookmark, useBookmarks } from '@/components/Bookmarks';
+import { HighlightSheet, SelectionBar, useHighlights } from '@/components/Highlights';
 import { Icon } from '@/components/Icon';
 import {
   DarkenPictures,
@@ -59,7 +62,7 @@ import {
   type PhoneReader,
 } from '@/offline/reader-page';
 import { ReadAlongBar } from '@/readalong/ReadAlongBar';
-import { useReadAlong, type ReaderPlace } from '@/readalong/useReadAlong';
+import { useReadAlong } from '@/readalong/useReadAlong';
 import { deviceName, useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -201,15 +204,23 @@ export default function ReaderScreen() {
   const [error, setError] = useState<string | null>(null);
   /** What can be done about the error. */
   const [remedy, setRemedy] = useState<null | 'download' | 'again'>(null);
-  const [sheet, setSheet] = useState<null | 'chapters' | 'bookmark' | 'text' | 'search' | 'speed'>(
-    null,
-  );
+  const [sheet, setSheet] = useState<
+    null | 'chapters' | 'bookmark' | 'highlight' | 'text' | 'search' | 'speed'
+  >(null);
   const bookmarks = useBookmarks(editionId);
   /** The ones that are on the page, as the reader says. */
   const [here, setHere] = useState<string[]>([]);
   const marked = bookmarks.find((b) => here.includes(b.id));
   /** The bookmark that is named or deleted. */
   const [editing, setEditing] = useState('');
+  const highlights = useHighlights(editionId);
+  const { drawn } = highlights;
+  /** The highlight that is changed or deleted, or that gets its first note. */
+  const [highlight, setHighlight] = useState<HighlightDraft | null>(null);
+  const editHighlight = (h: HighlightDraft) => {
+    setHighlight(h);
+    setSheet('highlight');
+  };
   const [searchText, setSearchText] = useState(params.q ? '' : '');
   const [searchQ, setSearchQ] = useState('');
   const search = useSearch(searchQ, params.bookId, 50);
@@ -231,8 +242,8 @@ export default function ReaderScreen() {
   const known = useRef<number[]>([lastHere?.fraction ?? 0]);
 
   const pal = paletteFor(prefs.theme);
-  /** Text selected in a book with a synced audiobook: "Listen from here" is offered. */
-  const [selection, setSelection] = useState<ReaderPlace | null>(null);
+  const [selection, setSelection] = useState<SelectionEvent | null>(null);
+  const [pageHeight, setPageHeight] = useState(0);
   // Hiding the status bar can take its inset away; the page mustn't move when it does.
   const [topInset, setTopInset] = useState(insets.top);
   if (insets.top > topInset) setTopInset(insets.top);
@@ -342,6 +353,9 @@ export default function ReaderScreen() {
     const places = bookmarks.map(({ id, locator: { cfi, href } }) => ({ id, cfi, href }));
     send({ type: 'setBookmarks', bookmarks: places });
   }, [ready, bookmarks, send]);
+  useEffect(() => {
+    if (ready) send({ type: 'setHighlights', highlights: drawn });
+  }, [ready, drawn, send]);
 
   const ra = useReadAlong({ book: book.data, ebookEditionId: editionId, send, ready });
   const playerState = usePlayerState();
@@ -380,11 +394,21 @@ export default function ReaderScreen() {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
-  const listenFromHere = () => {
-    if (!selection) return;
+  const unselect = () => {
     send({ type: 'clearSelection' });
     setSelection(null);
-    void ra.start(selection);
+  };
+  const canListen = ra.available && !ra.starting;
+  // (An older server's page doesn't say all that a highlight needs.)
+  const selected = highlights.canAdd &&
+    selection?.highlight && { text: selection.text, highlight: selection.highlight };
+  /** The bar for what is selected: at the foot, or at the top when the text is there. */
+  const barAt = () => {
+    const bars = overlay && chrome;
+    const [foot, high] = [bars ? 52 : 16, 72];
+    const { top, bottom } = selection?.at ?? { top: 0, bottom: 0 };
+    const isLow = bottom * pageHeight > pageHeight - foot - high && top * pageHeight > high;
+    return isLow ? { top: bars ? 80 : 16 } : { bottom: foot };
   };
 
   const keep = useCallback(() => {
@@ -562,12 +586,13 @@ export default function ReaderScreen() {
         if (!ra.on) setChrome((c) => !c);
         break;
       case 'selection':
-        setSelection(
-          typeof msg.cfi === 'string'
-            ? { cfi: msg.cfi, href: typeof msg.href === 'string' ? msg.href : undefined }
-            : null,
-        );
+        setSelection(msg.text ? (msg as unknown as SelectionEvent) : null);
         break;
+      case 'highlightTap': {
+        const tapped = highlights.list.find((h) => h.id === msg.id);
+        if (tapped) editHighlight(tapped);
+        break;
+      }
       case 'error':
         setError(typeof msg.message === 'string' ? msg.message : 'Can’t open this book.');
         if (local) setRemedy('again');
@@ -697,7 +722,11 @@ export default function ReaderScreen() {
         <View style={{ height: topInset }} />
       )}
 
-      <View key="page" style={{ flex: 1 }}>
+      <View
+        key="page"
+        style={{ flex: 1 }}
+        onLayout={(e) => setPageHeight(e.nativeEvent.layout.height)}
+      >
         {uri && !openingError ? (
           <AndroidWebView
             ref={web}
@@ -771,25 +800,33 @@ export default function ReaderScreen() {
             )}
           </View>
         ) : null}
-        {selection && ra.available && !ra.starting ? (
+        {selection && (selected || canListen) ? (
           <View
             pointerEvents="box-none"
-            style={{ ...OVER, bottom: overlay && chrome ? 52 : 16, alignItems: 'center' }}
+            style={{ ...OVER, ...barAt(), left: 8, right: 8, alignItems: 'center' }}
           >
-            <Pressable
-              accessibilityRole="button"
-              onPress={listenFromHere}
-              className="h-12 flex-row items-center gap-2 rounded-full px-6"
-              style={{
-                backgroundColor: pal['primary-fill'],
-                boxShadow: '0 4px 16px rgba(0,0,0,0.2)',
+            <SelectionBar
+              pal={pal}
+              onColor={
+                selected
+                  ? (color) => {
+                      if (highlights.add(selected, color)) unselect();
+                    }
+                  : undefined
+              }
+              onNote={() => {
+                if (selected) editHighlight(highlights.draft(selected));
+                unselect();
               }}
-            >
-              <Icon name="headphones" size={20} color={pal['on-primary-fill']} />
-              <Text variant="body-strong" tone="none" style={{ color: pal['on-primary-fill'] }}>
-                Listen from here
-              </Text>
-            </Pressable>
+              onListen={
+                canListen
+                  ? () => {
+                      unselect();
+                      void ra.start(selection);
+                    }
+                  : undefined
+              }
+            />
           </View>
         ) : null}
       </View>
@@ -853,6 +890,18 @@ export default function ReaderScreen() {
             send({ type: 'goTo', locator });
           }}
           onEdit={(b) => editBookmark(b.id)}
+          highlights={
+            highlights.list.length || (highlights.canAdd && !pdf && !fixed)
+              ? {
+                  list: highlights.list,
+                  onPick: ({ locator }) => {
+                    setSheet(null);
+                    send({ type: 'goTo', locator });
+                  },
+                  onEdit: editHighlight,
+                }
+              : undefined
+          }
         >
           {pdf ? (
             <PdfContents
@@ -911,6 +960,11 @@ export default function ReaderScreen() {
       <BookmarkSheet
         visible={sheet === 'bookmark'}
         bookmark={bookmarks.find((b) => b.id === editing)}
+        onClose={() => setSheet(null)}
+      />
+      <HighlightSheet
+        visible={sheet === 'highlight'}
+        highlight={highlight}
         onClose={() => setSheet(null)}
       />
 

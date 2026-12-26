@@ -52,7 +52,11 @@ type Body = Omit<PutHighlightRequest, 'userId'>;
  * A colour or note that stays is left out: the server then keeps the one it has, which another device may have
  * changed.
  */
-const writeOf = (h: HighlightDraft, { color, note }: HighlightLook, now: number): Body => {
+const writeOf = (
+  h: HighlightDraft,
+  { color, note }: HighlightLook,
+  { at: now = Date.now(), newId = newAnswerId }: { at?: number; newId?: () => string },
+): Body => {
   const { id: _, version: baseVersion, ...rest } = h;
   const isNew = baseVersion === null;
   return {
@@ -61,7 +65,7 @@ const writeOf = (h: HighlightDraft, { color, note }: HighlightLook, now: number)
     note: !isNew && note === (h.note ?? null) ? undefined : note,
     // Later than the change before, also when this device's clock is behind.
     changedAt: new Date(isNew ? now : Math.max(now, Date.parse(h.changedAt) + 1)).toISOString(),
-    changeId: newAnswerId(),
+    changeId: newId(),
     baseVersion,
   };
 };
@@ -92,6 +96,8 @@ export async function saveHighlight(
     put: (id: string, body: Body) => Promise<Highlight>;
     /** When they made the change; default now. The later colour wins, whenever it is sent. */
     at?: number;
+    /** Where the page's `crypto` isn't there, as in the Android app */
+    newId?: () => string;
   },
 ): Promise<Highlight> {
   const send = async (change: SentHighlight) => {
@@ -108,7 +114,7 @@ export async function saveHighlight(
   const { sent } = io;
   // (With another version this device has read the highlight again since, and that is what they changed.)
   if (sent?.from.id !== h.id || sent.from.version !== h.version)
-    return send({ from: h, look, body: writeOf(h, look, io.at ?? Date.now()) });
+    return send({ from: h, look, body: writeOf(h, look, io) });
   const saved = await send(sent);
   if (look.color === sent.look.color && look.note === sent.look.note) return saved;
   // Another device changed the note too: then the server joins them, as it does for an old version.
@@ -118,7 +124,7 @@ export async function saveHighlight(
     note: sent.look.note,
     version: joined ? (sent.body.baseVersion ?? 1) : saved.version,
   };
-  return send({ from: h, look, body: writeOf(base, look, io.at ?? Date.now()) });
+  return send({ from: h, look, body: writeOf(base, look, io) });
 }
 
 /** Those of one ebook, in the order of the book. */

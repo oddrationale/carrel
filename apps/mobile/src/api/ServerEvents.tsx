@@ -54,6 +54,7 @@ export function ServerEvents() {
     const onLibrary = ({ reason, bookId }: LibraryEvent) => {
       if (reason === 'progress') return;
       if (reason === 'bookmarks') return void phone.bookmarks.sync();
+      if (reason === 'highlights') return void phone.highlights.sync();
       if (reason === 'cards_changed') void phone.study.sync();
       // A sign-in link was made for this person.
       if (reason === 'helped') return invalidate('me');

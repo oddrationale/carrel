@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk, type FolderDisk } from './folder-disk';
-import { noBookmarksOrCards, offline } from './phone-server';
+import { noMarksOrCards, offline } from './phone-server';
 
 // Flashcards on Android: the server's last answer with all of them, kept on the phone. (What the app says from it is
 // held against the server in apps/server/test/phone-study.test.ts.)
@@ -52,7 +52,7 @@ const cards = (): StudyCards => ({
   })),
 });
 const client = {
-  ...noBookmarksOrCards,
+  ...noMarksOrCards,
   libraryCatalog: () => Promise.reject(offline()),
   async studyCards(tag?: string) {
     asked.push(tag);

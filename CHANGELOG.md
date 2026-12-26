@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.1](https://github.com/oddrationale/carrel/compare/v0.33.0...v0.33.1) (2026-12-26)
+
+
+### Fixed
+
+* The Android app no longer shows old answers after the phone's clock was set back ([#418](https://github.com/oddrationale/carrel/issues/418)) ([24438d5](https://github.com/oddrationale/carrel/commit/24438d5b5b92c2dc1f3cf32b5aa353e46726a14c))
+
 ## [0.33.0](https://github.com/oddrationale/carrel/compare/v0.32.0...v0.33.0) (2026-12-26)
 
 

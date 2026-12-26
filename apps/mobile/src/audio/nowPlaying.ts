@@ -4,6 +4,7 @@ import {
   type BookDetail,
   type CarrelClient,
   type Chapter,
+  type Locator,
   type Progress,
 } from '@carrel/client';
 import { useSyncExternalStore } from 'react';
@@ -126,6 +127,10 @@ export function chapterAt(
   }
   return { chapter: chapters[lo]!, index: lo };
 }
+
+/** For a bookmark: the place at `ms` of what is loaded, and where one is in it. */
+export const placeAt = (editionId: string, ms: number) => audioPlace(editionId, tracks, ms);
+export const msOf = (locator: Locator) => msIn(tracks, locator) ?? 0;
 
 /** A later place on another device, found while an audiobook from the phone plays. It stays where it is. */
 export function setOnListenedElsewhere(

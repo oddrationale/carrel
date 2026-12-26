@@ -1,4 +1,4 @@
-import { editionName, readEdition } from '@carrel/client';
+import { editionName, readEdition, type Bookmark } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -8,6 +8,8 @@ import { player, usePlayButton, usePlayerState } from '@/audio';
 import { WAITING_FOR_CONNECTION } from '@/audio/expoAudio';
 import {
   chapterAt,
+  msOf,
+  placeAt,
   setRate,
   setSleep,
   stopPlayback,
@@ -15,6 +17,7 @@ import {
   type SleepTimer,
 } from '@/audio/nowPlaying';
 import { useBook, useCoverSource } from '@/api/queries';
+import { BookmarkSheet, ContentsTabs, useAddBookmark, useBookmarks } from '@/components/Bookmarks';
 import { Button, IconButton } from '@/components/Button';
 import { Cover } from '@/components/Cover';
 import { Icon, type IconName } from '@/components/Icon';
@@ -23,13 +26,17 @@ import { SeekSlider } from '@/components/SeekSlider';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Text } from '@/components/Text';
 import { TranscriptSheet } from '@/components/TranscriptSheet';
-import { clock, hoursMinutes, timeLeft } from '@/lib/format';
+import { clock, timeLeft } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
 import { useTheme } from '@/theme/ThemeProvider';
+import { useSnackbarInset } from '@/ui/Snackbar';
 
 const SPEEDS = [0.8, 1, 1.2, 1.5, 2];
 const SLEEP_OPTIONS = ['off', '15', '30', '45', '60', 'chapter'] as const;
 type SleepChoice = (typeof SLEEP_OPTIONS)[number];
+
+/** What a snackbar needs with large text. */
+const SNACK = 112;
 
 let dismissedJump: string | null = null;
 
@@ -82,11 +89,23 @@ export default function PlayerScreen() {
   const st = usePlayerState();
   const button = usePlayButton();
   const detail = useBook(book?.bookId);
-  const [sheet, setSheet] = useState<null | 'chapters' | 'speed' | 'sleep' | 'menu' | 'transcript'>(
-    null,
-  );
+  const [sheet, setSheet] = useState<
+    null | 'chapters' | 'bookmark' | 'speed' | 'sleep' | 'menu' | 'transcript'
+  >(null);
   const [scrub, setScrub] = useState<number | null>(null);
   const [, force] = useState(0);
+  const bookmarks = useBookmarks(book?.editionId ?? '');
+  /** The bookmark that is named or deleted. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const editBookmark = (id: string) => {
+    setEditing(id);
+    setSheet('bookmark');
+  };
+  // "Bookmark added." never covers the play button: without room below it, it goes over the cover.
+  const [room, setRoom] = useState(0);
+  const [playBottom, setPlayBottom] = useState(0);
+  useSnackbarInset(playBottom > room - SNACK ? Math.max(0, room - SNACK) : 0);
+  const addBookmark = useAddBookmark(book?.editionId ?? '', editBookmark);
 
   if (!book) {
     return (
@@ -150,6 +169,21 @@ export default function PlayerScreen() {
     .filter(Boolean)
     .join(' · ');
 
+  /** By the chapters as they are now: a bookmark moves when a chapter's audio is replaced. */
+  const where = (b: Bookmark) => {
+    const ms = msOf(b.locator);
+    const { chapter: c } = chapterAt(chapters, ms);
+    return [...(c?.title ? [c.title] : []), clock(ms - (c?.startMs ?? 0))];
+  };
+  const bookmarkHere = () => {
+    const ms = Math.round(player.getState().positionMs);
+    addBookmark({
+      locator: placeAt(book.editionId, ms),
+      fraction: Math.min(1, ms / (total || 1)),
+      chapterLabel: chapterAt(chapters, ms).chapter?.title ?? '',
+    });
+  };
+
   const prevChapter = () => {
     if (!chapter) return void player.seekTo(0);
     if (st.positionMs - chStart > 3000 || index === 0) void player.seekTo(chStart);
@@ -178,11 +212,13 @@ export default function PlayerScreen() {
         <Text variant="caption" muted numberOfLines={1} className="flex-1 text-center">
           {book.title}
         </Text>
+        <IconButton icon="bookmark" label="Add bookmark" onPress={bookmarkHere} />
         <IconButton icon="more" label="More options" onPress={() => setSheet('menu')} />
       </View>
 
       <ScrollView
-        contentContainerClassName="px-6 pb-4"
+        onLayout={(e) => setRoom(e.nativeEvent.layout.height)}
+        contentContainerClassName="px-6 pb-20"
         contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
       >
         <View className="items-center pb-6 pt-2">
@@ -260,7 +296,10 @@ export default function PlayerScreen() {
           </Text>
         ) : null}
 
-        <View className="flex-row items-center justify-between pt-4">
+        <View
+          className="flex-row items-center justify-between pt-4"
+          onLayout={({ nativeEvent: { layout } }) => setPlayBottom(layout.y + layout.height)}
+        >
           <IconButton icon="skipPrev" label="Previous chapter" onPress={prevChapter} />
           <IconButton
             icon="replay30"
@@ -314,50 +353,63 @@ export default function PlayerScreen() {
         </View>
       </ScrollView>
 
-      <Sheet
-        visible={sheet === 'chapters'}
-        onClose={() => setSheet(null)}
-        title="Chapters"
-        note={`${chapters.length} ${chapters.length === 1 ? 'chapter' : 'chapters'} · ${hoursMinutes((total - st.positionMs) / (st.rate || 1))} left`}
-      >
-        <ScrollView style={{ maxHeight: height * 0.6 }}>
-          {chapters.map((c, i) => {
-            const on = i === index;
-            return (
-              <Pressable
-                key={c.index}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                onPress={() => {
-                  setSheet(null);
-                  void player.seekTo(c.startMs).then(() => player.play());
-                }}
-                className="min-h-14 flex-row items-center gap-4 px-6 py-2"
-              >
-                <Text variant="caption" muted className="w-6">
-                  {String(i + 1)}
-                </Text>
-                <View className="flex-1">
-                  <Text variant="body" tone={on ? 'primary' : 'default'} numberOfLines={2}>
-                    {c.title}
+      <Sheet visible={sheet === 'chapters'} onClose={() => setSheet(null)} title={book.title}>
+        <ContentsTabs
+          label="Chapters"
+          bookmarks={bookmarks}
+          where={where}
+          onPick={(b) => {
+            setSheet(null);
+            void player.seekTo(msOf(b.locator)).then(() => player.play());
+          }}
+          onEdit={(b) => editBookmark(b.id)}
+        >
+          <ScrollView style={{ maxHeight: height * 0.6 }}>
+            {chapters.map((c, i) => {
+              const on = i === index;
+              return (
+                <Pressable
+                  key={c.index}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  onPress={() => {
+                    setSheet(null);
+                    void player.seekTo(c.startMs).then(() => player.play());
+                  }}
+                  className="min-h-14 flex-row items-center gap-4 px-6 py-2"
+                >
+                  <Text variant="caption" muted className="w-6">
+                    {String(i + 1)}
                   </Text>
-                  {on ? (
-                    <View className="flex-row items-center gap-1">
-                      <Icon name="bars" size={14} color={colors.primary} />
-                      <Text variant="caption" tone="primary">
-                        {`${st.playing ? 'Playing' : 'Paused'} · ${timeLeft((c.endMs - st.positionMs) / (st.rate || 1))}`}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-                <Text variant="time" muted>
-                  {clock(c.endMs - c.startMs)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                  <View className="flex-1">
+                    <Text variant="body" tone={on ? 'primary' : 'default'} numberOfLines={2}>
+                      {c.title}
+                    </Text>
+                    {on ? (
+                      <View className="flex-row items-center gap-1">
+                        <Icon name="bars" size={14} color={colors.primary} />
+                        <Text variant="caption" tone="primary">
+                          {`${st.playing ? 'Playing' : 'Paused'} · ${timeLeft((c.endMs - st.positionMs) / (st.rate || 1))}`}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text variant="time" muted>
+                    {clock(c.endMs - c.startMs)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </ContentsTabs>
       </Sheet>
+
+      <BookmarkSheet
+        visible={sheet === 'bookmark'}
+        bookmark={bookmarks.find((b) => b.id === editing)}
+        where={where}
+        onClose={() => setSheet(null)}
+      />
 
       {edition?.hasTranscript ? (
         <TranscriptSheet

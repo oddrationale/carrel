@@ -15,6 +15,7 @@ export const noBookmarks = {
   bookmarks: () => Promise.reject(offline()),
   putBookmark: () => Promise.reject(offline()),
   deleteBookmark: () => Promise.reject(offline()),
+  audio: () => Promise.reject(offline()),
 };
 
 /** A server with books in it, which can be out of reach, and drop the connection halfway a file. */

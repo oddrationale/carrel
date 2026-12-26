@@ -2,6 +2,7 @@ import type { Bookmark, CarrelClient, PutBookmarkRequest } from '@carrel/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { newBookmark, whereIs } from '../../mobile/src/lib/bookmark';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
+import { leave } from '../../mobile/src/session/session-store';
 import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
 
 // Bookmarks on Android: kept on the phone first, and sent until the server has them.
@@ -301,6 +302,47 @@ it('stays with whoever made it, and goes when they sign out', async () => {
   expect(disk.list('own')).toEqual([]);
   start('ahab');
   expect(phone.leftByOthers()).toBe(null);
+});
+
+it('says so when it can’t be read what the server doesn’t have', () => {
+  save('a');
+  phone.close();
+  start();
+  disk.troubleAt('fails', 1);
+  expect(phone.bookmarks.unsent).toBe(null);
+  expect(phone.bookmarks.unsent).toBe(1);
+});
+
+it('goes when they sign out, also when the database can’t be closed', () => {
+  phone.close();
+  const openDb = disk.openDb.bind(disk);
+  disk.openDb = (path) => {
+    const db = openDb(path);
+    const close = () => {
+      db.close();
+      throw new Error('close failed');
+    };
+    return { ...db, close };
+  };
+  start();
+  save('a');
+  expect(phone.signOut()).toBe(true);
+  expect([phone.closed, disk.list('own')]).toEqual([true, []]);
+  expect(() => save('b')).toThrow();
+});
+
+it('goes when they sign out, also when another request hears that the token is gone', async () => {
+  save('a');
+  let token: string | null = 'token';
+  const gone = await leave({
+    letGo: () => void (token = null),
+    // (As SessionProvider's `sessionEnded` does without books on the phone.)
+    revoke: async () => {
+      if (token) phone.close();
+    },
+    clear: async () => !phone.closed && phone.signOut(),
+  });
+  expect([gone, disk.list('own')]).toEqual([true, []]);
 });
 
 it('an answer for someone who has left changes nothing', async () => {

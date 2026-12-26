@@ -54,6 +54,24 @@ export function createSessionStore(vault: Vault) {
 }
 
 /**
+ * For good, with what is on the phone. `letGo` comes first: once the token is revoked, the answer to a request that was
+ * still under way says that the sign-in has ended. That must not close the phone before it is cleared.
+ */
+export async function leave<T>({
+  letGo,
+  revoke,
+  clear,
+}: {
+  letGo: () => void;
+  revoke: () => Promise<void>;
+  clear: () => Promise<T>;
+}): Promise<T> {
+  letGo();
+  await revoke();
+  return clear();
+}
+
+/**
  * Another sign-in, or another address, in place of the one that is in use. `letGo` comes first: Android can end the
  * app before the next one is used, and what it downloads by itself would go on with the one before. `goBack`: the
  * next one couldn't be kept.

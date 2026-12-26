@@ -34,7 +34,7 @@ export function createBookmarks({
   isClosed: () => boolean;
 }) {
   let db: Db | null = null;
-  let read: { list: readonly Bookmark[]; unsent: number } | null = null;
+  let read: { list: readonly Bookmark[]; unsent: number | null } | null = null;
   let client: BookmarkAsks | null = null;
   /** Of the server's last list. */
   let tag: string | undefined;
@@ -59,7 +59,7 @@ export function createBookmarks({
         .sort((a, b) => a.fraction - b.fraction || a.createdAt.localeCompare(b.createdAt));
       return (read = { list, unsent: all.filter((r) => r.waits).length });
     } catch {
-      return { list: NONE, unsent: 0 }; // Not now.
+      return { list: NONE, unsent: null }; // Not now.
     }
   };
   /** Fails when it can't be written. Nothing has changed then. */
@@ -153,7 +153,7 @@ export function createBookmarks({
       change((own) => own.run("update bookmarks set waits = 'delete' where id = ?", id));
       void sync();
     },
-    /** How many have a change that the server doesn't have. */
+    /** How many have a change that the server doesn't have. Null: that can't be read now. */
     get unsent() {
       return look().unsent;
     },
@@ -163,7 +163,13 @@ export function createBookmarks({
     },
     close() {
       clearTimeout(later);
-      db?.close();
+      const own = db;
+      db = null;
+      try {
+        own?.close();
+      } catch {
+        // Nothing uses it any more. Whoever signs out has more to clear.
+      }
     },
   };
 }

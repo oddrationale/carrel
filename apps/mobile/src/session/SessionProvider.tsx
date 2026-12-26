@@ -31,7 +31,7 @@ import {
 } from '@/offline';
 
 import { LEVEL_HEADERS, setAppTooOld } from './appVersion';
-import { createSessionStore, replaceSignIn } from './session-store';
+import { createSessionStore, leave, replaceSignIn } from './session-store';
 
 export type CarrelClient = ReturnType<typeof createClient>;
 
@@ -328,15 +328,20 @@ export function SessionProvider({
       .catch(() => undefined);
   }, [session]);
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(() => {
     const phone = session?.phone;
-    await revoke();
-    // (Someone else can have signed in while that took its time.)
-    if (!phone || !isOpen(phone)) return true;
-    const gone = phone.signOut();
-    await unsureAnswer.set(null);
-    await clearLocal(phone);
-    return gone;
+    return leave({
+      letGo: () => void (tokenRef.current = null),
+      revoke,
+      clear: async () => {
+        // (Someone else can have signed in while that took its time.)
+        if (!phone || !isOpen(phone)) return true;
+        const gone = phone.signOut();
+        await unsureAnswer.set(null);
+        await clearLocal(phone);
+        return gone;
+      },
+    });
   }, [session, revoke, clearLocal]);
 
   const endSession = useCallback(async () => {

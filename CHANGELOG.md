@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.1](https://github.com/oddrationale/carrel/compare/v0.31.0...v0.31.1) (2026-12-26)
+
+
+### Fixed
+
+* A PDF without a cover shows its first page ([#408](https://github.com/oddrationale/carrel/issues/408)) ([1e51891](https://github.com/oddrationale/carrel/commit/1e518916a2a85d08d88fdcf6781098320ee512b0))
+
 ## [0.31.0](https://github.com/oddrationale/carrel/compare/v0.30.0...v0.31.0) (2026-12-26)
 
 

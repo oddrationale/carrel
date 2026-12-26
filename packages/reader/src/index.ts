@@ -11,8 +11,9 @@ import { searchMatcher } from '../vendor/foliate-js/search.js';
 import { textWalker } from '../vendor/foliate-js/text-walker.js';
 import { cleanBook } from './clean.js';
 import { type FixedPages, adaptFixed, isFixed, prepareFixed } from './fixed.js';
+import { createHighlights, selectedText, textRangesIn } from './highlights.js';
 import { prettyLabel } from './labels.js';
-import { drawHit, drawPlace, sentenceRangeAt, textLeftOf } from './marks.js';
+import { drawHit, drawPlace, lineBoxes, sentenceRangeAt, textLeftOf } from './marks.js';
 import { paragraphRange, paragraphsOf, positionOf } from './paragraphs.js';
 import { createReadAlong } from './read-along.js';
 import {
@@ -37,6 +38,7 @@ import type {
   ReaderTocItem,
   RelocateEvent,
   SearchHit,
+  SelectionEvent,
 } from './types.js';
 
 export type * from './types.js';
@@ -233,15 +235,16 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
   // ---- marks -------------------------------------------------------------------------
 
-  /** Paginated: which column a line is in, and where that column's text starts. */
-  const columnOf = (r: DOMRect) => {
+  /** Paginated: which column a line is in, and where that column's text starts and ends. */
+  const columnOf = (r: { left: number }) => {
     const root = current()?.doc.documentElement;
     const cs = root?.ownerDocument.defaultView?.getComputedStyle(root);
     const page = renderer()?.size || 1;
     const wanted = parseFloat(cs?.columnWidth ?? '') || page;
     const width = page / Math.max(1, Math.round(page / wanted));
     const index = Math.floor((r.left + 1) / width);
-    return { index, left: index * width + SIDE_PADDING };
+    const left = index * width + SIDE_PADDING;
+    return { index, left, right: left + width - SIDE_PADDING * 2 };
   };
 
   const addMark = (key: string, m: Mark) => {
@@ -269,6 +272,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   const redrawMarks = () => {
     if (place) addMark(PLACE_KEY, place);
     if (hit) addMark(HIT_KEY, hit);
+    highlights.draw();
     readAlong.redraw();
   };
   const anchorRange = (resolved: FoliateResolved | undefined): Range | null => {
@@ -284,6 +288,23 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     }
     return null;
   };
+  const highlights = createHighlights({
+    current,
+    palette,
+    theme: () => theme,
+    rangeOf(cfi) {
+      if (fixed || !book) return null;
+      try {
+        return anchorRange(host.resolveNavigation(cfi));
+      } catch {
+        return null; // not a place in this book
+      }
+    },
+    signX(line) {
+      if (paged()) return columnOf(line).right + 4;
+      return current()!.doc.body.getBoundingClientRect().right - SIDE_PADDING + 4;
+    },
+  });
   const markPlace = (cfi: string) => {
     if (fixed) return; // the place is the page
     const resolved = host.resolveNavigation(cfi);
@@ -422,6 +443,8 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     };
     opts.onRelocate?.(location);
     tellBookmarks();
+    highlights.onRelocate();
+    if (selected) reportSoon(selected);
     readAlong.onRelocate();
   };
 
@@ -627,7 +650,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       }
     }
     if (seek?.()) return;
-    emitTap(clientX, clientY);
+    const id = highlights.at(clientX, clientY);
+    if (id) opts.onHighlight?.(id);
+    else emitTap(clientX, clientY);
   };
 
   const hasSelection = () =>
@@ -635,25 +660,85 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       const sel = doc.getSelection();
       return !!sel && !sel.isCollapsed && !!sel.toString().trim();
     });
-  let selected = false;
+  /** Where a section's own document is in the window. A fixed-layout page is scaled to fit the screen. */
+  const frameOf = (doc: Document) => {
+    const frame = doc.defaultView?.frameElement as HTMLElement | null | undefined;
+    const box = frame?.getBoundingClientRect();
+    return {
+      left: box?.left ?? 0,
+      top: box?.top ?? 0,
+      scale: box && frame?.offsetWidth ? box.width / frame.offsetWidth : 1,
+    };
+  };
+  /** Where the selection can be seen, 0..1 across the reader. */
+  const onScreen = (doc: Document, range: Range): SelectionEvent['at'] => {
+    const view = host.getBoundingClientRect();
+    const { left, top, scale } = frameOf(doc);
+    const lines = lineBoxes(textRangesIn(doc, range).flatMap((r) => Array.from(r.getClientRects())))
+      .map((l) => ({
+        left: (left + l.left * scale - view.left) / view.width,
+        right: (left + l.right * scale - view.left) / view.width,
+        top: (top + l.top * scale - view.top) / view.height,
+        bottom: (top + l.bottom * scale - view.top) / view.height,
+      }))
+      .filter((l) => l.right > 0 && l.left < 1 && l.bottom > 0 && l.top < 1);
+    const last = lines.at(-1);
+    return (
+      last && {
+        top: Math.max(0, lines[0]!.top),
+        bottom: Math.min(1, last.bottom),
+        right: last.right,
+      }
+    );
+  };
+  /** How far through the book a place in a section is, by the length of its text. */
+  const fractionAt = (index: number, through: number) => {
+    const sizes = book!.sections.map((s) => (s.linear === 'no' ? 0 : s.size));
+    const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
+    return (sum(sizes.slice(0, index)) + through * sizes[index]!) / (sum(sizes) || 1);
+  };
+  /** The section something is selected in. */
+  let selected: { doc: Document; index: number } | null = null;
+  /** A mouse button is down: they are still selecting. */
+  let dragging = false;
   let selectionTimer: ReturnType<typeof setTimeout> | undefined;
-  const reportSelection = (doc: Document, index: number) => {
-    if (destroyed || !contents().some((c) => c.doc === doc)) return;
+  const reportSoon = (where: { doc: Document; index: number }) => {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(() => reportSelection(where), 200);
+  };
+  const reportSelection = ({ doc, index }: { doc: Document; index: number }) => {
+    if (destroyed || dragging || !contents().some((c) => c.doc === doc)) return;
     const sel = doc.getSelection();
     const text = sel && !sel.isCollapsed ? sel.toString().replace(/\s+/g, ' ').trim() : '';
     if (!text || !sel?.rangeCount || !book) {
       if (selected) opts.onSelect?.(null);
-      selected = false;
+      selected = null;
       return;
     }
-    let cfi: string;
+    const range = sel.getRangeAt(0);
+    const kept = fixed ? null : selectedText(doc, range);
+    let event: SelectionEvent;
     try {
-      cfi = collapse(host.getCFI(index, sel.getRangeAt(0)));
+      event = {
+        text: (kept?.text ?? text).slice(0, 5000),
+        cfi: collapse(host.getCFI(index, range)),
+        href: book.sections[index]?.id ?? '',
+        at: onScreen(doc, range),
+        highlight: kept
+          ? {
+              locator: { cfi: host.getCFI(index, kept.range) },
+              before: kept.before,
+              after: kept.after,
+              fraction: fractionAt(index, kept.through),
+              label: prettyLabel(host.getProgressOf(index, kept.range).tocItem?.label ?? ''),
+            }
+          : undefined,
+      };
     } catch {
       return;
     }
-    selected = true;
-    opts.onSelect?.({ text: text.slice(0, 500), cfi, href: book.sections[index]?.id ?? '' });
+    selected = { doc, index };
+    opts.onSelect?.(event);
   };
 
   const isInteractive = (t: EventTarget | null) =>
@@ -663,7 +748,6 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
 
   const onSectionLoad = (e: Event) => {
     const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
-    const win = doc.defaultView;
     opts.onSection?.(doc);
     doc.addEventListener('wheel', onWheel, { passive: true });
     doc.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -672,26 +756,27 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     doc.addEventListener('touchend', onTouchEnd, { passive: true });
     doc.addEventListener('keydown', onKey);
     if (selected) {
-      selected = false;
+      selected = null;
       opts.onSelect?.(null);
     }
-    doc.addEventListener('selectionchange', () => {
-      clearTimeout(selectionTimer);
-      selectionTimer = setTimeout(() => reportSelection(doc, index), 200);
-    });
+    doc.addEventListener('selectionchange', () => reportSoon({ doc, index }));
     // A tap that puts a selection away does only that.
     let hadSelection = false;
-    doc.addEventListener('pointerdown', () => (hadSelection = hasSelection()));
+    doc.addEventListener('pointerdown', (ev) => {
+      hadSelection = hasSelection();
+      dragging = ev.pointerType === 'mouse';
+    });
+    doc.addEventListener('pointerup', () => {
+      if (dragging) reportSoon({ doc, index });
+      dragging = false;
+    });
     doc.addEventListener('click', (ev: MouseEvent) => {
       const dismissed = hadSelection;
       hadSelection = false;
       if (isInteractive(ev.target) || dismissed || hasSelection()) return;
-      const frame = win?.frameElement as HTMLElement | null | undefined;
-      const box = frame?.getBoundingClientRect();
-      // A fixed-layout page is scaled to fit the screen.
-      const scale = box && frame?.offsetWidth ? box.width / frame.offsetWidth : 1;
-      const x = (box?.left ?? 0) + ev.clientX * scale;
-      const y = (box?.top ?? 0) + ev.clientY * scale;
+      const { left, top, scale } = frameOf(doc);
+      const x = left + ev.clientX * scale;
+      const y = top + ev.clientY * scale;
       onPlainTap(x, y, () =>
         readAlong.active ? readAlong.onClick(doc, index, ev.clientX, ev.clientY, ev.target) : false,
       );
@@ -978,6 +1063,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     else if (typeof target.fraction === 'number')
       nav = fixed ? fixed.pageAt(target.fraction) : { fraction: target.fraction };
     if (nav == null) return;
+    // (A highlight's place is a range. The place in the book is where it starts.)
+    if (typeof nav === 'string' && nav.includes(',') && CFI_RE.test(nav) && !goOpts?.highlight)
+      nav = collapse(nav);
     if (!goOpts?.highlight && typeof nav === 'string' && CFI_RE.test(nav)) pinnedCfi = nav;
     const resolved = await host.goTo(nav);
     if (goOpts?.highlight) {
@@ -1076,6 +1164,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       toldBookmarks = null;
       tellBookmarks();
     },
+    setHighlights: (next) => highlights.set(next),
     setTheme(t) {
       if (!palettes[t]) return;
       theme = t;

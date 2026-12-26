@@ -105,6 +105,7 @@ export const qk = {
   audio: (id: string) => ['edition', id, 'audio'] as const,
   progress: (id: string) => ['progress', id] as const,
   bookmarks: ['bookmarks'] as const,
+  highlights: ['highlights'] as const,
   transcript: (id: string) => ['edition', id, 'transcript'] as const,
   derived: (id: string, version?: number) => ['library', 'derived', id, version ?? 0] as const,
   settings: ['settings'] as const,

@@ -48,6 +48,7 @@ import {
   remapAudioDerived,
 } from './derived.js';
 import { begins, holdAsker, mustBeAgreed, namedBook, noteDone, type How } from './effects.js';
+import { countHighlights } from './marks.js';
 import { bookDetail, getEdition, stateOfBooks, summariesByIds } from './books.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
@@ -796,6 +797,7 @@ async function effectsOfRemoving(
   const e = await getEdition(now, editionId);
   const items = await itemsWithEdition(now, editionId);
   const pairs = items.filter((d) => d.kind === 'read_along').flatMap((d) => d.sources);
+  const highlights = await countHighlights(now, editionId);
   const seenBy = within(audience, onlyMe(now))
     ? 'you'
     : e.hiddenByOwner && book.sharedBy
@@ -835,6 +837,7 @@ async function effectsOfRemoving(
             ...(shared && (book.shared || book.sharedBy) ? { shared: true } : {}),
           })),
       ),
+      ...(highlights ? { highlights } : {}),
     },
     undo: { how: 'none' },
   };

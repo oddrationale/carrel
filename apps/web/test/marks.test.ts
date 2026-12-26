@@ -56,18 +56,23 @@ afterAll(async () => {
 
 type Saved = Record<string, any>;
 
-/** The book open, with a server that keeps bookmarks. `down` is a server that can't be reached. */
+/**
+ * The book open, with a server that keeps bookmarks and highlights. `down` is a server that can't be reached; `lost`:
+ * the next change is saved, but its answer doesn't come.
+ */
 async function open(
   path: '/read/e1' | '/read/p1' | '/listen/a1?at=75000',
   onTestFinished: TestContext['onTestFinished'],
   viewport = { width: 1100, height: 800 },
+  hasTouch = false,
 ) {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, hasTouch, isMobile: hasTouch });
   onTestFinished(() => context.close());
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
   const bookmarks: Saved[] = [];
-  const server = { bookmarks, puts: [] as Saved[], down: false };
+  const highlights: Saved[] = [];
+  const server = { bookmarks, highlights, puts: [] as Saved[], down: false, lost: false };
   await page.route(
     (u) => u.pathname.startsWith('/reader/'),
     async (route) => {
@@ -87,20 +92,31 @@ async function open(
       return json({ user: { id: 'u', name: 'Sam', email: 'sam@example.test', role: 'member' } });
     if (pathname.endsWith('/status'))
       return json({ serverName: 'Carrel', version: '9.9.9', setupNeeded: false, apiLevel: 34 });
-    const bookmark = /\/bookmarks(?:\/(.+))?$/.exec(pathname);
-    if (bookmark) {
-      const [, id] = bookmark;
+    const mark = /\/(bookmarks|highlights)(?:\/(.+))?$/.exec(pathname);
+    if (mark) {
+      const [, kind, id] = mark;
+      const list = server[kind as 'bookmarks' | 'highlights'];
       if (server.down && request.method() !== 'GET') return route.abort();
-      if (request.method() === 'GET') return json({ items: bookmarks });
-      const at = bookmarks.findIndex((b) => b.id === id);
+      if (request.method() === 'GET') return json({ items: list });
+      const at = list.findIndex((b) => b.id === id);
       if (request.method() === 'DELETE') {
-        bookmarks.splice(at, 1);
+        list.splice(at, 1);
         return answer(route, { status: 204 });
       }
       const { userId: _, ...body } = request.postDataJSON();
-      const saved = { id, ...body };
-      server.puts.push(saved);
-      bookmarks.splice(at < 0 ? bookmarks.length : at, 1, saved);
+      server.puts.push({ id, ...body });
+      const { changeId, baseVersion, ...kept } = body;
+      const saved = {
+        ...list[at],
+        id,
+        ...kept,
+        ...(changeId && { version: (baseVersion ?? 0) + 1 }),
+      };
+      list.splice(at < 0 ? list.length : at, 1, saved);
+      if (server.lost) {
+        server.lost = false;
+        return route.abort();
+      }
       return json(saved);
     }
     if (pathname.endsWith('/editions/a1'))
@@ -163,9 +179,9 @@ const focused = (page: Page) =>
   page.evaluate(
     () => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent,
   );
-const openList = async (page: Page) => {
+const openList = async (page: Page, tab = /Bookmarks/) => {
   await page.getByTestId('chapter-button').click();
-  await page.getByRole('radio', { name: /Bookmarks/ }).click();
+  await page.getByRole('radio', { name: tab }).click();
   return page.getByRole('dialog', { name: 'A Made-up Voyage' });
 };
 /** To the end of the chapter, far from where the book opens. */
@@ -314,4 +330,143 @@ test('the player bookmarks the moment, and lists it by the chapters as they are 
   await panel.getByRole('button', { name: /^The harbour/ }).click();
   await panel.waitFor({ state: 'detached' });
   await expect.poll(() => page.getByTestId('pos').textContent()).toBe('0:05');
+}, 60_000);
+
+const bar = (page: Page) => page.getByRole('toolbar', { name: 'Selected text' });
+const highlightDialog = (page: Page) =>
+  page.getByRole('dialog', { name: 'Highlight', exact: true });
+/** What is selected on the page of the book. */
+const selection = (page: Page) =>
+  Promise.all(
+    page.frames().map((f) => f.evaluate(() => getSelection()?.toString()).catch(() => '')),
+  ).then((all) => all.join(''));
+/** Until the page shows this many highlights. (They are in a closed shadow root.) */
+const drawn = (page: Page, n: number) =>
+  page.waitForFunction((n) => {
+    const view = document.querySelector('foliate-view') as any;
+    const [shown] = view.renderer.getContents();
+    return shown.overlayer.element.querySelectorAll('[data-highlight]').length === n;
+  }, n);
+
+test('select text and pick a colour, then give it a note', async ({ onTestFinished }) => {
+  const { page, server } = await open('/read/e1', onTestFinished);
+  await page.mouse.dblclick(400, 300);
+  const word = (await selection(page)).trim();
+  expect(word).toMatch(/^[\w-]+$/);
+  // Beside the text, for a mouse.
+  const box = (await bar(page).boundingBox())!;
+  expect(Math.abs(box.y - 300)).toBeLessThan(100);
+  expect(await bar(page).getByRole('button').count()).toBe(6);
+  await bar(page).getByRole('button', { name: 'Pink' }).click();
+  await bar(page).waitFor({ state: 'detached' });
+  expect(await selection(page)).toBe('');
+  expect(server.puts).toHaveLength(1);
+  expect(server.puts[0]).toMatchObject({ editionId: 'e1', text: word, color: 'pink', note: null });
+  expect(server.puts[0]!.locator.cfi).toMatch(/^epubcfi\([^,]+,[^,]+,[^,]+\)$/);
+
+  // A click on it opens it, and Escape leaves it as it was.
+  const dialog = highlightDialog(page);
+  await drawn(page, 1);
+  await page.mouse.click(400, 300);
+  await dialog.waitFor();
+  expect(await dialog.getByRole('radio', { name: 'Pink' }).getAttribute('aria-checked')).toBe(
+    'true',
+  );
+  await dialog.getByLabel('Note').fill('  Remember this  ');
+  await dialog.getByRole('radio', { name: 'Blue' }).click();
+  server.lost = true;
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await dialog
+    .getByText('Can’t save the highlight. Check your connection and try again.')
+    .waitFor();
+  expect(await dialog.getByLabel('Note').inputValue()).toBe('  Remember this  ');
+  // They type on. The change without an answer goes again as it was, and then the new text.
+  await dialog.getByLabel('Note').fill('Remember this today');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  const [, lost, again, last] = server.puts;
+  expect(lost).toMatchObject({ color: 'blue', note: 'Remember this', baseVersion: 1 });
+  expect(again).toEqual(lost);
+  expect(last).toMatchObject({ note: 'Remember this today', baseVersion: 2 });
+  expect(last!.changeId).not.toBe(lost!.changeId);
+}, 60_000);
+
+test('the list has them in book order; one goes and comes back', async ({ onTestFinished }) => {
+  const { page, server } = await open('/read/e1', onTestFinished);
+  await page.mouse.dblclick(400, 300);
+  await bar(page).getByRole('button', { name: 'Note' }).click();
+  const dialog = highlightDialog(page);
+  expect(await dialog.getByRole('button', { name: 'Delete' }).count()).toBe(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  expect(server.puts).toEqual([]);
+
+  await farAway(page);
+  await page.waitForTimeout(800); // until the scrolling ends: what is selected has to stay in view
+  await page.mouse.dblclick(400, 300);
+  await bar(page).getByRole('button', { name: 'Orange' }).click();
+  await bar(page).waitFor({ state: 'detached' });
+  for (let i = 0; i < 6; i++) await page.keyboard.press('PageUp');
+  await page.waitForTimeout(800);
+  await page.mouse.dblclick(400, 300);
+  await bar(page).getByRole('button', { name: 'Note' }).click();
+  await dialog.getByLabel('Note').fill('The first one');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await dialog.waitFor({ state: 'detached' });
+
+  const panel = await openList(page, /Highlights/);
+  await expect.poll(() => panel.getByRole('listitem').count()).toBe(2);
+  const first = panel.getByRole('listitem').first();
+  expect(await first.textContent()).toMatch(/The first one.*One · \d+%$/);
+  await first.getByRole('button', { name: /^Edit highlight:/ }).click();
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  await expect.poll(() => panel.getByRole('listitem').count()).toBe(1);
+  await expect.poll(() => focused(page)).toBe('Highlights1');
+  await page.getByText('Highlight deleted.').waitFor();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => panel.getByRole('listitem').count()).toBe(2);
+  const [, before, again] = server.puts;
+  expect(again).toMatchObject({ note: 'The first one', color: 'yellow', baseVersion: null });
+  expect(again!.id).not.toBe(before!.id);
+  expect(again!.createdAt).toBe(before!.createdAt);
+
+  // The last one is far from here.
+  const place = () => page.getByTestId('reader-footer').textContent();
+  const here = await place();
+  await panel.getByRole('listitem').last().getByRole('button').first().click();
+  await panel.waitFor({ state: 'detached' });
+  await expect.poll(place).not.toBe(here);
+}, 60_000);
+
+test('on a touch screen the bar is at the bottom', async ({ onTestFinished }) => {
+  const { page, server } = await open(
+    '/read/e1',
+    onTestFinished,
+    { width: 390, height: 800 },
+    true,
+  );
+  const frame = page.frames().at(-1)!;
+  await frame.evaluate(() => {
+    const p = document.querySelector('p')!.firstChild!;
+    getSelection()!.setBaseAndExtent(p, 0, p, 9);
+  });
+  await bar(page).waitFor();
+  const box = (await bar(page).boundingBox())!;
+  expect(box.y).toBeGreaterThan(600);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  // (With read-along there are headphones too.)
+  await bar(page).getByRole('button', { name: 'Listen from here' }).waitFor();
+  server.lost = true;
+  await bar(page).getByRole('button', { name: 'Blue' }).tap();
+  const message = page.getByText('Can’t save the highlight. Check your connection and try again.');
+  // Above the bar, not over it.
+  await expect.poll(async () => (await message.boundingBox())!.y).toBeLessThan(box.y - 30);
+  await bar(page).getByRole('button', { name: 'Yellow' }).tap();
+  await bar(page).waitFor({ state: 'detached' });
+  // One highlight, though it was tapped twice.
+  expect(server.puts.map((p) => p.color)).toEqual(['blue', 'blue', 'yellow']);
+  expect(server.highlights).toHaveLength(1);
+  expect(server.highlights[0]).toMatchObject({ text: 'Paragraph', color: 'yellow' });
 }, 60_000);

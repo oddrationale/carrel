@@ -504,6 +504,9 @@ importers:
 
   packages/reader:
     dependencies:
+      '@carrel/ui-tokens':
+        specifier: workspace:*
+        version: link:../ui-tokens
       pdfjs-dist:
         specifier: 6.5.438
         version: 6.5.438

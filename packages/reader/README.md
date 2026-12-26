@@ -103,7 +103,9 @@ const reader = createReader(containerEl, {
   onError(err) {},
   onTap({ x, y }) {},                       // tap on text (not a link or a selection), 0..1 coordinates.
                                             // In pages, a tap near an edge turns the page instead
-  onSelect(sel) {},                         // { text, cfi, href } once a selection settles, null when it goes away
+  onSelect(sel) {},                         // { text, cfi, href, at?, highlight? } once a selection settles or moves
+                                            // on the screen, null when it goes away (see Highlights below)
+  onHighlight(id) {},                       // a tap on a highlight
 })
 
 await reader.ready
@@ -116,6 +118,7 @@ await reader.goToFirstMatch(passage.href, passage.snippet)  // server search hit
 await reader.highlightPhrase('quoted phrase')                // mark a phrase in the current section, don't move
 reader.clearHighlights()
 reader.setBookmarks([{ id, cfi }])                    // onBookmarks(here) then says which are on the page
+reader.setHighlights([{ id, cfi, color: 'pink', note: true }])  // all of them: the last is on top
 reader.setTheme('dark')
 reader.setFontSize(20)
 reader.setFlow('paginated')                           // keeps the place
@@ -244,6 +247,25 @@ comes from the server, so either side can be the newer one. Unknown messages, co
 ignored. Raise the version only for a change the other side would get wrong; an app that sees a
 higher version than it knows asks to be updated instead of opening the book.
 
+### Highlights
+
+A selection says all that a highlight needs, except in a fixed layout:
+
+```js
+{
+  text, cfi, href,                    // the text (5,000 characters at most), and where it begins
+  at: { top, bottom, right },         // the lines of it that can be seen, 0..1; absent when none can
+  highlight: {
+    locator: { cfi },                 // all of it, as a range
+    before, after,                    // some 50 characters on both sides
+    fraction, label,                  // how far into the book, and the chapter
+  },
+}
+```
+
+`setHighlights` draws them in the colours of `@carrel/ui-tokens`, with a sign in the margin where there is a note.
+Page edges and, while reading along, sentences come before a highlight: a tap there does what it always does.
+
 ### Messages from the reader
 
 They are sent as `window.ReactNativeWebView.postMessage(JSON.stringify(msg))`. Inside an iframe they
@@ -257,7 +279,8 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `searchResults` | `query`, `hits: { cfi, excerpt, pre, match, post, chapterLabel, href }[]` (first 300), `total`, `done: true` |
 | `matchResult` | `href`, `found` (after `goToFirstMatch` or `q`/`href`) |
 | `tap` | `x`, `y` (0..1). A tap on the text. Use it to toggle the app's chrome. In pages, taps near the edges turn the page instead |
-| `selection` | `text`, `cfi`, `href`; `text: null` when the selection goes away |
+| `selection` | `text`, `cfi`, `href`, `at`, `highlight` (see Highlights; the last two are absent from an older server); `text: null` when the selection goes away |
+| `highlightTap` | `id`. A tap on a highlight (instead of `tap`) |
 | `readAlongSeek` | `spanIndex`. While read-along is on: a tap on a paragraph; jump the audio to that span (instead of `tap`) |
 | `spanAt` | `spanIndex` (`null` if no span at or after the place), `id` (echoed). Reply to the `spanAt` command |
 | `spanOnScreen` | `onScreen`, `id` (echoed). Reply to the `spanOnScreen` command |
@@ -294,6 +317,7 @@ or an iframe.
 | `setFlow` | `flow` (`scrolled` or `paginated`); keeps the place |
 | `clearSelection` | |
 | `setBookmarks` | `bookmarks: { id, cfi?, href? }[]` (the locator of each); replies with `bookmarks` messages |
+| `setHighlights` | `highlights: { id, cfi, color, note }[]`: all there are in the book |
 | `flush` | (before leaving: a scroll that wasn't told yet comes as a `relocate`) |
 | `nextSection` / `prevSection` | |
 | `setSpans` | `spans: { href, para, start?, end?, startMs, endMs }[]`, `granularity: 'phrase' \| 'paragraph'` (read-along on; see Read-along above) |

@@ -38,6 +38,7 @@ function askAgain() {
   howSure.outdate();
   void invalidateLibrary();
   void queryClient.invalidateQueries({ queryKey: qk.bookmarks });
+  void queryClient.invalidateQueries({ queryKey: qk.highlights });
 }
 
 /** Live updates over SSE: job status and library nudges. */
@@ -78,8 +79,8 @@ function useServerEvents() {
       es.addEventListener('library', (e) => {
         try {
           const ev = JSON.parse((e as MessageEvent).data) as { reason: string; bookId?: string };
-          if (ev.reason === 'bookmarks') {
-            void queryClient.invalidateQueries({ queryKey: qk.bookmarks });
+          if (ev.reason === 'bookmarks' || ev.reason === 'highlights') {
+            void queryClient.invalidateQueries({ queryKey: qk[ev.reason] });
             return;
           }
           if (ev.reason === 'progress') {

@@ -3,6 +3,7 @@
  * the line in Recent changes, which is saved with the change or not at all. (The same through the agent tools:
  * agent-books.test.ts and agent-told.test.ts.)
  */
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -133,6 +134,34 @@ describe('a preview', () => {
     expect(effectWords(effects).paragraphs[0]).not.toContain('reading place');
     await asOwner('PUT', `/progress/${library.extra}`, place(library.extra, 0.1));
     expect((await preview(library.extra)).body.effects.lost.place).toBe(true);
+  });
+
+  it('counts the highlights that go with it, only their own', async () => {
+    const add = (as: typeof asOwner, userId: string) =>
+      as('PUT', `/highlights/${randomUUID()}`, {
+        userId,
+        editionId: library.ebook,
+        locator: { cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:12)' },
+        fraction: 0.4,
+        label: 'Chapter four',
+        color: 'yellow',
+        createdAt: '2025-01-01T00:00:00.000Z',
+        changedAt: '2025-01-01T00:00:00.000Z',
+        changeId: randomUUID(),
+        baseVersion: null,
+      });
+    expect((await preview(library.ebook)).body.effects.lost).not.toHaveProperty('highlights');
+    await shareBook(owner.ctx, library.book);
+    await add(asOwner, owner.id);
+    await add(asOwner, owner.id);
+    await add(asOther, other.id);
+    const { effects } = (await preview(library.ebook)).body;
+    expect(effects.lost.highlights).toBe(2);
+    const [what, others] = effectWords(effects).paragraphs;
+    expect(what).toContain('your highlights in it (2), with their notes');
+    expect(others).toContain(
+      'Everyone else loses it, their place in it, their highlights and notes',
+    );
   });
 
   it('fails as the change would', async () => {

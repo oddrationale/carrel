@@ -706,6 +706,7 @@
     animation: fade-in 140ms ease-out;
   }
   .dialog {
+    --dialog-bg: var(--color-surface);
     position: relative;
     display: flex;
     flex-direction: column;
@@ -719,6 +720,7 @@
     animation: dialog-in 160ms ease-out;
   }
   .dark .dialog {
+    --dialog-bg: #1f1f23;
     background: #1f1f23;
   }
   .dialog-tabs {

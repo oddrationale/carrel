@@ -126,6 +126,18 @@ export const dark: Palette = {
 export const colors = { light, dark } as const;
 export type ColorSchemeName = keyof typeof colors;
 
+/**
+ * What people highlight with. `dot` is for the bar, the dialog and the list; the others are the background of
+ * the text on each of the reader's pages. Green stays for read-along and search.
+ */
+export const highlightColors = {
+  yellow: { dot: '#f0cc4c', light: '#f6e7a8', sepia: '#f0dc8e', dark: '#574a14' },
+  orange: { dot: '#f0995a', light: '#fbd3b0', sepia: '#f2c596', dark: '#663a17' },
+  pink: { dot: '#ec86a4', light: '#f8cfdb', sepia: '#efc2c4', dark: '#642b3e' },
+  blue: { dot: '#74aee6', light: '#cbe0f6', sepia: '#c6d5dc', dark: '#1f4468' },
+} as const;
+export type HighlightColorName = keyof typeof highlightColors;
+
 export type TypeName =
   | 'display'
   | 'title'
@@ -332,5 +344,6 @@ const tokens = {
   sizes,
   shadows,
   coverPalette,
+  highlightColors,
 };
 export default tokens;

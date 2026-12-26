@@ -157,7 +157,7 @@ export function textLeftOf(doc: Document): number {
   return r.left + parseFloat(cs?.paddingLeft ?? '0');
 }
 
-interface LineBox {
+export interface LineBox {
   left: number;
   right: number;
   top: number;
@@ -242,5 +242,68 @@ export function drawSpoken(
     rule.append(r);
   }
   g.append(tint, rule);
+  return g;
+}
+
+/** The fill that comes out as `seen` on the paper, once the overlay on top of the text has blended with it. */
+function blended(seen: string, { bg, blend }: Palette): string {
+  const parts = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const paper = parts(bg);
+  const fill = parts(seen).map((c, i) =>
+    blend === 'multiply' ? c / paper[i]! : 1 - (1 - c) / (1 - paper[i]!),
+  );
+  return `rgb(${fill.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255)).join(' ')})`;
+}
+
+/**
+ * A highlight: its colour behind the text, line by line, and with a note a small sign in the right margin.
+ * Options: `id`, `color` (as seen on the page), `palette`, and with a note `signX(line) → x`.
+ */
+export function drawHighlight(
+  rects: DOMRectList | DOMRect[],
+  options?: Record<string, unknown>,
+): SVGElement {
+  const p = options?.palette as Palette;
+  const signX = options?.signX as ((line: LineBox) => number) | undefined;
+  const lines = lineBoxes(rects);
+  const g = svg('g');
+  g.setAttribute('data-highlight', options?.id as string);
+  const box = (x: number, y: number, width: number, height: number) => {
+    const r = svg('rect');
+    for (const [k, v] of Object.entries({ x, y, width, height })) r.setAttribute(k, String(v));
+    return r;
+  };
+  const tint = svg('g');
+  tint.setAttribute('fill', blended(options?.color as string, p));
+  tint.style.mixBlendMode = p.blend;
+  for (const l of lines) {
+    const r = box(l.left, l.top - 2, l.right - l.left, l.bottom - l.top + 4);
+    r.setAttribute('rx', '3');
+    tint.append(r);
+  }
+  g.append(tint);
+  const first = lines[0];
+  if (signX && first) {
+    const sign = svg('g');
+    sign.setAttribute('data-part', 'note');
+    sign.setAttribute(
+      'transform',
+      `translate(${signX(first)} ${(first.top + first.bottom) / 2 - 8}) scale(${16 / 24})`,
+    );
+    sign.setAttribute('fill', 'none');
+    sign.setAttribute('stroke', p.muted);
+    sign.setAttribute('stroke-width', '1.8');
+    sign.setAttribute('stroke-linejoin', 'round');
+    const path = svg('path');
+    path.setAttribute(
+      'd',
+      'M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM15 20v-5h5M8 9h8',
+    );
+    // (Not drawn: a tap needn't be that exact.)
+    const around = box(-3, -6, 30, 36);
+    around.setAttribute('stroke', 'none');
+    sign.append(path, around);
+    g.append(sign);
+  }
   return g;
 }

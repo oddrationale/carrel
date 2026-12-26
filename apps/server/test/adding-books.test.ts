@@ -3,12 +3,23 @@
  * kind of file, the same file again, an audiobook joining its ebook, and large work done by a job.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PDFDocument } from 'pdf-lib';
+import { drawObject, PDFDocument, scale } from 'pdf-lib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { PDF_COVER_LIMITS, readPdfCover } from '../src/worker/parse.js';
+import { fillPdfCovers } from '../src/worker/pdf-cover-fill.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
+import { withStoredFile } from '../src/services/storage.js';
 import { uploadDirOf } from '../src/services/uploads.js';
 import { asOther, asOwner, ctx, reset, startWorld, stopWorld } from './access-world.js';
 import { epub } from './make-epub.js';
@@ -56,7 +67,8 @@ function audio(file: string, book: string, track: string, pitch: number): Buffer
 
 async function pdf(title: string): Promise<Buffer> {
   const doc = await PDFDocument.create();
-  doc.addPage();
+  doc.addPage([400, 600]).drawText('First page', { x: 40, y: 500 });
+  doc.addPage([600, 400]).drawText('Second page', { x: 40, y: 300 });
   doc.setTitle(title);
   doc.setAuthor('Ada Quill');
   return Buffer.from(await doc.save());
@@ -153,10 +165,144 @@ describe.each([
     expect(waiting()).toEqual([]);
   });
 
-  it('a PDF', async () => {
+  const coverOf = async (id: string) => {
+    const [cover] =
+      await ctx.sql`select cover_path, cover_aspect, cover_from from books where id = ${id}::uuid`;
+    return cover;
+  };
+
+  it('shows the first page of a PDF until an EPUB brings artwork', async () => {
     const { book } = await add(['charts.pdf', await pdf('Sea Charts')]);
     expect(book).toMatchObject({ title: 'Sea Charts', joined: false });
     expect(await editions(book.id)).toMatchObject([{ kind: 'ebook', format: 'pdf' }]);
+    expect(await coverOf(book.id)).toMatchObject({
+      cover_path: 'cover.jpg',
+      cover_from: 'pdf_page',
+    });
+    expect((await coverOf(book.id))?.cover_aspect).toBeCloseTo(2 / 3);
+
+    const image = execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=green:s=400x400',
+      '-frames:v',
+      '1',
+      '-c:v',
+      'mjpeg',
+      '-f',
+      'image2pipe',
+      '-',
+    ]);
+    const [upload] = await send([
+      ['charts.epub', epub('Sea Charts', 'Ada Quill', ['Tides.'], image)],
+    ]);
+    await as()('POST', `/books/${book.id}/editions`, { files: [{ upload }] });
+    expect(await coverOf(book.id)).toMatchObject({ cover_from: 'ebook', cover_aspect: 1 });
+  });
+
+  it('renders a first page whose image uses JPEG 2000', async () => {
+    // A 32 × 48 solid blue JPEG 2000 image generated with ImageMagick.
+    const bytes = Buffer.from(
+      'AAAADGpQICANCocKAAAAFGZ0eXBqcDIgAAAAAGpwMiAAAAAtanAyaAAAABZpaGRyAAAAMAAAACAAAw8HAAAAAAAPY29scgEAAAAAABAAAACyanAyY/9P/1EALwAAAAAAIAAAADAAAAAAAAAAAAAAACAAAAAwAAAAAAAAAAAAAw8BAQ8BAQ8BAf9SAAwAAAABAQUEBAAB/1wAE0CAiIiQiIiQiIiQiIiQiIiQ/2QAJQABQ3JlYXRlZCBieSBPcGVuSlBFRyB2ZXJzaW9uIDIuNS40/5AACgAAAAAAKwAB/5PP/DAMCT9P3/iQEAGzgICAgICAgICAgICAgICAgP/Z',
+      'base64',
+    );
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([32, 48]);
+    const image = doc.context.register(
+      doc.context.stream(bytes, {
+        Type: 'XObject',
+        Subtype: 'Image',
+        Width: 32,
+        Height: 48,
+        Filter: 'JPXDecode',
+      }),
+    );
+    page.pushOperators(scale(32, 48), drawObject(page.node.newXObject('Image', image)));
+    const { book } = await add(['scan.pdf', Buffer.from(await doc.save())]);
+    expect(await coverOf(book.id)).toMatchObject({ cover_from: 'pdf_page' });
+  });
+
+  it('adds locked PDFs with the plain cover and refuses broken files', async () => {
+    const locked = readFileSync(
+      new URL('../../../packages/reader/test/locked.pdf', import.meta.url),
+    );
+    const { book } = await add(['locked.pdf', locked]);
+    expect(await coverOf(book.id)).toMatchObject({ cover_path: null });
+    const whole = await pdf('Interrupted Transfer');
+    const partial = whole.subarray(0, Math.floor(whole.length / 2));
+    await expect(add(['damaged.pdf', partial])).rejects.toThrow(/unreadable/);
+  });
+
+  it('fills missing PDF covers in the worker and remembers an unsuccessful draw', async () => {
+    const present = await add(['present.pdf', await pdf('Already Covered')]);
+    const previous = await coverOf(present.book.id);
+    expect(previous?.cover_from).toBe('pdf_page');
+    const original = PDF_COVER_LIMITS.ms;
+    let missing: string;
+    let blankBook: string;
+    PDF_COVER_LIMITS.ms = 1;
+    try {
+      missing = (await add(['missing.pdf', await pdf('Cover To Fill')])).book.id;
+      await fillPdfCovers(system(ctx));
+      const blank = await PDFDocument.create();
+      blank.addPage();
+      blankBook = (await add(['blank.pdf', Buffer.from(await blank.save())])).book.id;
+    } finally {
+      PDF_COVER_LIMITS.ms = original;
+    }
+    expect(await coverOf(missing)).toMatchObject({ cover_path: null });
+    await fillPdfCovers(system(ctx));
+    expect(await coverOf(missing)).toMatchObject({ cover_from: 'pdf_page' });
+    expect(await coverOf(blankBook)).toMatchObject({ cover_path: null });
+    expect(await coverOf(present.book.id)).toEqual(previous);
+    const failures = () =>
+      ctx.sql`select value, updated_at from settings where key = 'pdfsWithoutCover'`;
+    const first = await failures();
+    const [file] = await ctx.sql`
+      select f.id from files f join editions e on e.id = f.edition_id where e.book_id = ${blankBook}::uuid`;
+    expect(first[0]?.value[file!.id]).toBe(true);
+    await fillPdfCovers(system(ctx));
+    expect(await failures()).toEqual(first);
+  });
+
+  it('reopens a PDF at its new path if it moves before the cover is drawn', async () => {
+    const { book } = await add(['moving.pdf', await pdf('Moving Cover')]);
+    const [file] = await ctx.sql`
+      select f.id from files f join editions e on e.id = f.edition_id where e.book_id = ${book.id}::uuid`;
+    let moved = false;
+    const cover = await withStoredFile(system(ctx), file!.id, async (at) => {
+      if (!moved) {
+        moved = true;
+        renameSync(at, path.join(path.dirname(at), 'moved.pdf'));
+        await ctx.sql`update files set rel_path = 'moved.pdf' where id = ${file!.id}::uuid`;
+      }
+      return readPdfCover(at);
+    });
+    expect(cover?.aspect).toBeCloseTo(2 / 3);
+  });
+
+  it('retries a timed-out draw only a few times', async () => {
+    const original = PDF_COVER_LIMITS.ms;
+    PDF_COVER_LIMITS.ms = 1;
+    try {
+      const { book } = await add(['slow.pdf', await pdf('Slow Cover')]);
+      const [file] = await ctx.sql`
+        select f.id from files f join editions e on e.id = f.edition_id where e.book_id = ${book.id}::uuid`;
+      for (const attempts of [1, 2, 3]) {
+        await fillPdfCovers(system(ctx));
+        const [failure] = await ctx.sql`
+          select value->${file!.id}::text as count from settings where key = 'pdfsWithoutCover'`;
+        expect(failure?.count).toBe(attempts);
+      }
+      PDF_COVER_LIMITS.ms = original;
+      await fillPdfCovers(system(ctx));
+      expect(await coverOf(book.id)).toMatchObject({ cover_path: null });
+    } finally {
+      PDF_COVER_LIMITS.ms = original;
+    }
   });
 
   it('an audiobook in one M4B', async () => {

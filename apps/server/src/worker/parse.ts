@@ -7,17 +7,21 @@
  * most books, so when one has ended the next is started, to wait for its book.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { deserialize } from 'node:v8';
 import { inQuotes } from '../lib/names.js';
 import type { EpubResult, ParagraphsDetail } from './epub.js';
+import type { PdfCover } from './pdf-cover.js';
 import type { PdfMeta } from './pdf.js';
 import type { PdfText, PdfTextProblem } from './pdf-text.js';
 import { TooBigError, type ZipLimits } from './zip.js';
 
 export { TooBigError };
+
+class PdfFileTooLarge extends TooBigError {}
 
 const MB = 1024 * 1024;
 
@@ -44,6 +48,7 @@ interface Results {
   epub: EpubResult;
   structure: Map<string, ParagraphsDetail>;
   pdf: PdfMeta;
+  pdfCover: PdfCover | undefined;
   pdfText: PdfText | { problem: PdfTextProblem };
 }
 export type ParseKind = keyof Results;
@@ -63,12 +68,26 @@ const TOO_MUCH = 'Reading the file took too much memory or time.';
 /** The system stopped the process, as it does when memory runs out. (Not one of our own limits.) */
 class StoppedBySystem extends TooBigError {}
 
-function start(memoryMb: number): ChildProcessWithoutNullStreams {
-  const child = spawn(process.execPath, [
+function start(memoryMb: number, drawing = false): ChildProcessWithoutNullStreams {
+  const args = [
     ...(source ? ['--import', 'vite-plus/register'] : []),
+    ...(drawing ? ['--disable-wasm-trap-handler'] : []),
     `--max-old-space-size=${memoryMb}`,
     CHILD,
-  ]);
+    ...(drawing ? ['--pdf-cover'] : []),
+  ];
+  // Linux also enforces an address-space limit between RSS samples when prlimit is available.
+  const prlimit = drawing && process.platform === 'linux' && existsSync('/usr/bin/prlimit');
+  const options = drawing
+    ? { env: { ...process.env, MALLOC_ARENA_MAX: '2', RAYON_NUM_THREADS: '2' } }
+    : undefined;
+  const child = prlimit
+    ? spawn(
+        '/usr/bin/prlimit',
+        ['--core=0', '--as=4294967296', '--', process.execPath, ...args],
+        options,
+      )
+    : spawn(process.execPath, args, options);
   // (What goes wrong is seen when it's given a book. These are so that it doesn't end this process.)
   child.on('error', () => {});
   child.stdin.on('error', () => {});
@@ -193,6 +212,7 @@ function give(
 async function run(kind: ParseKind, file: string, limits: ParseLimits): Promise<ParseReply> {
   const memoryMb = Math.ceil(limits.memory / MB);
   const request = JSON.stringify([kind, file, limits.zip ?? null]);
+  if (kind === 'pdfCover') return give(start(memoryMb, true), request, limits);
   try {
     const waiting = takeSpare(memoryMb);
     if (waiting) {
@@ -219,12 +239,34 @@ export async function parseFile<K extends ParseKind>(
   limits: ParseLimits = PARSE_LIMITS,
 ): Promise<Results[K]> {
   if (kind.startsWith('pdf') && (await stat(file)).size > limits.pdf)
-    throw new TooBigError('The PDF is too big to read.');
+    throw new PdfFileTooLarge('The PDF is too big to read.');
   const turn = last.then(() => run(kind, file, limits));
   last = turn.catch(() => {});
   const reply = await turn;
   if ('error' in reply) throw reply.tooBig ? new TooBigError(reply.error) : new Error(reply.error);
   return reply.ok as Results[K];
+}
+
+/** A missing thumbnail must never prevent a PDF from being added. */
+export const PDF_COVER_LIMITS: ParseLimits = {
+  memory: 384 * MB,
+  ms: 5_000,
+  result: 2 * MB,
+  pdf: 100 * MB,
+};
+
+/** Undefined only for a file that can't supply a cover. Storage can retry a thrown read error. */
+export async function readPdfCover(file: string): Promise<PdfCover | undefined> {
+  try {
+    return await parseFile('pdfCover', file, PDF_COVER_LIMITS);
+  } catch (e) {
+    if (e instanceof PdfFileTooLarge) return undefined;
+    throw e;
+  }
+}
+
+export async function tryPdfCover(file: string): Promise<PdfCover | undefined> {
+  return readPdfCover(file).catch(() => undefined);
 }
 
 /** Why an ebook wasn't added, for the person who added it. */

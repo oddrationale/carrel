@@ -20,7 +20,7 @@ let root: string;
 
 async function pdf(pages: number, title?: string): Promise<Buffer> {
   const doc = await PDFDocument.create();
-  for (let i = 0; i < pages; i++) doc.addPage();
+  for (let i = 0; i < pages; i++) doc.addPage().drawText(`Page ${i + 1}`);
   if (title) doc.setTitle(title);
   doc.setCreationDate(new Date('2006-06-11T17:27:00Z'));
   // A date no PDF should have, as some converters write it.
@@ -40,8 +40,24 @@ function calibre(title: string, file: Buffer, id: number) {
   return dir;
 }
 
-const books = () => ctx.sql<{ title: string; cover_path: string | null; folder: string }[]>`
-  select title, cover_path, folder from books order by title`;
+function artwork(file: string) {
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=green:s=400x600',
+    '-frames:v',
+    '1',
+    file,
+  ]);
+}
+
+const books = () => ctx.sql<
+  { title: string; cover_path: string | null; cover_from: string | null; folder: string }[]
+>`
+  select title, cover_path, cover_from, folder from books order by title`;
 
 beforeAll(async () => {
   await own.create();
@@ -81,22 +97,13 @@ describe('Calibre folders', () => {
 
   it('adds Calibre’s cover, also when it turns up later', async () => {
     const jpg = path.join(oak, 'cover.jpg');
-    execFileSync('ffmpeg', [
-      '-v',
-      'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'color=c=green:s=400x600',
-      '-frames:v',
-      '1',
-      jpg,
-    ]);
+    artwork(jpg);
     expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, skipped: 2 });
     const b = (await books())[1]!;
     expect(b.cover_path).toBe('cover.jpg');
     expect(existsSync(path.join(ctx.config.libraryDir, b.folder, 'cover.jpg'))).toBe(true);
-    expect((await books())[0]!.cover_path).toBeNull();
+    expect(b.cover_from).toBe('ebook');
+    expect((await books())[0]!.cover_from).toBe('pdf_page');
 
     // With nothing left to do, a scan doesn't take the files one at a time.
     const begin = vi.spyOn(ctx.sql, 'begin');
@@ -106,7 +113,7 @@ describe('Calibre folders', () => {
 
     // Its shape is kept.
     const [{ cover_aspect: aspect } = {}] =
-      await ctx.sql`select cover_aspect from books where cover_path is not null`;
+      await ctx.sql`select cover_aspect from books where cover_from = 'ebook'`;
     expect(aspect).toBeCloseTo(400 / 600, 2);
   });
 
@@ -116,5 +123,21 @@ describe('Calibre folders', () => {
     expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, skipped: 2 });
     utimesSync(file, new Date(), new Date());
     expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 1, skipped: 1 });
+  });
+
+  it('takes artwork from a Calibre copy of a PDF already in the library', async () => {
+    const bytes = await pdf(1, 'Cloud Atlas Worksheet');
+    writeFileSync(path.join(root, 'sources', 'worksheet.pdf'), bytes);
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 1 });
+    expect((await books()).find((b) => b.title === 'Cloud Atlas Worksheet')?.cover_from).toBe(
+      'pdf_page',
+    );
+
+    const folder = calibre('Cloud Atlas Worksheet', bytes, 3);
+    artwork(path.join(folder, 'cover.jpg'));
+    expect(await runScan(system(ctx), null, null)).toMatchObject({ imported: 0, duplicate: 1 });
+    const matches = (await books()).filter((b) => b.title === 'Cloud Atlas Worksheet');
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.cover_from).toBe('ebook');
   });
 });

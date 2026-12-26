@@ -19,7 +19,7 @@ for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => {});
 console.log = console.error;
 
 // Most ebooks are EPUBs, so that parser is loaded while waiting.
-const { parseEpub, epubStructure } = await import('./epub.js');
+const epub = process.argv[2] === '--pdf-cover' ? null : await import('./epub.js');
 
 const chunks: Buffer[] = [];
 for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
@@ -28,7 +28,9 @@ const request = Buffer.concat(chunks).toString('utf8');
 async function read(): Promise<unknown> {
   const [kind, file, zip] = JSON.parse(request) as [ParseKind, string, ZipLimits | null];
   if (kind === 'pdf') return (await import('./pdf.js')).parsePdf(file);
+  if (kind === 'pdfCover') return (await import('./pdf-cover.js')).drawPdfCover(file);
   if (kind === 'pdfText') return (await import('./pdf-text.js')).parsePdfText(file);
+  const { parseEpub, epubStructure } = epub ?? (await import('./epub.js'));
   const limits = zip ?? undefined;
   return kind === 'epub' ? parseEpub(file, limits) : epubStructure(file, limits);
 }

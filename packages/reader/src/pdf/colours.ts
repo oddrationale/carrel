@@ -58,6 +58,10 @@ export function pictureShare(corners: PictureCorners): number {
   return Math.min(1, share);
 }
 
+/** A scanned page that keeps its light paper in the dark. */
+export const isKeptScan = (pictures: PdfPictures, corners: PictureCorners | null) =>
+  pictures === 'keep' && !!corners && pictureShare(corners) > SCAN;
+
 /**
  * Gives a drawn page the colours of the theme, and returns the canvas to show (`page` itself is used up).
  * `part` is where the canvas is on the page, when it shows only a part of it.
@@ -79,7 +83,7 @@ export function recolour(
     return page;
   }
   const keep = pictures === 'keep' ? corners : null;
-  if (keep && pictureShare(keep) > SCAN) {
+  if (isKeptScan(pictures, corners)) {
     fill(ctx, 'multiply', DIMMED);
     return page;
   }

@@ -1,7 +1,7 @@
 /** Highlights: what is kept of a selection, and drawing them on the section on screen. */
 import { highlightColors } from '@carrel/ui-tokens';
 import type { FoliateContent, FoliateOverlayer } from '../vendor/foliate-js/view.js';
-import { type LineBox, drawHighlight } from './marks.js';
+import { type LineBox, drawHighlight, highlightAt } from './marks.js';
 import { paragraphRange, paragraphTextRanges, paragraphsOf, positionOf } from './paragraphs.js';
 import type { Palette } from './theme.js';
 import type { ReaderHighlight } from './types.js';
@@ -72,7 +72,7 @@ export function createHighlights(ctx: {
   /** Where the sign for a note goes, beside this line. */
   signX: (line: LineBox) => number;
 }) {
-  let highlights: ReaderHighlight[] = [];
+  let highlights: Extract<ReaderHighlight, { cfi: string }>[] = [];
   let keys: string[] = [];
   let drawnOn: FoliateOverlayer | undefined;
 
@@ -103,7 +103,7 @@ export function createHighlights(ctx: {
 
   return {
     set(next: ReaderHighlight[]) {
-      highlights = next;
+      highlights = next.flatMap((h) => ('cfi' in h ? [h] : []));
       draw();
     },
     /** Theme, type size or flow changed. */
@@ -113,15 +113,6 @@ export function createHighlights(ctx: {
       if (ctx.current()?.overlayer !== drawnOn) draw();
     },
     /** The one on top at a point in the window, if any. */
-    at(x: number, y: number): string | null {
-      const all = drawnOn?.element.querySelectorAll('[data-highlight]') ?? [];
-      const hit = Array.from(all).findLast((g) =>
-        Array.from(g.querySelectorAll('rect')).some((r) => {
-          const b = r.getBoundingClientRect();
-          return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
-        }),
-      );
-      return hit?.getAttribute('data-highlight') ?? null;
-    },
+    at: (x: number, y: number) => highlightAt(drawnOn?.element, x, y),
   };
 }

@@ -255,29 +255,65 @@ function blended(seen: string, { bg, blend }: Palette): string {
   return `rgb(${fill.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255)).join(' ')})`;
 }
 
-/**
- * A highlight: its colour behind the text, line by line, and with a note a small sign in the right margin.
- * Options: `id`, `color` (as seen on the page), `palette`, and with a note `signX(line) → x`.
- */
-export function drawHighlight(
-  rects: DOMRectList | DOMRect[],
-  options?: Record<string, unknown>,
+/** Where lines can be seen, 0..1 across the reader: only those that are on the screen count. */
+export interface VisibleLines {
+  top: number;
+  bottom: number;
+  right: number;
+}
+
+/** `lines` and `view` in pixels of the window. */
+export function linesInView(lines: LineBox[], view: DOMRect): VisibleLines | undefined {
+  const seen = lines.filter(
+    (l) => l.right > view.left && l.left < view.right && l.bottom > view.top && l.top < view.bottom,
+  );
+  const last = seen.at(-1);
+  return (
+    last && {
+      top: Math.max(0, (seen[0]!.top - view.top) / view.height),
+      bottom: Math.min(1, (last.bottom - view.top) / view.height),
+      right: (last.right - view.left) / view.width,
+    }
+  );
+}
+
+/** The highlight on top at a point in the window, of those drawn in `root`. */
+export function highlightAt(root: Element | undefined, x: number, y: number): string | null {
+  const hit = Array.from(root?.querySelectorAll('[data-highlight]') ?? []).findLast((g) =>
+    Array.from(g.querySelectorAll('rect')).some((r) => {
+      const b = r.getBoundingClientRect();
+      return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+    }),
+  );
+  return hit?.getAttribute('data-highlight') ?? null;
+}
+
+export interface HighlightStyle {
+  id: string;
+  /** As seen on the page */
+  color: string;
+  palette: Palette;
+  /** With a note: where its sign goes, beside this line */
+  signX?: (line: LineBox) => number;
+}
+
+/** A highlight: its colour behind the text, line by line, and with a note a small sign in the margin. */
+export function highlightMark(
+  lines: LineBox[],
+  { id, color, palette: p, signX }: HighlightStyle,
 ): SVGElement {
-  const p = options?.palette as Palette;
-  const signX = options?.signX as ((line: LineBox) => number) | undefined;
-  const lines = lineBoxes(rects);
   const g = svg('g');
-  g.setAttribute('data-highlight', options?.id as string);
+  g.setAttribute('data-highlight', id);
   const box = (x: number, y: number, width: number, height: number) => {
     const r = svg('rect');
     for (const [k, v] of Object.entries({ x, y, width, height })) r.setAttribute(k, String(v));
     return r;
   };
   const tint = svg('g');
-  tint.setAttribute('fill', blended(options?.color as string, p));
+  tint.setAttribute('fill', blended(color, p));
   tint.style.mixBlendMode = p.blend;
   for (const l of lines) {
-    const r = box(l.left, l.top - 2, l.right - l.left, l.bottom - l.top + 4);
+    const r = box(l.left, l.top, l.right - l.left, l.bottom - l.top);
     r.setAttribute('rx', '3');
     tint.append(r);
   }
@@ -307,3 +343,13 @@ export function drawHighlight(
   }
   return g;
 }
+
+/** The same for the overlay of an EPUB, a little higher than the letters. Its options are a `HighlightStyle`. */
+export const drawHighlight = (
+  rects: DOMRectList | DOMRect[],
+  options?: Record<string, unknown>,
+): SVGElement =>
+  highlightMark(
+    lineBoxes(rects).map((l) => ({ ...l, top: l.top - 2, bottom: l.bottom + 2 })),
+    options as unknown as HighlightStyle,
+  );

@@ -20,6 +20,7 @@ const tests = [
   'loading',
   'fonts',
   'pdf',
+  'pdf-highlights',
   'pdf-loading',
   'bookmarks',
   'highlights',

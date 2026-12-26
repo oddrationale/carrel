@@ -154,6 +154,7 @@ await reader.goTo('#page=12'); await reader.goToPage(12)
 reader.setFit('page'); reader.zoomBy(1.25); reader.setTheme('sepia'); reader.setPictures('invert')
 reader.flush()                              // before saving when they leave: tells a move that wasn't told yet
 reader.setBookmarks([{ id, href }])         // onBookmarks(here): those on the page being read
+reader.setHighlights([{ id, page, areas, color, note }])  // as for an EPUB, with onSelect(e) and onHighlight(id): see Highlights
 pdfKey(reader, keyboardEvent)               // true when the key was for the reader
 ```
 
@@ -264,6 +265,12 @@ A selection says all that a highlight needs, except in a fixed layout:
 ```
 
 `setHighlights` draws them in the colours of `@carrel/ui-tokens`, with a sign in the margin where there is a note.
+
+In a PDF the place is `locator: { page, areas: [{ x, y, width, height }] }`, about one area for each line, in parts of the
+page as it is shown (0..1 from its top left). There is no `cfi` or `href`, and `label` is the page. A highlight is on one page:
+of a selection over more pages, `text`, `at` and `highlight` are the part on the first. A page without text has nothing to
+select.
+
 Page edges and, while reading along, sentences come before a highlight: a tap there does what it always does.
 
 ### Messages from the reader
@@ -287,7 +294,8 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `error` | `message` |
 
 For a PDF, `ready` has `layout: 'pdf'`, `pageCount` and no `title`, `toc` items have `page`, `relocate` has `page` and
-`pageCount` and no `cfi`, `error` has `problem` (see above), and there are:
+`pageCount` and no `cfi`, `error` has `problem` (see above), `tap` and `highlightTap` are the same, `selection` is as
+under Highlights, and there are:
 
 | `type` | fields |
 |---|---|
@@ -317,7 +325,7 @@ or an iframe.
 | `setFlow` | `flow` (`scrolled` or `paginated`); keeps the place |
 | `clearSelection` | |
 | `setBookmarks` | `bookmarks: { id, cfi?, href? }[]` (the locator of each); replies with `bookmarks` messages |
-| `setHighlights` | `highlights: { id, cfi, color, note }[]`: all there are in the book |
+| `setHighlights` | `highlights: { id, cfi, color, note }[]`, in a PDF `{ id, page, areas, color, note }[]`: all there are in the book |
 | `flush` | (before leaving: a scroll that wasn't told yet comes as a `relocate`) |
 | `nextSection` / `prevSection` | |
 | `setSpans` | `spans: { href, para, start?, end?, startMs, endMs }[]`, `granularity: 'phrase' \| 'paragraph'` (read-along on; see Read-along above) |
@@ -327,7 +335,7 @@ or an iframe.
 | `spanAt` | optional `locator` (`{ cfi?, href?, fraction? }` or a CFI string; default: the current place), optional `id`; replies with a `spanAt` message |
 | `spanOnScreen` | `spanIndex`, optional `id`; replies with a `spanOnScreen` message |
 
-For a PDF: `goTo` (with `href`, `locator` or `target`), `setTheme`, `clearSelection`, `setBookmarks` (a
+For a PDF: `goTo` (with `href`, `locator` or `target`), `setTheme`, `clearSelection`, `setHighlights`, `setBookmarks` (a
 bookmark is on the page when the page of its `href` is the one being read, `page` in `relocate`; so save one
 with that page: `#page=<page>` if the locator's `href` names another), and
 

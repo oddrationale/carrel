@@ -4,6 +4,7 @@ import {
   ApiError,
   highlightsIn,
   highlightsToDraw,
+  placeOfHighlight,
   newHighlight,
   saveHighlight,
   type HighlightDraft,
@@ -188,8 +189,19 @@ it('lists those of one book in its order, and draws the newest on top', () => {
     id,
   );
   expect(list.map((h) => h.id)).toEqual(['a', 'b', 'c']);
-  const areas = [{ x: 0, y: 0, width: 1, height: 0.1 }];
-  expect(
-    highlightsToDraw([...list, at('pdf', 0, 4, { locator: { page: 1, areas } })]),
-  ).toMatchObject([{ id: 'c' }, { id: 'a' }, { id: 'b', color: 'pink', note: true }]);
+  expect(highlightsToDraw(list)).toEqual(
+    ['c', 'a', 'b'].map((id) => ({ ...saved.locator, id, color: 'pink', note: true })),
+  );
+});
+
+it('knows where one is in a PDF', () => {
+  const pdf = (y: number): Highlight => ({
+    ...saved,
+    fraction: 0.4,
+    locator: { page: 3, areas: [{ x: 0, y, width: 1, height: 0.1 }] },
+  });
+  expect(highlightsToDraw([pdf(0.5)])[0]).toMatchObject({ page: 3, areas: [{ y: 0.5 }] });
+  expect(placeOfHighlight(pdf(0.5))).toEqual({ href: '#page=3&y=0.4500', fraction: 0.4 });
+  expect(placeOfHighlight(pdf(0.01)).href).toBe('#page=3&y=0.0000');
+  expect(placeOfHighlight(saved)).toEqual(saved.locator);
 });

@@ -13,7 +13,14 @@ import { cleanBook } from './clean.js';
 import { type FixedPages, adaptFixed, isFixed, prepareFixed } from './fixed.js';
 import { createHighlights, selectedText, textRangesIn } from './highlights.js';
 import { prettyLabel } from './labels.js';
-import { drawHit, drawPlace, lineBoxes, sentenceRangeAt, textLeftOf } from './marks.js';
+import {
+  drawHit,
+  drawPlace,
+  lineBoxes,
+  linesInView,
+  sentenceRangeAt,
+  textLeftOf,
+} from './marks.js';
 import { paragraphRange, paragraphsOf, positionOf } from './paragraphs.js';
 import { createReadAlong } from './read-along.js';
 import {
@@ -672,24 +679,16 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   };
   /** Where the selection can be seen, 0..1 across the reader. */
   const onScreen = (doc: Document, range: Range): SelectionEvent['at'] => {
-    const view = host.getBoundingClientRect();
     const { left, top, scale } = frameOf(doc);
-    const lines = lineBoxes(textRangesIn(doc, range).flatMap((r) => Array.from(r.getClientRects())))
-      .map((l) => ({
-        left: (left + l.left * scale - view.left) / view.width,
-        right: (left + l.right * scale - view.left) / view.width,
-        top: (top + l.top * scale - view.top) / view.height,
-        bottom: (top + l.bottom * scale - view.top) / view.height,
-      }))
-      .filter((l) => l.right > 0 && l.left < 1 && l.bottom > 0 && l.top < 1);
-    const last = lines.at(-1);
-    return (
-      last && {
-        top: Math.max(0, lines[0]!.top),
-        bottom: Math.min(1, last.bottom),
-        right: last.right,
-      }
-    );
+    const lines = lineBoxes(
+      textRangesIn(doc, range).flatMap((r) => Array.from(r.getClientRects())),
+    ).map((l) => ({
+      left: left + l.left * scale,
+      right: left + l.right * scale,
+      top: top + l.top * scale,
+      bottom: top + l.bottom * scale,
+    }));
+    return linesInView(lines, host.getBoundingClientRect());
   };
   /** How far through the book a place in a section is, by the length of its text. */
   const fractionAt = (index: number, through: number) => {

@@ -1,3 +1,4 @@
+import { highlightAt } from '../marks.js';
 import type { ReaderTheme, TapEvent } from '../types.js';
 import { MAX_ZOOM, MIN_ZOOM, PdfLayout, type Size, TALLEST } from './layout.js';
 import { type PageContext, PdfPage } from './page.js';
@@ -13,7 +14,7 @@ const FLING = 4;
 
 export interface ViewerOptions extends Pick<
   PageContext,
-  'pdfjs' | 'doc' | 'look' | 'onDest' | 'onAction' | 'onDownload'
+  'pdfjs' | 'doc' | 'look' | 'highlightsOn' | 'onDest' | 'onAction' | 'onDownload'
 > {
   root: HTMLElement;
   pageCount: number;
@@ -32,6 +33,7 @@ export interface ViewerOptions extends Pick<
   /** The pages were laid out again, so another one may be in view, without the reader moving. */
   onArrange(): void;
   onTap(e: TapEvent): void;
+  onHighlight(id: string): void;
   onZoom(e: PdfZoomEvent): void;
   /** Between two things to draw. `idle`: nothing is left to draw. */
   onBreak(idle: boolean): void;
@@ -82,6 +84,8 @@ export class PdfViewer {
   #tapTimer: ReturnType<typeof setTimeout> | undefined;
   #lastTap: { at: number; x: number; y: number } | null = null;
   #touch = false;
+  /** Something was selected when they touched the page. A tap then puts that away, and opens no highlight. */
+  #hadSelection = false;
   #shown = false;
 
   constructor(private readonly opts: ViewerOptions) {
@@ -90,6 +94,7 @@ export class PdfViewer {
       pdfjs: opts.pdfjs,
       doc: opts.doc,
       look: opts.look,
+      highlightsOn: opts.highlightsOn,
       onDest: opts.onDest,
       onAction: opts.onAction,
       onDownload: opts.onDownload,
@@ -126,6 +131,7 @@ export class PdfViewer {
     on('click', (e) => this.#onClick(e));
     on('pointerdown', (e) => {
       this.#touch = e.pointerType !== 'mouse';
+      this.#hadSelection = isSelecting();
       // (On the element itself, but not on what is in it: the scroll bar.)
       const box = this.el.getBoundingClientRect();
       const { clientWidth, clientHeight } = this.el;
@@ -397,6 +403,10 @@ export class PdfViewer {
     this.#update();
   }
 
+  drawHighlights(): void {
+    for (const page of this.#pages.values()) page.drawHighlights();
+  }
+
   setLate(text: string): void {
     this.#late.textContent = text;
     this.#late.hidden = !text;
@@ -534,10 +544,12 @@ export class PdfViewer {
     if (isSelecting()) return;
     const box = this.el.getBoundingClientRect();
     const [x, y] = [e.clientX - box.left, e.clientY - box.top];
-    const tap = { x: x / box.width, y: y / box.height };
+    const id = this.#hadSelection ? null : highlightAt(this.el, e.clientX, e.clientY);
+    const tap = () =>
+      id ? this.opts.onHighlight(id) : this.opts.onTap({ x: x / box.width, y: y / box.height });
     if (!this.#touch) {
       // (With a mouse a double click selects a word.)
-      if (e.detail < 2) this.opts.onTap(tap);
+      if (e.detail < 2) tap();
       return;
     }
     clearTimeout(this.#tapTimer);
@@ -551,7 +563,7 @@ export class PdfViewer {
       return;
     }
     this.#lastTap = { at: now, x, y };
-    this.#tapTimer = setTimeout(() => this.opts.onTap(tap), DOUBLE_TAP_MS);
+    this.#tapTimer = setTimeout(tap, DOUBLE_TAP_MS);
   }
 
   #onWheel(e: WheelEvent): void {

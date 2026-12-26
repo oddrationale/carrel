@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { type RefObject, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Ellipsis, Headphones, StickyNote } from 'lucide-react';
 import type { SelectionEvent } from '@carrel/reader';
@@ -19,14 +19,17 @@ import { highlightColors } from '@carrel/ui-tokens';
 import { api, qk, queryClient } from '../lib/api';
 import { meQuery } from '../lib/places';
 import { pct } from '../lib/format';
+import { isIOS } from '../lib/ios';
 import { failed, MarkDialog, updateList } from './MarkDialog';
 import { useSnack } from './Snackbar';
 import type { Pal } from './reader-parts';
 
 const sameText = (h: HighlightDraft, { highlight: { locator } }: SelectedText) =>
-  'cfi' in h.locator && 'cfi' in locator && h.locator.cfi === locator.cfi;
+  JSON.stringify(h.locator) === JSON.stringify(locator);
 
-const whereOf = (h: HighlightDraft) => [h.label, `${pct(h.fraction)}%`].filter(Boolean).join(' · ');
+/** (In a PDF the page says enough.) */
+const whereOf = (h: HighlightDraft) =>
+  [h.label, 'cfi' in h.locator && `${pct(h.fraction)}%`].filter(Boolean).join(' · ');
 
 /** The highlights of the ebook that is open. */
 export function useHighlights(editionId: string) {
@@ -276,8 +279,83 @@ export function HighlightList({
   );
 }
 
+type Selected = Pick<SelectionEvent, 'text' | 'at'> & { highlight?: SelectedText['highlight'] };
+
+/** What is selected in a reader, and the bar for it. */
+export function useSelection<S extends Selected>(
+  highlights: Highlights,
+  reader: RefObject<{ clearSelection(): void } | null>,
+) {
+  const [selection, setSelection] = useState<S | null>(null);
+  /** The last thing that touched the text was a mouse: then the bar goes beside what they selected. */
+  const mouse = useRef(window.matchMedia('(pointer: fine)').matches);
+  /** The bar is being pressed. iOS takes the selection away as soon as something else is touched. */
+  const pressing = useRef(false);
+  const gone = useRef(false);
+  const clear = () => {
+    pressing.current = false;
+    reader.current?.clearSelection();
+    setSelection(null);
+  };
+  /** Let go of the bar, perhaps without pressing anything. */
+  const released = () => {
+    if (!pressing.current) return;
+    pressing.current = false;
+    if (gone.current) setSelection(null);
+  };
+  const selected = selection?.highlight && { text: selection.text, highlight: selection.highlight };
+  return {
+    clear,
+    onSelect: (e: S | null) => {
+      gone.current = !e;
+      if (e || !pressing.current) setSelection(e);
+    },
+    /** For every pointer that goes down on the text. */
+    onPointer: (e: { pointerType: string }) => void (mouse.current = e.pointerType === 'mouse'),
+    /** How much higher messages go, so that they aren't over the bar. */
+    raise: selection && !mouse.current ? 80 : 0,
+    /** `onListen`: only with an audiobook to read along with. */
+    bar: (pal: Pal, height: number, onListen?: (selection: S) => void) =>
+      selection &&
+      (selected || onListen) &&
+      (selection.at || !mouse.current) && (
+        <SelectionBar
+          at={selection.at}
+          mouse={mouse.current}
+          height={height}
+          pal={pal}
+          disabled={!highlights.canAdd}
+          onColor={
+            selected &&
+            ((color) => void highlights.add(selected, color).then((saved) => saved && clear()))
+          }
+          onNote={() => {
+            if (selected) highlights.addNote(selected);
+            clear();
+          }}
+          onListen={
+            onListen &&
+            (() => {
+              clear();
+              onListen(selection);
+            })
+          }
+          // Pressing it mustn't take the selection away first.
+          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            // (A mouse can let go somewhere else, and we would never hear of it.)
+            pressing.current = isIOS && e.pointerType !== 'mouse';
+          }}
+          onPointerUp={() => window.setTimeout(released, 400)}
+          onPointerCancel={released}
+        />
+      ),
+  };
+}
+
 /** Beside the selected text for a mouse; on a touch screen at the foot, or at the top when the text is there. */
-export function SelectionBar({
+function SelectionBar({
   at,
   mouse,
   height,
@@ -299,7 +377,10 @@ export function SelectionBar({
   onNote: () => void;
   /** Only with an audiobook to read along with */
   onListen?: () => void;
-} & Pick<React.DOMAttributes<HTMLElement>, 'onPointerDown' | 'onPointerUp' | 'onPointerCancel'>) {
+} & Pick<
+  React.DOMAttributes<HTMLElement>,
+  'onMouseDown' | 'onPointerDown' | 'onPointerUp' | 'onPointerCancel'
+>) {
   const [HIGH, GAP] = [56, 10];
   let top: number | undefined;
   if (mouse && at) {

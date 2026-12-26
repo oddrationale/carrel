@@ -41,6 +41,7 @@ function put(id: string, { userId, changeId, baseVersion, ...body }: PutHighligh
       throw new ApiError(409, 'highlight_version', 'Get the latest.');
     old.changes.push(changeId);
     old.version++;
+    if (body.changedAt > old.changedAt) old.changedAt = body.changedAt;
     if (body.color !== undefined && at > old.colorAt)
       Object.assign(old, { color: body.color, colorAt: at });
     if (body.note !== undefined && body.note !== old.note) {
@@ -206,6 +207,24 @@ it('joins notes from two devices, and the later colour counts, not the one sent 
   edit('Both');
   await phone.highlights.sync();
   expect(there()).toEqual(['blue Both']);
+});
+
+it('a lost answer brings back no old colour, and no words twice', async () => {
+  add('a', 'Old', 'pink');
+  await connect();
+  const minute = () => vi.advanceTimersByTimeAsync(60_000);
+  trouble = 'offline';
+  edit('Mine');
+  elsewhere('Theirs');
+  await connect('lost');
+  await minute();
+  edit('Mine too');
+  await minute();
+  elsewhere(server.get('a')!.note!, 'blue');
+  await minute();
+  await connect();
+  const joined = [`blue Theirs${LINE}Mine too`];
+  expect([here(), there()]).toEqual([joined, joined]);
 });
 
 it('a colour alone leaves the note of another device alone', async () => {

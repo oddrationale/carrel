@@ -78,6 +78,9 @@ export interface SentHighlight {
   body: Body;
 }
 
+/** What the server puts between the notes of two devices */
+const NOTES_LINE = '\n\n---\n\n';
+
 /** The server says no to the change itself, so it wasn't saved. After anything else it may have been. */
 const refused = (err: unknown) => [400, 404, 409, 410, 413].includes((err as ApiError)?.status);
 
@@ -117,14 +120,24 @@ export async function saveHighlight(
     return send({ from: h, look, body: writeOf(h, look, io) });
   const saved = await send(sent);
   if (look.color === sent.look.color && look.note === sent.look.note) return saved;
-  // Another device changed the note too: then the server joins them, as it does for an old version.
-  const joined = (saved.note ?? null) !== sent.look.note;
+  const ours = sent.look.note;
+  // Another device changed the note too, and the server put ours after it: the new words go in the same place.
+  const theirs =
+    look.note && ours && saved.note?.endsWith(NOTES_LINE + ours)
+      ? saved.note.slice(0, -ours.length)
+      : '';
+  // Theirs came after ours: then the server joins them, as it does for an old version.
+  const joined = !theirs && (saved.note ?? null) !== ours;
   const base = {
     ...saved,
-    note: sent.look.note,
+    // As this device sent it, so that a newer colour from elsewhere stays unless they changed theirs again
+    ...sent.look,
+    changedAt: sent.body.changedAt,
     version: joined ? (sent.body.baseVersion ?? 1) : saved.version,
   };
-  return send({ from: h, look, body: writeOf(base, look, io) });
+  const body = writeOf(base, look, io);
+  if (body.note) body.note = theirs + body.note;
+  return send({ from: h, look, body });
 }
 
 /** Those of one ebook, in the order of the book. */

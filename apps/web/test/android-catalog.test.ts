@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { SmallFile } from '../../mobile/src/offline/small-file';
 import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
-import { makeServer, noBookmarks, offline } from './phone-server';
+import { makeServer, noBookmarksOrCards, offline } from './phone-server';
 
 const START = Date.parse('2026-12-24T10:00:00Z');
 const KINDS: Trouble[] = ['fails', 'cut', 'ends', 'full', 'unreadable', 'blank', 'blind'];
@@ -40,7 +40,7 @@ function makeWorld(like?: FolderDisk) {
       const server = world.of(person);
       const client = {
         book: (id: string) => server.remote.book(id),
-        ...noBookmarks,
+        ...noBookmarksOrCards,
         progress: async () => null,
         putProgress: () => Promise.reject(offline()),
         libraryCatalog: (tag?: string) => server.libraryCatalog(tag),

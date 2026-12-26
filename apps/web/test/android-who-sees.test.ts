@@ -20,7 +20,7 @@ import { queryClient } from '../../mobile/src/api/query-client';
 import { isOnlyYours } from '../../mobile/src/lib/in-lists';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk } from './folder-disk';
-import { makeServer, noBookmarks, offline } from './phone-server';
+import { makeServer, noBookmarksOrCards, offline } from './phone-server';
 
 /** Whoever reads "Only you" has to be able to rely on it: a kept copy never proves it. */
 
@@ -55,7 +55,7 @@ describe('who sees a file, by what the phone has heard', () => {
   };
   const client = {
     book: (id: string) => server.remote.book(id),
-    ...noBookmarks,
+    ...noBookmarksOrCards,
     progress: async () => null,
     putProgress: () => Promise.reject(offline()),
     libraryCatalog: (tag?: string) => server.libraryCatalog(tag),

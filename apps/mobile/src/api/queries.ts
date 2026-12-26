@@ -185,17 +185,25 @@ export function useMe() {
   return useQuery({ queryKey: [key, 'me'], queryFn: () => client.me() });
 }
 
-export function useStudySummary() {
-  const { client } = useSession();
+type CardsHere = ReturnType<ReturnType<typeof useSession>['phone']['study']['over']>;
+
+/**
+ * From the cards on this phone. Until it has them, the server is asked. To ask again (`refetch`) is to get them from
+ * the server first: only reading them here again would say the same.
+ */
+function useCards<T>(what: string[], ask: (study: CardsHere) => Promise<T>, enabled = true) {
+  const { client, phone } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'study-summary'], queryFn: () => client.studySummary() });
+  const refetch = useInvalidateStudy();
+  const queryFn = () => ask(phone.study.over(client));
+  return { ...useQuery({ queryKey: [key, ...what], queryFn, enabled }), refetch };
 }
 
-export function useDecks() {
-  const { client } = useSession();
-  const key = useKey();
-  return useQuery({ queryKey: [key, 'decks'], queryFn: () => client.decks() });
-}
+export const useStudySummary = () => useCards(['study-summary'], (study) => study.studySummary());
+
+export const useDecks = () => useCards(['decks'], (study) => study.decks());
+
+export const useDeck = (id: string) => useCards(['deck', id], (study) => study.deck(id), !!id);
 
 /** Cover image source with the bearer header (falls back to the placeholder on 404), or from the phone. */
 export function useCoverSource() {
@@ -402,12 +410,6 @@ export function useShelves(enabled = true) {
   return useQuery({ queryKey: [key, 'shelves'], queryFn: () => client.shelves(), enabled });
 }
 
-export function useDeck(id: string | undefined) {
-  const { client } = useSession();
-  const key = useKey();
-  return useQuery({ queryKey: [key, 'deck', id], queryFn: () => client.deck(id!), enabled: !!id });
-}
-
 export function useStudyStats() {
   const { client } = useSession();
   const key = useKey();
@@ -420,16 +422,19 @@ export function useNeedsALook() {
   return useQuery({ queryKey: [key, 'needs-a-look'], queryFn: () => client.needsALook() });
 }
 
-/** Invalidate everything that depends on cards and reviews. */
+/** Invalidate everything that depends on cards and reviews. First the phone gets what changed on the server. */
 export function useInvalidateStudy() {
   const qc = useQueryClient();
   const key = useKey();
-  return () =>
-    Promise.all(
+  const { phone } = useSession();
+  return async () => {
+    await phone.study.sync();
+    await Promise.all(
       ['study-summary', 'study-stats', 'decks', 'deck', 'book'].map((k) =>
         qc.invalidateQueries({ queryKey: [key, k] }),
       ),
     );
+  };
 }
 
 /**

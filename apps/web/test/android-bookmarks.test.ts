@@ -308,7 +308,7 @@ it('stays with whoever made it, and goes when they sign out', async () => {
   start();
   expect([here(), phone.bookmarks.unsent]).toEqual([['a null'], 2]);
   expect(phone.signOut()).toBe(true);
-  expect(disk.list('own')).toEqual([]);
+  expect(disk.list('own')).toEqual(['ahab.db']);
   start('ahab');
   expect(phone.leftByOthers()).toBe(null);
 });

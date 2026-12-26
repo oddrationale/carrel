@@ -10,12 +10,13 @@ const tagOf = (text: string) => createHash('sha256').update(text).digest('hex').
 const gone = () => new ApiError(404, 'not_found', 'Not found.');
 export const offline = () => new ApiError(0, 'network_error', 'Can’t reach the server.');
 
-/** For a client in a test that isn't about bookmarks. */
-export const noBookmarks = {
+/** For a client in a test that isn't about bookmarks or flashcards. */
+export const noBookmarksOrCards = {
   bookmarks: () => Promise.reject(offline()),
   putBookmark: () => Promise.reject(offline()),
   deleteBookmark: () => Promise.reject(offline()),
   audio: () => Promise.reject(offline()),
+  studyCards: () => Promise.reject(offline()),
 };
 
 /** A server with books in it, which can be out of reach, and drop the connection halfway a file. */

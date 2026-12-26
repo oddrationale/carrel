@@ -23,6 +23,15 @@ export function ServerEvents() {
   const active = useForeground();
   useFirstTimeZone();
 
+  useEffect(
+    () =>
+      phone.study.subscribe(() => {
+        for (const k of ['study-summary', 'decks', 'deck'])
+          void qc.invalidateQueries({ queryKey: [key, k] });
+      }),
+    [phone, qc, key],
+  );
+
   useEffect(() => {
     if (!session || session.ended || !active) return;
     const invalidate = (k: string, extra?: unknown) =>
@@ -45,6 +54,7 @@ export function ServerEvents() {
     const onLibrary = ({ reason, bookId }: LibraryEvent) => {
       if (reason === 'progress') return;
       if (reason === 'bookmarks') return void phone.bookmarks.sync();
+      if (reason === 'cards_changed') void phone.study.sync();
       // A sign-in link was made for this person.
       if (reason === 'helped') return invalidate('me');
       phone.howSure.outdate(bookId);

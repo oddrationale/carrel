@@ -35,7 +35,7 @@ import {
   viewsOnPhone,
   type LibraryView,
 } from './library-view';
-import { ownOnPhone, removeOwn } from './own-db';
+import { ownDb, ownOnPhone, removeOwn } from './own-db';
 import {
   createPlaceFile,
   placesOnPhone,
@@ -43,6 +43,7 @@ import {
   shareOut,
   type PlacesBefore,
 } from './place-file';
+import { createStudy, type StudyAsks } from './study';
 import {
   createToldPlaces,
   placesInBooks,
@@ -128,17 +129,20 @@ export function openPhone({
     for (const book of downloads.books()) placeFile.know(book);
   };
   knowDownloads();
+  const isClosed = () => access.closed;
+  const own = ownDb(access.disk, userId ?? '');
+  const study = createStudy({ own, clock, isClosed });
   const bookmarks = createBookmarks({
-    disk: access.disk,
+    own,
     person: userId ?? '',
     now: () => clock.now().at,
-    isClosed: () => access.closed,
+    isClosed,
     isHere: (editionId) => downloads.copy(editionId) !== null,
   });
   const howSure = createHowSure({ isReached: () => catalog.reachable === true });
   const catalog = createCatalog({
     store: createCatalogFile(access.disk, userId ?? ''),
-    isClosed: () => access.closed,
+    isClosed,
     downloaded: () => downloads.books().map((b) => b.id),
     check: (id) => downloads.check(id),
     onNew(next, gone) {
@@ -148,6 +152,7 @@ export function openPhone({
     onAnswer() {
       covers.answered();
       void bookmarks.sync();
+      void study.sync();
     },
     onAsk: howSure.ask,
     ...(now ? { now } : {}),
@@ -155,7 +160,7 @@ export function openPhone({
   const covers = createCovers({
     disk: access.disk,
     person: userId ?? '',
-    isClosed: () => access.closed,
+    isClosed,
     library: () => catalog.library,
     isAway: () => catalog.reachable === false,
     emptyCache: emptyImages,
@@ -236,6 +241,8 @@ export function openPhone({
     // (An open book has its last move kept now.)
     places.signedOut();
     bookmarks.close();
+    study.close();
+    own.close();
     downloads.close();
     catalog.close();
     covers.close();
@@ -254,6 +261,7 @@ export function openPhone({
     downloads,
     places,
     bookmarks,
+    study,
     catalog,
     covers,
     howSure,
@@ -261,7 +269,7 @@ export function openPhone({
     /** The same library once more, to choose books from. */
     viewBeside: (search: LibrarySearch) => viewBeside(view, access.disk, search),
     /** Without a server when they have to sign in again: what is here still opens. */
-    connect(next: { client: Asks & BookmarkAsks; url: string; remote: Remote } | null) {
+    connect(next: { client: Asks & BookmarkAsks & StudyAsks; url: string; remote: Remote } | null) {
       if (access.closed || userId === null) return;
       askAgain();
       // (Another server can have another time.)
@@ -270,6 +278,7 @@ export function openPhone({
       else if (server) server = { ...server, client: NOBODY };
       downloads.connect(next?.remote ?? null);
       bookmarks.connect(next?.client ?? null);
+      study.connect(next?.client ?? null);
       catalog.connect(next?.client ?? null);
       covers.connect(next?.remote ?? null);
       if (places.person === userId) places.wake();

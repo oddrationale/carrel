@@ -11,7 +11,7 @@ import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { SmallFile } from '../../mobile/src/offline/small-file';
 import { createSessionStore, replaceSignIn } from '../../mobile/src/session/session-store';
 import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
-import { makeServer, noBookmarks } from './phone-server';
+import { makeServer, noBookmarksOrCards } from './phone-server';
 
 /**
  * What nothing may break: no single fault of the phone's storage, wherever it comes, takes a book or a place
@@ -50,7 +50,7 @@ function makeWorld(like?: {
     };
     const client = {
       book: (id: string) => server.remote.book(id),
-      ...noBookmarks,
+      ...noBookmarksOrCards,
       progress: async (editionId: string) => {
         server.asked.push(`place ${editionId}`);
         online();

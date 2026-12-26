@@ -35,7 +35,13 @@ import {
   stopPlayback,
   useNowPlaying,
 } from '@/audio/nowPlaying';
-import { isActiveJob, useBook, useCoverSource, useInvalidateLibrary } from '@/api/queries';
+import {
+  isActiveJob,
+  useBook,
+  useCoverSource,
+  useDecks,
+  useInvalidateLibrary,
+} from '@/api/queries';
 import { AddFileSheet } from '@/components/AddFileSheet';
 import { BookFiles, type FilesAt } from '@/components/BookFiles';
 import { Button, IconButton } from '@/components/Button';
@@ -224,6 +230,7 @@ export default function BookScreen() {
   const cover = useCoverSource();
   const invalidate = useInvalidateLibrary();
   const q = useBook(id);
+  const decks = useDecks().data?.items;
   // A book can go while its page is open: its owner deleted it, or stopped sharing it.
   const gone = !!q.error && whyItFailed(q.error) === 'gone';
   const offline = useOffline();
@@ -379,12 +386,10 @@ export default function BookScreen() {
     }
   };
 
+  // (What was kept with a downloaded book is as old as that.)
+  const deck = decks?.find((d) => d.bookId === book.id) ?? book.deck;
   const deckCaption =
-    book.deck.total === 0
-      ? 'None yet'
-      : book.deck.due > 0
-        ? `${book.deck.due} due`
-        : `${book.deck.total} cards`;
+    deck.total === 0 ? 'None yet' : deck.due > 0 ? `${deck.due} due` : `${deck.total} cards`;
 
   const readCaption = !ebook
     ? 'Can’t be opened in Carrel'
@@ -647,7 +652,7 @@ export default function BookScreen() {
           caption={<WhoSees book={book} seen={ONLY_YOU} always />}
           value={deckCaption}
           chevron
-          onPress={() => router.push({ pathname: '/deck/[id]', params: { id: book.deck.id } })}
+          onPress={() => router.push({ pathname: '/deck/[id]', params: { id: deck.id } })}
         />
 
         {book.shelves.length || book.sharedShelves?.length ? (

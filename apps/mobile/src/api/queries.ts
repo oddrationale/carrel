@@ -185,16 +185,20 @@ export function useMe() {
   return useQuery({ queryKey: [key, 'me'], queryFn: () => client.me() });
 }
 
+/** From the cards on this phone. Until it has them, the server is asked. */
 export function useStudySummary() {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'study-summary'], queryFn: () => client.studySummary() });
+  return useQuery({
+    queryKey: [key, 'study-summary'],
+    queryFn: () => phone.study.over(client).studySummary(),
+  });
 }
 
 export function useDecks() {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'decks'], queryFn: () => client.decks() });
+  return useQuery({ queryKey: [key, 'decks'], queryFn: () => phone.study.over(client).decks() });
 }
 
 /** Cover image source with the bearer header (falls back to the placeholder on 404), or from the phone. */
@@ -403,9 +407,13 @@ export function useShelves(enabled = true) {
 }
 
 export function useDeck(id: string | undefined) {
-  const { client } = useSession();
+  const { client, phone } = useSession();
   const key = useKey();
-  return useQuery({ queryKey: [key, 'deck', id], queryFn: () => client.deck(id!), enabled: !!id });
+  return useQuery({
+    queryKey: [key, 'deck', id],
+    queryFn: () => phone.study.over(client).deck(id!),
+    enabled: !!id,
+  });
 }
 
 export function useStudyStats() {
@@ -420,16 +428,19 @@ export function useNeedsALook() {
   return useQuery({ queryKey: [key, 'needs-a-look'], queryFn: () => client.needsALook() });
 }
 
-/** Invalidate everything that depends on cards and reviews. */
+/** Invalidate everything that depends on cards and reviews. First the phone gets what changed on the server. */
 export function useInvalidateStudy() {
   const qc = useQueryClient();
   const key = useKey();
-  return () =>
-    Promise.all(
+  const { phone } = useSession();
+  return async () => {
+    await phone.study.sync();
+    await Promise.all(
       ['study-summary', 'study-stats', 'decks', 'deck', 'book'].map((k) =>
         qc.invalidateQueries({ queryKey: [key, k] }),
       ),
     );
+  };
 }
 
 /**

@@ -1,13 +1,20 @@
-import { calendarWeeks, hasRetention, type DeckSummary, type StudyStats } from '@carrel/client';
+import {
+  calendarWeeks,
+  hasRetention,
+  type BookSummary,
+  type DeckSummary,
+  type StudyStats,
+} from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
-import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
+import { useLibraryLists } from '@/api/library';
 import {
-  useBooks,
-  useCoverSource,
   useDecks,
+  useInvalidateStudy,
+  useListCover,
   useQueryKey,
   useStudyStats,
   useStudySummary,
@@ -19,6 +26,7 @@ import { GroupLabel, Tag } from '@/components/ListRow';
 import { LargeTitleScreen } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import { nextDueCaption, plural } from '@/lib/format';
+import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 
 function deckCaption(d: DeckSummary) {
@@ -28,15 +36,9 @@ function deckCaption(d: DeckSummary) {
   return parts.join(' · ');
 }
 
-function DeckRow({
-  deck,
-  cover,
-}: {
-  deck: DeckSummary;
-  cover?: { color: string; ink?: string; url?: string; aspect?: number };
-}) {
+function DeckRow({ deck, book }: { deck: DeckSummary; book?: BookSummary }) {
   const { colors } = useTheme();
-  const src = useCoverSource();
+  const cover = useListCover({ id: deck.bookId, coverUrl: book?.coverUrl });
   const title = deck.bookTitle ?? deck.title.replace(/ flashcards$/, '');
   return (
     <Pressable
@@ -47,10 +49,10 @@ function DeckRow({
     >
       <Cover
         title={title}
-        color={cover?.color}
-        ink={cover?.ink}
-        source={src(cover?.url ? `${cover.url}&size=sm` : null)}
-        aspect={cover?.aspect}
+        color={book?.coverColor}
+        ink={book?.coverInk}
+        {...cover}
+        aspect={book?.coverAspect}
         width={40}
         fit="center"
         variant="thumb"
@@ -182,19 +184,22 @@ export default function StudyScreen() {
   const summary = useStudySummary();
   const decks = useDecks();
   const stats = useStudyStats();
-  const books = useBooks({ sort: 'title', limit: 500 });
+  const books = useLibraryLists().state.library?.books;
+  const { study } = useSession().phone;
   const qc = useQueryClient();
   const key = useQueryKey();
+  const invalidate = useInvalidateStudy();
   const [refreshing, setRefreshing] = useState(false);
   const s = summary.data;
   const items = decks.data?.items ?? [];
   const totalCards = items.reduce((n, d) => n + d.total, 0);
-  const coverOf = (bookId: string) => {
-    const b = books.data?.items.find((x) => x.id === bookId);
-    return b
-      ? { color: b.coverColor, ink: b.coverInk, url: b.coverUrl, aspect: b.coverAspect }
-      : undefined;
-  };
+  // More can be due by now, and nothing says when they review on another device.
+  useFocusEffect(
+    useCallback(() => {
+      for (const k of ['study-summary', 'decks']) void qc.invalidateQueries({ queryKey: [key, k] });
+      void study.sync();
+    }, [qc, key, study]),
+  );
 
   return (
     <LargeTitleScreen
@@ -202,11 +207,7 @@ export default function StudyScreen() {
       refreshing={refreshing}
       onRefresh={async () => {
         setRefreshing(true);
-        await Promise.all(
-          ['study-summary', 'decks', 'study-stats'].map((k) =>
-            qc.invalidateQueries({ queryKey: [key, k] }),
-          ),
-        ).finally(() => setRefreshing(false));
+        await invalidate().finally(() => setRefreshing(false));
       }}
     >
       <View className="px-4">
@@ -258,7 +259,7 @@ export default function StudyScreen() {
         <>
           <GroupLabel>{`Your decks · ${plural(totalCards, 'card')}`}</GroupLabel>
           {items.map((d) => (
-            <DeckRow key={d.id} deck={d} cover={coverOf(d.bookId)} />
+            <DeckRow key={d.id} deck={d} book={books?.find((b) => b.id === d.bookId)} />
           ))}
         </>
       ) : decks.isSuccess ? (

@@ -1192,6 +1192,61 @@ export const PutBookmarkRequest = Bookmark.omit({ id: true }).extend(BookmarkPer
 export type Bookmark = z.infer<typeof Bookmark>;
 export type PutBookmarkRequest = z.infer<typeof PutBookmarkRequest>;
 
+export const HighlightColor = z.enum(['yellow', 'orange', 'pink', 'blue']);
+export type HighlightColor = z.infer<typeof HighlightColor>;
+
+/** PDF areas are fractions of the page with their origin at the top left. */
+const HighlightArea = z
+  .object({
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    width: z.number().gt(0).max(1),
+    height: z.number().gt(0).max(1),
+  })
+  .refine(({ x, y, width, height }) => x + width <= 1 && y + height <= 1, {
+    message: 'Keep the highlight area inside the page.',
+  });
+
+export const HighlightLocator = z.union([
+  z.strictObject({
+    // A range has three parts. Commas inside assertions or escaped with ^ are literal.
+    cfi: z
+      .string()
+      .max(10_000)
+      .regex(
+        /^epubcfi\((?:\^.|\[(?:\^.|[^\]\^])*\]|[^,\[\]\^])+,(?:\^.|\[(?:\^.|[^\]\^])*\]|[^,\[\]\^])+,(?:\^.|\[(?:\^.|[^\]\^])*\]|[^,\[\]\^])+\)$/,
+      ),
+  }),
+  z.strictObject({
+    page: z.number().int().min(1).max(1_000_000),
+    areas: z.array(HighlightArea).min(1).max(500),
+  }),
+]);
+export type HighlightLocator = z.infer<typeof HighlightLocator>;
+
+export const Highlight = Bookmark.omit({ name: true }).extend({
+  locator: HighlightLocator,
+  text: z.string().max(5000).nullable().optional(),
+  before: z.string().max(100).nullable().optional(),
+  after: z.string().max(100).nullable().optional(),
+  color: HighlightColor.nullable().optional(),
+  note: z.string().nullable().optional(),
+  version: z.number().int().positive(),
+});
+export const HighlightList = z.object({ items: z.array(Highlight) });
+export const PutHighlightRequest = Highlight.omit({ id: true, version: true }).extend({
+  ...BookmarkPerson.shape,
+  /** Use the same change ID when retrying a write. */
+  changeId: z.uuid().toLowerCase(),
+  /** The version last read by this device. Use null when adding a highlight. */
+  baseVersion: Highlight.shape.version.nullable(),
+  /** Omit to keep the note. Send null to clear it. */
+  note: z.string().max(20_000).nullable().optional(),
+});
+export type Highlight = z.infer<typeof Highlight>;
+export type HighlightList = z.infer<typeof HighlightList>;
+export type PutHighlightRequest = z.infer<typeof PutHighlightRequest>;
+
 export const SearchQuery = z.object({
   q: z.string().min(1).max(500),
   bookId: z.string().optional(),

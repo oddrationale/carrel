@@ -1,9 +1,12 @@
 import type {
+  HighlightArea,
   ReaderBookmark,
+  ReaderHighlight,
   ReaderLocator,
   ReaderTheme,
   ReaderTocItem,
   RelocateEvent,
+  SelectionEvent,
   TapEvent,
 } from '../types.js';
 
@@ -31,6 +34,13 @@ export interface PdfRelocateEvent extends Omit<RelocateEvent, 'locator'> {
   /** The page being read, from 1. */
   page: number;
   pageCount: number;
+}
+
+/** As for an EPUB, but a highlight is on one page: the first one with selected text. */
+export interface PdfSelectionEvent extends Pick<SelectionEvent, 'text' | 'at'> {
+  highlight: Omit<NonNullable<SelectionEvent['highlight']>, 'locator'> & {
+    locator: { page: number; areas: HighlightArea[] };
+  };
 }
 
 export interface PdfTocItem extends ReaderTocItem {
@@ -82,6 +92,10 @@ export interface PdfReaderOptions {
   onError?(error: Error & { problem: PdfProblem }): void;
   /** A tap on the page that wasn't on a link and isn't the first of two. */
   onTap?(e: TapEvent): void;
+  /** Text was selected (told again when it moves), and null when it no longer is. */
+  onSelect?(e: PdfSelectionEvent | null): void;
+  /** A tap on a highlight, instead of `onTap`. */
+  onHighlight?(id: string): void;
   onZoom?(e: PdfZoomEvent): void;
   /** A link in the PDF was followed: where the reader was, to offer the way back. */
   onFollow?(from: PdfRelocateEvent): void;
@@ -100,6 +114,8 @@ export interface PdfReaderHandle {
   goToPage(page: number): Promise<void>;
   /** The book's bookmarks, to hear which are on the page (`onBookmarks`). Replaces any earlier ones. */
   setBookmarks(bookmarks: ReaderBookmark[]): void;
+  /** All the book's highlights: the last is on top. Replaces any earlier ones. */
+  setHighlights(highlights: ReaderHighlight[]): void;
   setTheme(theme: ReaderTheme): void;
   setPictures(pictures: PdfPictures): void;
   setFit(fit: PdfFit): void;

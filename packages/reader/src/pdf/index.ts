@@ -5,8 +5,9 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { ReaderBookmark, ReaderLocator } from '../types.js';
 import { type OpenPdf, isSmall, loadPdfjs, openPdf } from './document.js';
+import { type PdfHighlight, watchSelection } from './highlights.js';
 import type { Dest } from './page.js';
-import { type PdfPlace, formatPlace, parsePlace, placeFor } from './place.js';
+import { type PdfPlace, formatPlace, fractionOf, parsePlace, placeFor } from './place.js';
 import { PdfError, type PdfSource } from './source.js';
 import type {
   PdfReaderHandle,
@@ -77,6 +78,10 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     }
   };
 
+  let highlights: PdfHighlight[] = [];
+  const unwatch = new AbortController();
+  let selection: ReturnType<typeof watchSelection> | undefined;
+
   const locationNow = (): PdfRelocateEvent => {
     const { place, page, fraction, layout } = viewer!;
     let chapter = '';
@@ -130,6 +135,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     moved = true;
     opts.onMove?.(locationNow());
     tellSoon();
+    selection?.moved();
   };
 
   const openFile = async (patient = false): Promise<OpenPdf> => {
@@ -326,12 +332,15 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       size,
       small,
       look: () => ({ theme, pictures }),
+      highlightsOn: (page) => highlights.filter((h) => h.page === page),
       ...(opts.fit ? { fit: opts.fit } : {}),
       onMove,
       onArrange: () => {
         if (last && viewer && last.page !== viewer.page) tellSoon();
+        selection?.moved();
       },
       onTap: (e) => opts.onTap?.(e),
+      onHighlight: (id) => opts.onHighlight?.(id),
       onZoom: (e) => opts.onZoom?.(e),
       onInput: () => {
         moves++;
@@ -353,6 +362,16 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
           }[name];
           return page && page >= 1 && page <= pageCount ? { page, y: 0 } : null;
         }),
+    });
+    selection = watchSelection(viewer.el, unwatch.signal, (selected) => {
+      if (!selected) return opts.onSelect?.(null);
+      const { page, areas, text, at, before, after } = selected;
+      const fraction = fractionOf({ page, y: areas[0]!.y }, pageCount);
+      opts.onSelect?.({
+        text,
+        at,
+        highlight: { locator: { page, areas }, before, after, fraction, label: `Page ${page}` },
+      });
     });
     opened.reading();
     // (Before anything they do is told, and without waiting for anything else in the file.)
@@ -381,6 +400,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
   function destroy() {
     gone = true;
     closed.abort();
+    unwatch.abort();
     clearTimeout(telling);
     viewer?.destroy();
     viewer = null;
@@ -416,6 +436,10 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       bookmarks = next;
       toldBookmarks = null;
       tellBookmarks();
+    },
+    setHighlights(next) {
+      highlights = next.flatMap((h) => ('page' in h ? [h] : []));
+      viewer?.drawHighlights();
     },
     setTheme(next) {
       theme = next;

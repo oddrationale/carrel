@@ -1,8 +1,9 @@
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import type { ReaderTheme } from '../types.js';
 import { LEFT_OUT } from './assets.js';
-import { freeCanvas, recolour } from './colours.js';
+import { freeCanvas, isKeptScan, recolour } from './colours.js';
 import type { Pdfjs } from './document.js';
+import { type PdfHighlight, drawOnPage } from './highlights.js';
 import type { Box, Size } from './layout.js';
 import type { PdfPictures } from './types.js';
 
@@ -13,6 +14,7 @@ export interface PageContext {
   /** The document may be opened again under the pages, and it can take a moment until it is there. */
   doc(): Promise<PDFDocumentProxy>;
   look(): { theme: ReaderTheme; pictures: PdfPictures };
+  highlightsOn(page: number): PdfHighlight[];
   /** Pixels for one of CSS, at most, however fine the screen is. */
   maxDensity: number;
   /** Pixels a drawing of a whole page may have, and one of the part that is on screen when zoomed in. */
@@ -71,6 +73,7 @@ export class PdfPage {
   #text: TextLayer | null = null;
   #note = document.createElement('div');
   #leftOut: HTMLElement | null = null;
+  #highlights: SVGSVGElement | null = null;
   #box: Box = { left: 0, top: 0, width: 0, height: 0 };
   #scale = 1;
   /** The page's own size in points, once it is known. An odd page is shown shorter than it says it is. */
@@ -114,6 +117,19 @@ export class PdfPage {
     style.height = `${box.height}px`;
     style.setProperty('--total-scale-factor', String(scale));
     this.#placeDetail();
+    this.drawHighlights();
+  }
+
+  /** Over the drawing and under the text. Again for another size, and once the page has its colours. */
+  drawHighlights(): void {
+    this.#highlights?.remove();
+    this.#highlights = null;
+    const list = this.ctx.highlightsOn(this.number);
+    if (!list.length) return;
+    const { theme, pictures } = this.ctx.look();
+    const light = theme === 'dark' && isKeptScan(pictures, this.#pictures);
+    this.#highlights = drawOnPage(list, this.#box, light ? 'light' : theme);
+    this.el.append(this.#highlights);
   }
 
   async #load(): Promise<PDFPageProxy> {
@@ -217,6 +233,7 @@ export class PdfPage {
       freeCanvas(old);
       this.#note.hidden = true;
       this.#note.style.display = 'none';
+      this.drawHighlights();
       if (page.objs.has(LEFT_OUT)) this.#sayLeftOut();
       if (this.ctx.thrifty) page.cleanup();
     } catch (error) {

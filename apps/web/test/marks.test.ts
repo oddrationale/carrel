@@ -470,3 +470,48 @@ test('on a touch screen the bar is at the bottom', async ({ onTestFinished }) =>
   expect(server.highlights).toHaveLength(1);
   expect(server.highlights[0]).toMatchObject({ text: 'Paragraph', color: 'yellow' });
 }, 60_000);
+
+test('a PDF has highlights too', async ({ onTestFinished }) => {
+  const { page, server } = await open('/read/p1', onTestFinished);
+  await page.keyboard.press('ArrowRight');
+  await page.getByTestId('reader-footer').getByText('Page 2 of').waitFor();
+  const word = page.locator('.page[data-page="2"] .text span').filter({ hasText: 'Line 3 of' });
+  const { x, y, height } = (await word.boundingBox())!;
+  const at = [x + 8, y + height / 2] as const;
+  await page.mouse.dblclick(...at);
+  await bar(page).waitFor();
+  // Beside the text, and there is nothing to listen to.
+  expect(Math.abs((await bar(page).boundingBox())!.y - y)).toBeLessThan(100);
+  expect(await bar(page).getByRole('button').count()).toBe(5);
+  server.lost = true;
+  await bar(page).getByRole('button', { name: 'Blue' }).click();
+  await page.getByText('Can’t save the highlight.', { exact: false }).waitFor();
+  // Pressing the bar left the text selected, so they can try again.
+  await bar(page).getByRole('button', { name: 'Blue' }).click();
+  await bar(page).waitFor({ state: 'detached' });
+  expect(await selection(page)).toBe('');
+  expect(server.highlights).toHaveLength(1);
+  expect(server.highlights[0]).toMatchObject({
+    editionId: 'p1',
+    text: 'Line',
+    color: 'blue',
+    label: 'Page 2',
+    after: expect.stringMatching(/^ 3 of page 2, /),
+    locator: { page: 2, areas: [{ x: expect.any(Number) }] },
+  });
+
+  await page.locator('[data-highlight]').waitFor({ state: 'attached' });
+  await page.mouse.click(...at);
+  const dialog = highlightDialog(page);
+  await dialog.getByText('Page 2', { exact: true }).waitFor();
+  await dialog.getByLabel('Note').fill('Look this up');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  await page.locator('[data-highlight] [data-part="note"]').waitFor({ state: 'attached' });
+
+  await page.keyboard.press('End');
+  await page.getByTestId('reader-footer').getByText('Page 12 of').waitFor();
+  const panel = await openList(page, /Highlights/);
+  await panel.getByRole('button', { name: /^Line.*Look this up.*Page 2$/ }).click();
+  await page.getByTestId('reader-footer').getByText('Page 2 of').waitFor();
+}, 60_000);

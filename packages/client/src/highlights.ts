@@ -127,10 +127,22 @@ export const highlightsIn = (all: Highlight[], editionId: string): Highlight[] =
     .filter((h) => h.editionId === editionId)
     .sort((a, b) => a.fraction - b.fraction || a.createdAt.localeCompare(b.createdAt));
 
-/** For the EPUB reader, which draws the last one on top and gives it the tap: that is the newest. */
+/** For the readers, which draw the last one on top and give it the tap: that is the newest. */
 export const highlightsToDraw = (list: Highlight[]) =>
   [...list]
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .flatMap(({ id, locator, color, note }) =>
-      'cfi' in locator ? [{ id, cfi: locator.cfi, color: color ?? 'yellow', note: !!note }] : [],
-    );
+    .map(({ id, locator, color, note }) => ({
+      ...locator,
+      id,
+      color: color ?? 'yellow',
+      note: !!note,
+    }));
+
+/** Where to go for one. A page of a PDF is shown from a little above it. */
+export const placeOfHighlight = ({ locator, fraction }: Pick<Highlight, 'locator' | 'fraction'>) =>
+  'cfi' in locator
+    ? { cfi: locator.cfi }
+    : {
+        href: `#page=${locator.page}&y=${Math.max(0, locator.areas[0]!.y - 0.05).toFixed(4)}`,
+        fraction,
+      };

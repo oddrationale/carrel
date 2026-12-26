@@ -2,7 +2,7 @@ import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Bookmark as BookmarkIcon, Ellipsis } from 'lucide-react';
 import type { ReaderBookmark } from '@carrel/reader';
-import { newAnswerId } from '@carrel/client';
+import { newAnswerId, placeOfHighlight } from '@carrel/client';
 import type { Bookmark, Locator } from '@carrel/shared';
 import { api, qk, queryClient } from '../lib/api';
 import { meQuery } from '../lib/places';
@@ -231,11 +231,7 @@ export function ContentsTabs({
       {tab === 'contents' ? (
         children
       ) : tab === 'highlights' && highlights && pal ? (
-        <HighlightList
-          marks={highlights}
-          pal={pal}
-          onGo={({ locator }) => 'cfi' in locator && onGo(locator)}
-        />
+        <HighlightList marks={highlights} pal={pal} onGo={(h) => onGo(placeOfHighlight(h))} />
       ) : !marks.list.length ? (
         <p className="px-5 text-caption text-text-muted" style={pal && { color: pal.muted }}>
           {marks.loadError ? 'Can’t load your bookmarks.' : 'No bookmarks.'}

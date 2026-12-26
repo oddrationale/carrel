@@ -10,6 +10,7 @@ import {
   type PdfProblem,
   type PdfReaderHandle,
   type PdfRelocateEvent,
+  type PdfSelectionEvent,
   type PdfTocItem,
   type PdfZoomEvent,
 } from '@carrel/reader/pdf';
@@ -24,6 +25,7 @@ import { useReadingAwake } from '../lib/awake';
 import { Spinner, Switch } from '../components/ui';
 import { barButton, Drawer, PALETTE, ThemeChoice, type Pal } from '../components/reader-parts';
 import { ContentsTabs, useBookmarks, type BookmarkPlace } from '../components/Bookmarks';
+import { useHighlights, useSelection } from '../components/Highlights';
 
 type Panel = null | 'contents' | 'view';
 
@@ -86,6 +88,11 @@ export default function PdfReaderView({
   const places = useRef(marks.places);
   places.current = marks.places;
   useEffect(() => readerRef.current?.setBookmarks(marks.places), [marks.places]);
+  const highlights = useHighlights(editionId);
+  const highlightsRef = useRef(highlights);
+  highlightsRef.current = highlights;
+  useEffect(() => readerRef.current?.setHighlights(highlights.drawn), [highlights.drawn]);
+  const selection = useSelection<PdfSelectionEvent>(highlights, readerRef);
 
   useEffect(() => {
     const el = host.current;
@@ -108,6 +115,11 @@ export default function PdfReaderView({
       },
       onToc: setToc,
       onBookmarks: marks.setHere,
+      onSelect: selection.onSelect,
+      onHighlight: (id) => {
+        const { list, edit } = highlightsRef.current;
+        edit(list.find((h) => h.id === id) ?? null);
+      },
       onZoom: setZoom,
       onFollow: (from) =>
         setWayBack({ href: from.locator.href, label: `Back to page ${from.page}` }),
@@ -124,6 +136,7 @@ export default function PdfReaderView({
       },
     });
     r.setBookmarks(places.current);
+    r.setHighlights(highlightsRef.current.drawn);
     readerRef.current = r;
     (window as unknown as { __carrelReader: PdfReaderHandle }).__carrelReader = r;
     return () => {
@@ -253,7 +266,13 @@ export default function PdfReaderView({
       </header>
 
       <div className="relative min-h-0 flex-1">
-        <div ref={host} className="absolute inset-0" data-testid="reader-host" />
+        <div
+          ref={host}
+          className="absolute inset-0"
+          data-testid="reader-host"
+          onPointerDownCapture={selection.onPointer}
+        />
+        {selection.bar(pal, host.current?.clientHeight ?? 0)}
         {!ready && !problem && (
           <div
             className="absolute inset-0 flex items-center justify-center"
@@ -310,6 +329,7 @@ export default function PdfReaderView({
           <Drawer pal={pal} title={bookTitle} onClose={() => setPanel(null)}>
             <ContentsTabs
               marks={marks}
+              highlights={highlights}
               pal={pal}
               label="Contents"
               onGo={(locator) => {
@@ -336,7 +356,8 @@ export default function PdfReaderView({
       </div>
 
       {marks.dialog}
-      <style>{`:root{--snack-bottom:calc(48px + var(--safe-bottom))}`}</style>
+      {highlights.dialog}
+      <style>{`:root{--snack-bottom:calc(${48 + selection.raise}px + var(--safe-bottom))}`}</style>
       <footer
         className="mb-[max(0px,calc(var(--safe-bottom)-12px))] flex h-10 flex-none items-center justify-between gap-4 px-4 text-[13px] leading-[18px] tabular sm:px-6"
         style={{ color: pal.muted }}

@@ -97,14 +97,21 @@ export interface SelectionEvent {
 }
 
 /** A highlight, as far as the reader needs it to draw it. */
-export interface ReaderHighlight {
+/** In parts of the page as it is shown, 0..1 from its top left. */
+export interface HighlightArea {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** `cfi`: its exact range in an EPUB. In a PDF it is one or more areas of a page. */
+export type ReaderHighlight = {
   id: string;
-  /** Its exact range. */
-  cfi: string;
   color: HighlightColorName;
   /** Has a note: a small sign in the margin shows it. */
   note: boolean;
-}
+} & ({ cfi: string } | { page: number; areas: HighlightArea[] });
 
 /** What one read-along span covers: a phrase (part of a paragraph) or a whole paragraph. */
 export type ReadAlongGranularity = 'phrase' | 'paragraph';

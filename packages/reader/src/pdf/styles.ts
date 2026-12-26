@@ -27,6 +27,7 @@ export const pdfCss = `
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08);
 }
 .carrel-pdf .page > canvas { position: absolute; display: block; pointer-events: none; }
+.carrel-pdf .page > .highlights { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .carrel-pdf .page > .note {
   position: absolute; inset: 0; display: grid; place-items: center; padding: 24px;
   text-align: center; font-size: 14px; user-select: none; -webkit-user-select: none;
@@ -84,7 +85,7 @@ export const pdfCss = `
 }
 .carrel-pdf .text ::selection { background: rgb(29 107 87 / 0.35); color: transparent; }
 .carrel-pdf[data-theme='dark'] .text ::selection { background: rgb(95 199 168 / 0.4); }
-.carrel-pdf .text br::selection { background: transparent; }
+.carrel-pdf[data-theme] .text br::selection { background: transparent; }
 /* Keeps a selection from jumping to the end of the page when the pointer is between two lines. */
 .carrel-pdf .text .end { position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; -webkit-user-select: none; }
 .carrel-pdf .text.selecting .end { top: 0; }

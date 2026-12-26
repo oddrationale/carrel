@@ -26,6 +26,7 @@ import { audienceOfEdition, changeEdition, onlyMe, within } from '../services/ac
 import {
   accessVersions,
   bookDetail,
+  booksWithPdfPageCover,
   stateOfBooks,
   summariesByIds,
   whatIsHidden,
@@ -190,7 +191,11 @@ export async function askAboutJoining(
   const opened = changed.filter(opens);
   const hides = (b: BookSummary) => inside.get(b.id)!.some((e) => e.hidden);
   const partly = opened.some(hides);
-  const cover = !into.coverUrl && from.find((b) => b.coverUrl);
+  const drawn = await booksWithPdfPageCover(now, [intoId, ...fromIds]);
+  const replacesPage = drawn.has(intoId);
+  const cover =
+    (!into.coverUrl || replacesPage) &&
+    from.find((b) => b.coverUrl && (!replacesPage || !drawn.has(b.id)));
   const question: Question = {
     about,
     words: [
@@ -212,7 +217,7 @@ export async function askAboutJoining(
             cover &&
               !cover.shared &&
               !opens(cover) &&
-              `${byline(into)} has no cover, so it gets the cover of ${byline(cover)}. Everyone will see it.`,
+              `${byline(into)} ${replacesPage ? 'uses its PDF’s first page as its cover' : 'has no cover'}, so it gets the cover of ${byline(cover)}. Everyone will see it.`,
           ]
         : [
             movedSharing(cleanTitles(changed), cleanTitles([into])[0]!),

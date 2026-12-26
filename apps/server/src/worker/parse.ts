@@ -84,7 +84,7 @@ function start(memoryMb: number, drawing = false): ChildProcessWithoutNullStream
   const child = prlimit
     ? spawn(
         '/usr/bin/prlimit',
-        ['--core=0', '--as=3221225472', '--', process.execPath, ...args],
+        ['--core=0', '--as=4294967296', '--', process.execPath, ...args],
         options,
       )
     : spawn(process.execPath, args, options);

@@ -422,6 +422,10 @@ describe('a hidden file', () => {
     expect(await asked('move_files', move)).toContain(
       `${DAYS} has no cover, so it gets the cover of “Own by Pip”. Everyone will see it.`,
     );
+    await ctx.sql`update books set cover_path = 'cover.jpg', cover_from = 'pdf_page' where id = ${library.other}::uuid`;
+    expect(await asked('move_files', move)).toContain(
+      `${DAYS} uses its PDF’s first page as its cover, so it gets the cover of “Own by Pip”. Everyone will see it.`,
+    );
   });
 });
 

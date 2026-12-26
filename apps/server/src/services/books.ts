@@ -222,6 +222,13 @@ export function summaryQuery(
     limit ${limit} offset ${offset}`;
 }
 
+export async function booksWithPdfPageCover(ctx: PersonCtx, ids: string[]): Promise<Set<string>> {
+  const rows = await ctx.sql<{ id: string }[]>`
+    select b.id from books b where b.id = any(${ids}::uuid[]) and ${ownBook(ctx, 'b')}
+      and b.cover_from = 'pdf_page'`;
+  return new Set(rows.map((b) => b.id));
+}
+
 export async function summariesByIds(ctx: PersonCtx, ids: string[]): Promise<BookSummary[]> {
   if (!ids.length) return [];
   const rows = await summaryQuery(

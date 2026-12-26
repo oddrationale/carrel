@@ -67,6 +67,7 @@ import type {
   StatusResponse,
   StudyStats,
   StudySummary,
+  StudyCards,
   TocResponse,
   UndoRequest,
   UndoResponse,
@@ -457,26 +458,38 @@ export function createClient(opts: ClientOptions) {
     })) as T;
 
   /**
-   * Every book and shelf at once, with the tag to ask with next time; null when nothing changed since `tag`. Fails
-   * when the answer isn't whole, so what isn't in it is gone.
+   * Something whole that is kept as a copy, with the tag to ask with next time; null when nothing changed since `tag`.
+   * Fails when the answer isn't whole, so what isn't in it is gone.
    */
-  async function libraryCatalog(
-    tag?: string,
-  ): Promise<{ tag: string | null; catalog: LibraryCatalog } | null> {
+  async function getWhole<T>(
+    path: string,
+    tag: string | undefined,
+    isWhole: (body: Partial<T> | undefined) => boolean,
+  ): Promise<{ tag: string | null; body: T } | null> {
     let status = 0;
     let newTag: string | null = null;
-    const catalog = (await send(
-      '/library/catalog',
+    const body = await send(
+      path,
       { method: 'GET', headers: tag ? { 'If-None-Match': tag } : {} },
       (answer) => {
         status = answer.status;
         newTag = answer.headers.get('ETag');
       },
-    )) as LibraryCatalog | undefined;
+    );
     if (status === 304 && tag) return null;
-    if (!Array.isArray(catalog?.books) || !Array.isArray(catalog.shelves))
+    if (!isWhole(body as Partial<T> | undefined))
       throw new ApiError(status, 'bad_answer', 'Something went wrong. Try again.');
-    return { tag: newTag, catalog };
+    return { tag: newTag, body: body as T };
+  }
+
+  /** Every book and shelf. */
+  async function libraryCatalog(tag?: string) {
+    const answer = await getWhole<LibraryCatalog>(
+      '/library/catalog',
+      tag,
+      (a) => Array.isArray(a?.books) && Array.isArray(a.shelves),
+    );
+    return answer && { tag: answer.tag, catalog: answer.body };
   }
 
   /** POST /uploads with the file as the raw body. */
@@ -706,21 +719,11 @@ export function createClient(opts: ClientOptions) {
     putProgress: (editionId: string, body: PutProgressRequest) =>
       put<Progress>(`/progress/${enc(editionId)}`, body),
 
-    async bookmarks(tag?: string): Promise<{ tag: string | null; bookmarks: Bookmark[] } | null> {
-      let status = 0;
-      let newTag: string | null = null;
-      const list = (await send(
-        '/bookmarks',
-        { method: 'GET', headers: tag ? { 'If-None-Match': tag } : {} },
-        (answer) => {
-          status = answer.status;
-          newTag = answer.headers.get('ETag');
-        },
-      )) as BookmarkList | undefined;
-      if (status === 304 && tag) return null;
-      if (!Array.isArray(list?.items))
-        throw new ApiError(status, 'bad_answer', 'Something went wrong. Try again.');
-      return { tag: newTag, bookmarks: list.items };
+    async bookmarks(tag?: string) {
+      const answer = await getWhole<BookmarkList>('/bookmarks', tag, (a) =>
+        Array.isArray(a?.items),
+      );
+      return answer && { tag: answer.tag, bookmarks: answer.body.items };
     },
     putBookmark: (id: string, body: PutBookmarkRequest) =>
       put<Bookmark>(`/bookmarks/${enc(id)}`, body),
@@ -780,6 +783,9 @@ export function createClient(opts: ClientOptions) {
     deleteCard: (id: string) => del<OkResponse>(`/cards/${enc(id)}`),
     /** For Undo, use `undeleteCard`: it also works when the server can't. (Level 32) */
     restoreCard: (id: string) => post<Card>(`/cards/${enc(id)}/restore`),
+    /** Every card with its schedule, to keep a copy (level 35). */
+    studyCards: (tag?: string) =>
+      getWhole<StudyCards>('/study/cards', tag, (a) => Array.isArray(a?.cards)),
     reviewNext: (deckId?: string) => get<ReviewNextResponse>('/review/next', { deckId }),
     /** To answer cards, use `createCardAnswers`: it makes the ids and knows what to take back. */
     review: (cardId: string, body: ReviewRequest) =>

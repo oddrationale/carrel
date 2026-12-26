@@ -8,7 +8,7 @@ import postgres from 'postgres';
 import { afterAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { loadConfig } from '../src/config.js';
 import { runMigrations, type Database } from '../src/db/index.js';
-import { newSchedule, schedule } from '../src/lib/fsrs.js';
+import { newSchedule, schedule } from '@carrel/shared/schedule';
 import { forPerson, type Role } from '../src/services/context.js';
 import {
   getDeck,

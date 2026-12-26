@@ -69,6 +69,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   }),
   'GET /decks': () => ({ path: '/decks', other: 200 }),
   'GET /study/summary': () => ({ path: '/study/summary', other: 200 }),
+  'GET /study/cards': () => ({ path: '/study/cards', other: 200 }),
   'GET /study/stats': () => ({ path: '/study/stats', other: 200 }),
   'GET /review/next': (l) => ({
     path: '/review/next',

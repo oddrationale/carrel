@@ -9,11 +9,20 @@ import type {
   ReviewNextResponse,
   ReviewReceipt,
   ReviewResponse,
+  StudyCards,
   StudyStats,
   StudySummary,
   UndoRequest,
 } from '@carrel/shared';
 import { addDays, formatDurationLabel, startOfDay } from '@carrel/shared';
+import {
+  previewIntervals,
+  schedule,
+  stateName,
+  RATINGS,
+  type RatingName,
+  type Schedule,
+} from '@carrel/shared/schedule';
 import type { PersonCtx } from './context.js';
 import { publish } from '../lib/events.js';
 import {
@@ -30,14 +39,6 @@ import {
   type Condition,
 } from './access.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
-import {
-  previewIntervals,
-  schedule,
-  stateName,
-  RATINGS,
-  type RatingName,
-  type Schedule,
-} from '../lib/fsrs.js';
 import type { CardSchedule, ReplacedSchedules } from '../db/schema.js';
 import { getSettings } from './settings.js';
 import { studyDay, type StudyDay } from './study-day.js';
@@ -751,4 +752,38 @@ export async function studyStats(ctx: PersonCtx, now = new Date()): Promise<Stud
     studyDays: studied.map((r) => past.days[r.n - 1]!),
     forecast: ahead.days.slice(0, 14).map((date, i) => ({ date, count: counts.get(i) ?? 0 })),
   };
+}
+
+/**
+ * All the viewer's cards with their schedules, as of one moment, and what else says which ones come up: the same as
+ * `queue` and `doneToday` go by.
+ */
+export async function studyCards(viewer: PersonCtx): Promise<StudyCards> {
+  let all: StudyCards | undefined;
+  await viewer.sql.begin('isolation level repeatable read read only', async (tx) => {
+    const ctx: PersonCtx = { ...viewer, sql: tx as unknown as typeof viewer.sql };
+    const { zone, start } = await studyDay(ctx, new Date());
+    const { newCardsPerDay } = await getSettings(ctx);
+    const today = await tx<{ cardId: string; rating: number; at: Date; first: boolean }[]>`
+      select lr.card_id as "cardId", lr.rating, lr.reviewed_at as at, lr.state_before = 0 as first
+      from ${live(ctx)} lr where lr.reviewed_at >= ${start} order by lr.reviewed_at, lr.id`;
+    const decks = await tx<StudyCards['decks']>`
+      select d.id, d.book_id as "bookId", b.title as "bookTitle" from decks d join books b on b.id = d.book_id
+      where ${inLibrary(ctx, 'b')} and ${ownDeck(ctx, 'd')} order by b.sort_title, b.id`;
+    const cards = await tx<CardRow[]>`
+      select c.* from ${cardsOf(ctx)} c join books b on b.id = c.book_id and ${inLibrary(ctx, 'b')}
+      order by c.created_at, c.id`;
+    all = {
+      zone,
+      dayStart: start.toISOString(),
+      newCardsPerDay,
+      today: today.map((a) => ({ ...a, rating: RATING_NAMES[a.rating]!, at: a.at.toISOString() })),
+      decks: [...decks],
+      cards: cards.map((r) => {
+        const { state: _, due: _due, lastReview: _last, ...memory } = scheduleFromRow(r);
+        return { ...cardFromRow(r), memory };
+      }),
+    };
+  });
+  return all!;
 }

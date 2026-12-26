@@ -3,7 +3,6 @@
  * phone takes for gone. So it's read as of one moment, and who sees what comes from the same conditions as every other
  * list (access.ts), with no filter of its own.
  */
-import { createHash } from 'node:crypto';
 import type { LibraryCatalog } from '@carrel/shared';
 import type postgres from 'postgres';
 import type { PersonCtx } from './context.js';
@@ -53,7 +52,3 @@ async function readCatalog(now: PersonCtx): Promise<LibraryCatalog> {
     shelves: shelves.map((s) => ({ ...s, bookIds: on.get(s.id) ?? [] })),
   };
 }
-
-/** What a catalog goes by: another one as soon as anything in it is different, also only who sees it. */
-export const catalogTag = (catalog: LibraryCatalog): string =>
-  `W/"${createHash('sha256').update(JSON.stringify(catalog)).digest('hex').slice(0, 32)}"`;

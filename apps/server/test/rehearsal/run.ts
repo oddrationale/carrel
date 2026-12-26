@@ -37,7 +37,7 @@ import postgres from 'postgres';
 import { connect, runMigrations } from '../../src/db/index.js';
 import { migrateUpTo } from '../old-library.js';
 import { hashToken, newToken } from '../../src/lib/auth.js';
-import { RATINGS, schedule, type RatingName } from '../../src/lib/fsrs.js';
+import { RATINGS, schedule, type RatingName } from '@carrel/shared/schedule';
 import { TOKEN_PREFIX } from '../../src/services/tokens.js';
 import { startPostgres, type ThrowawayPostgres } from '../postgres.js';
 import type { Answers, Questions } from './ask.js';

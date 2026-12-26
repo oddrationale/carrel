@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { Context } from 'hono';
 import { z } from '@hono/zod-openapi';
 import {
   ApiErrorBody,
@@ -62,6 +63,7 @@ import {
   SourcesResponse,
   StudyStats,
   StudySummary,
+  StudyCards,
   TocResponse,
   UndoRequest,
   UndoResponse,
@@ -102,7 +104,7 @@ import {
   removeFromShelf,
   resolveNeedsLook,
 } from '../services/catalog.js';
-import { catalogTag, libraryCatalog } from '../services/library-catalog.js';
+import { libraryCatalog } from '../services/library-catalog.js';
 import { deleteBookmark, listBookmarks, putBookmark } from '../services/bookmarks.js';
 import { getProgress, putProgress } from '../services/progress.js';
 import { audioManifest, workFile } from '../services/work-file.js';
@@ -123,6 +125,7 @@ import {
   createCard,
   deleteCard,
   restoreCard,
+  studyCards,
   getDeck,
   listDecks,
   patchCard,
@@ -139,6 +142,14 @@ const ShelfBookParam = z.object({
   id: z.string().uuid().toLowerCase(),
   bookId: z.string().uuid().toLowerCase(),
 });
+
+/** Tags an answer that apps keep a copy of (one person's) by all that is in it. Returns whether they have this one. */
+function hadBefore(c: Context, answer: object): boolean {
+  const tag = `W/"${createHash('sha256').update(JSON.stringify(answer)).digest('hex').slice(0, 32)}"`;
+  c.header('ETag', tag);
+  c.header('Cache-Control', 'private, no-cache');
+  return hasTag(c.req.header('if-none-match'), tag);
+}
 
 export function apiRoutes() {
   const r = newRouter();
@@ -173,12 +184,7 @@ export function apiRoutes() {
     }),
     async (c) => {
       const catalog = await libraryCatalog(ctxOf(c));
-      const tag = catalogTag(catalog);
-      c.header('ETag', tag);
-      // (It's one person's. A copy may be kept, and is asked about every time.)
-      c.header('Cache-Control', 'private, no-cache');
-      if (hasTag(c.req.header('if-none-match'), tag)) return c.body(null, 304);
-      return c.json(catalog, 200);
+      return hadBefore(c, catalog) ? c.body(null, 304) : c.json(catalog, 200);
     },
   );
 
@@ -448,11 +454,7 @@ export function apiRoutes() {
     }),
     async (c) => {
       const list = await listBookmarks(ctxOf(c));
-      const tag = `W/"${createHash('sha256').update(JSON.stringify(list)).digest('hex').slice(0, 32)}"`;
-      c.header('ETag', tag);
-      c.header('Cache-Control', 'private, no-cache');
-      if (hasTag(c.req.header('if-none-match'), tag)) return c.body(null, 304);
-      return c.json(list, 200);
+      return hadBefore(c, list) ? c.body(null, 304) : c.json(list, 200);
     },
   );
   thin(r, IN_APP, 'put /bookmarks/{id}', {
@@ -731,6 +733,28 @@ export function apiRoutes() {
   });
 
   // ---------------------------------------------------------------- Study
+  r.openapi(
+    route(IN_APP, {
+      method: 'get',
+      path: '/study/cards',
+      operationId: 'listStudyCards',
+      summary: 'Get all your flashcards with their schedules, to keep a copy',
+      'x-carrel': { effect: 'read', idempotent: true },
+      tags: ['study'],
+      description:
+        'Every card in the library, as of one moment, and what else decides which ones come up today. Send the ' +
+        '`ETag` of the last answer as `If-None-Match`: when nothing changed, the answer is a 304 without content.',
+      responses: {
+        200: json(StudyCards),
+        304: { description: 'Nothing changed' },
+        401: errors[401],
+      },
+    }),
+    async (c) => {
+      const cards = await studyCards(ctxOf(c));
+      return hadBefore(c, cards) ? c.body(null, 304) : c.json(cards, 200);
+    },
+  );
   thin(r, READ, 'get /study/summary', {
     operationId: 'getStudySummary',
     summary: 'Get the books with cards due and time to study them',

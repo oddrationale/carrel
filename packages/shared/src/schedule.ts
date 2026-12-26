@@ -11,7 +11,7 @@ import {
   type Card as FsrsCard,
   type Grade,
 } from 'ts-fsrs';
-import { formatInterval } from '@carrel/shared';
+import { formatInterval } from './format.js';
 
 export const AGAIN_STEP_MS = 10 * 60 * 1000;
 export const TARGET_RETENTION = 0.9;

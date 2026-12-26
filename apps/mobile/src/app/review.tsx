@@ -226,9 +226,13 @@ export default function ReviewScreen() {
               snack.show('Card deleted.', {
                 action: 'Undo',
                 onAction: async () => {
-                  await undeleteCard(client, card).catch((e: unknown) => snack.show(messageOf(e)));
-                  phone.study.edited(card.id, undefined);
-                  review.edited(null);
+                  try {
+                    await undeleteCard(client, card);
+                    phone.study.edited(card.id, undefined);
+                    review.edited(null);
+                  } catch (e) {
+                    snack.show(messageOf(e));
+                  }
                 },
               });
             } catch {

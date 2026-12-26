@@ -187,10 +187,10 @@ export default function SettingsScreen() {
         ? `Your latest changes to ${plural(marks, 'bookmark')} are not saved on the server. You will lose them. To keep them, connect to the internet first.`
         : null,
       cards
-        ? `Your answers to ${plural(cards, 'card')} are not saved on the server. You will lose them. To keep them, connect to the internet first.`
+        ? `Your changes to ${plural(cards, 'card')} are not saved on the server. You will lose them. To keep them, connect to the internet first.`
         : null,
       marks === null || cards === null
-        ? 'Bookmarks and answers to cards that are not on the server yet may be lost.'
+        ? 'Changes to bookmarks and cards that are not on the server yet may be lost.'
         : null,
     ];
     Alert.alert('Sign out?', message.filter(Boolean).join('\n\n'), [

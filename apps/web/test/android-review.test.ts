@@ -38,7 +38,15 @@ let trouble: 'offline' | 'reply' | 'old' | 'conflict' | null;
 let meanwhile: ((what: string) => unknown) | null;
 let left: UnsureAnswer | null;
 let said: string[];
+/** How far the server's clock is ahead of the phone's. */
+let ahead: number;
 let ids: number;
+
+/** Where the app keeps an answer until it is sure of it. */
+const unsure = {
+  get: async () => left,
+  set: async (answer: UnsureAnswer | null) => void (left = answer),
+};
 
 const cardOf = (id: string) => {
   let now = newSchedule(new Date(MADE));
@@ -72,6 +80,7 @@ const everything = (): StudyCards => ({
 const reached = async (what: string) => {
   if (trouble === 'offline') throw offline();
   asked.push(what);
+  phone.clock.heard(Date.now() + ahead);
 };
 const reply = async (what: string) => {
   await meanwhile?.(what);
@@ -84,10 +93,10 @@ const client = {
   libraryCatalog: () => Promise.reject(offline()),
   async studyCards(tag?: string) {
     await reached('cards');
-    if (trouble === 'old') throw new ApiError(404, 'server_too_old', 'Update your server.');
     const body = everything();
     const now = JSON.stringify(body);
     await reply('cards');
+    if (trouble === 'old') throw new ApiError(404, 'server_too_old', 'Update your server.');
     return tag === now ? null : { tag: now, body };
   },
   async review(cardId: string, { id, rating, answeredAt }: { [key: string]: unknown }) {
@@ -110,7 +119,7 @@ const client = {
 };
 
 function start(userId = 'ishmael') {
-  phone = openPhone({ disk, userId });
+  phone = openPhone({ disk, userId, unsure });
 }
 const connect = () => phone.connect({ client, url: 'http://carrel.test', remote: {} as never });
 const sync = () => phone.study.sync();
@@ -127,7 +136,7 @@ async function open(userId = 'ishmael') {
     clock: phone.clock,
     newId: () => `id-${++ids}`,
     userId,
-    store: { get: () => left, set: (answer) => void (left = answer) },
+    store: unsure,
     say: (message) => said.push(message),
     onLeft: () => round.end(),
   });
@@ -163,6 +172,7 @@ beforeEach(async () => {
   left = null;
   said = [];
   ids = 0;
+  ahead = 0;
   start();
   connect();
   await sync();
@@ -187,7 +197,7 @@ it('keeps answers and Undo without a connection, also over a restart, and sends 
   trouble = null;
   connect();
   await sync();
-  expect(asked).toEqual(['a good', 'b again', 'undo c', 'cards']);
+  expect(asked).toEqual(['cards', 'a good', 'b again', 'undo c', 'cards']);
   expect([there(), phone.study.unsent, await here()]).toEqual([
     ['a good', 'b again'],
     0,
@@ -197,7 +207,7 @@ it('keeps answers and Undo without a connection, also over a restart, and sends 
   restart();
   connect();
   await sync();
-  expect([sentSince(4), await here()]).toEqual([[], ['a', 'b']]);
+  expect([sentSince(5), await here()]).toEqual([[], ['a', 'b']]);
   // Ten minutes after "Again".
   vi.advanceTimersByTime(11 * MINUTE);
   expect(asks(await open())).toBe('b');
@@ -359,12 +369,8 @@ it('counts an answer once when the phone is too full for the copy that has it', 
   meanwhile = () => (disk.full = true);
   await close(review);
   await sync();
-  const next = async () => {
-    vi.setSystemTime('2027-02-01T10:00:00Z');
-    const { item } = await phone.study.over(client).reviewNext();
-    vi.setSystemTime('2026-12-26T10:00:00Z');
-    return item;
-  };
+  const next = async () => (await phone.study.over(client).reviewNext()).item;
+  vi.advanceTimersByTime(60 * 24 * 60 * MINUTE);
   const shown = await next();
   expect(shown).toMatchObject({ card: { id: 'a', lastReview: '2026-12-26T10:00:00.000Z' } });
   disk.heal();
@@ -387,31 +393,89 @@ it('still sends what waits when the server went back to an older version', async
   await expect(phone.study.over(client).reviewNext()).rejects.toThrow('asked the server');
 });
 
-it('takes over the answer that an app from before this left', async () => {
+it('takes over the answer that an older app left, for whoever gave it', async () => {
   const given = phone.clock.now();
+  phone.close();
   left = { userId: 'ishmael', reviewId: 'old', cardId: 'b', rating: 'hard', durationMs: 1, given };
-  trouble = 'offline';
-  const review = await open();
-  expect([left, asks(review), await here()]).toEqual([null, 'a', ['b']]);
-  trouble = null;
+  start('ahab');
+  await vi.advanceTimersByTimeAsync(0);
+  expect([phone.study.unsent, left.reviewId]).toEqual([0, 'old']);
+  phone.close();
+  start();
+  await vi.advanceTimersByTimeAsync(0);
+  // (So a sign-out counts it too.)
+  expect([phone.study.unsent, left, await here()]).toEqual([1, null, ['b']]);
+  connect();
   await sync();
   expect([...answers.keys()]).toEqual(['old']);
 });
 
-it('puts a wrong clock right when the server has told its time', async () => {
+it('counts an answer once when the app ended before it was sure of it', async () => {
+  trouble = 'offline';
+  const given = phone.clock.now();
+  await (await open()).grade('hard');
   phone.close();
-  // Two hours early, and the server isn't heard before the answer.
+  left = { userId: 'ishmael', reviewId: 'id-1', cardId: 'a', rating: 'hard', durationMs: 0, given };
+  trouble = null;
+  start();
+  connect();
+  const review = await open();
+  expect([answers.size, left, asks(review)]).toEqual([1, null, 'b']);
+  vi.advanceTimersByTime(60 * 24 * 60 * MINUTE);
+  await review.load();
+  const shown = review.now.item;
+  expect(shown!.card.id).toBe('a');
+  await close(review);
+  await sync();
+  expect((await phone.study.over(client).reviewNext()).item).toEqual(shown);
+});
+
+it('keeps its cards during a review, also when an older server answers late', async () => {
+  let answer = () => {};
+  meanwhile = () => new Promise<void>((done) => (answer = done));
+  const opened = open();
+  await vi.advanceTimersByTimeAsync(2_100);
+  const review = await opened;
+  trouble = 'old';
+  answer();
+  meanwhile = null;
+  await vi.advanceTimersByTimeAsync(0);
+  await review.grade('good');
+  expect([asks(review), said]).toEqual(['b', []]);
+  await close(review);
+  await sync();
+  await expect(phone.study.over(client).reviewNext()).rejects.toThrow('asked the server');
+});
+
+it('hears what time it is before it sends an answer from a phone with a wrong clock', async () => {
+  phone.close();
   const now = Date.now();
-  vi.setSystemTime(now - 120 * MINUTE);
+  // Two hours slow.
+  ahead = 120 * MINUTE;
+  vi.setSystemTime(now - ahead);
   start();
   const review = await open();
   await review.grade('good');
   await close(review);
   vi.advanceTimersByTime(5 * MINUTE);
+  // The answer is the first thing to go, and at first even that fails.
+  trouble = 'offline';
   connect();
-  phone.clock.heard(now + 5 * MINUTE);
   await sync();
-  expect(Math.abs(Date.parse([...answers.values()][0]!.at) - now)).toBeLessThan(1000);
+  trouble = null;
+  await sync();
+  expect(asked).toEqual(['cards', 'a good', 'cards']);
+  expect([...answers.values()][0]!.at).toBe(new Date(now).toISOString());
+});
+
+it('hears it from a server that went back to an older version too', async () => {
+  trouble = 'offline';
+  await (await open()).grade('good');
+  restart();
+  trouble = 'old';
+  connect();
+  await sync();
+  expect([there(), phone.study.unsent]).toEqual([['a good'], 0]);
 });
 
 it('counts what would be lost with a sign-out, and leaves nothing for the next person', async () => {

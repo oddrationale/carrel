@@ -5,6 +5,7 @@ import {
   createPlaceSender,
   createServerClock,
   type Answer,
+  type AnswerStore,
   type BookDetail,
   type CarrelClient,
   type LibrarySearch,
@@ -68,6 +69,8 @@ export interface PhoneOptions {
   emptyImages?: () => Promise<unknown>;
   /** How the library was looked at, from when that was kept for everyone together. */
   viewBefore?: () => Partial<LibraryView>;
+  /** Where a review keeps the one answer that it isn't sure of. */
+  unsure?: AnswerStore;
   now?: () => number;
 }
 
@@ -95,6 +98,7 @@ export function openPhone({
   onFull,
   emptyImages = () => Promise.resolve(),
   viewBefore = () => ({}),
+  unsure = { get: () => null, set: () => {} },
   now,
 }: PhoneOptions) {
   if (userId !== null) {
@@ -133,6 +137,8 @@ export function openPhone({
   const own = ownDb(access.disk, userId ?? '');
   const study = createStudy({
     own,
+    person: userId ?? '',
+    left: unsure,
     clock,
     isClosed,
     isAway: () => catalog.reachable === false,

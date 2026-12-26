@@ -1,6 +1,7 @@
 import {
   ApiError,
   isRefused,
+  type AnswerStore,
   type Card,
   type CarrelClient,
   type Moment,
@@ -40,6 +41,10 @@ interface Row {
   waits: 'answer' | 'undo' | null;
 }
 
+/** The same answer once more changes nothing. An Undo of it does. */
+const PUT = `insert into answers (id, body, waits) values (?, ?, ?)
+  on conflict (id) do update set waits = 'undo' where excluded.waits = 'undo'`;
+
 /** How long a review waits for what they did on other devices. */
 const NEWS_MS = 2_000;
 
@@ -50,11 +55,16 @@ const NEWS_MS = 2_000;
  */
 export function createStudy({
   own,
+  person,
+  left,
   clock,
   isClosed,
   isAway,
 }: {
   own: OwnDb;
+  person: string;
+  /** Where a review keeps the one answer that it isn't sure of. */
+  left: AnswerStore;
   clock: ServerClock;
   isClosed: () => boolean;
   /** The server couldn't be reached just now. */
@@ -71,6 +81,7 @@ export function createStudy({
   let client: StudyAsks | null = null;
   /** The reviews that are going on: one, or none. */
   let reviews = 0;
+  let taken = false;
   const listeners = new Set<() => void>();
 
   const look = (): Copy | null => {
@@ -103,13 +114,42 @@ export function createStudy({
     unwritten = false;
   };
 
+  /**
+   * The answer that an older app left, or that was just being given when the app ended, becomes a row like all others.
+   * Before anything is sent: once a copy has it, nobody could tell.
+   */
+  const take = async () => {
+    if (taken) return;
+    const it = await left.get();
+    if (taken || isClosed()) return;
+    const isTheirs = it?.userId === person;
+    if (isTheirs) {
+      const { reviewId, cardId, rating, durationMs, given, withdrawn } = it;
+      const body: Given = { cardId, rating, durationMs, given };
+      own.change((db) =>
+        db.run(PUT, reviewId, JSON.stringify(body), withdrawn ? 'undo' : 'answer'),
+      );
+    }
+    taken = true;
+    if (isTheirs) await left.set(null);
+  };
+  const tryToTake = () => take().catch(() => {});
+  void tryToTake();
+
   /** Everything that waits goes, one after the other. Then the server says how all cards are. */
   const { go, stop } = oneAtATime(async () => {
     const mine = client;
     const over = () => isClosed() || client !== mine;
     if (!mine || over()) return;
-    for (const { id, body, waits } of rows()) {
-      if (!waits) continue;
+    await take();
+    const waiting = rows().filter((r) => r.waits);
+    // When an answer was given is said once and for all, so first hear what time it is there. (Any answer tells.)
+    if (waiting.length && !clock.known)
+      await mine.studyCards(look()?.tag ?? undefined).catch((error: unknown) => {
+        if (!clock.known) throw error;
+      });
+    if (over()) return;
+    for (const { id, body, waits } of waiting) {
       const { cardId, rating, durationMs, given } = JSON.parse(body) as Given;
       try {
         if (waits === 'undo') await mine.undoReview({ reviewId: id, cardId });
@@ -140,7 +180,7 @@ export function createStudy({
       else if (unwritten || rows().some((r) => !r.waits)) replace(look());
     } catch (error) {
       const { status, code } = error as { status?: number; code?: string };
-      if (over() || status !== 404 || code !== 'server_too_old') throw error;
+      if (over() || reviews || status !== 404 || code !== 'server_too_old') throw error;
       // It went back to a version that doesn't give them: what is here would never change any more.
       if (look()) replace(null);
     }
@@ -187,8 +227,7 @@ export function createStudy({
         const given = { at: m.at - ago, own: m.own - ago, diff: m.diff };
         const { rating, durationMs } = answer;
         const body: Given = { cardId, rating, durationMs, given };
-        const add = `insert into answers (id, body, waits) values (?, ?, 'answer') on conflict (id) do nothing`;
-        keep(add, answer.id!, JSON.stringify(body));
+        keep(PUT, answer.id!, JSON.stringify(body), 'answer');
         const { item, remaining } = now().next(answer.deckId);
         return { next: item, remaining };
       },
@@ -196,9 +235,7 @@ export function createStudy({
       async undoReview(undo) {
         if (!look()) return online.undoReview(undo);
         const { reviewId, cardId } = undo;
-        const put = `insert into answers (id, body, waits) values (?, ?, 'undo')
-          on conflict (id) do update set waits = 'undo'`;
-        keep(put, reviewId, JSON.stringify({ cardId }));
+        keep(PUT, reviewId, JSON.stringify({ cardId }), 'undo');
         return { card: now().card(cardId) };
       },
     }),
@@ -211,11 +248,11 @@ export function createStudy({
     /** For a review: from when it is `ready` until its `end` no copy comes. */
     begin() {
       let [begun, ended] = [false, false];
-      const news = client && !isAway() ? go() : undefined;
-      const wait = news && new Promise((done) => setTimeout(done, NEWS_MS));
+      const wait = () => new Promise<void>((done) => setTimeout(done, NEWS_MS));
+      const news = client && !isAway() ? Promise.race([go(), wait()]) : tryToTake();
       return {
         /** It waits a little for what they did on other devices. */
-        ready: Promise.race([news, wait]).then(() => {
+        ready: news.then(() => {
           if (ended) return;
           begun = true;
           reviews++;
@@ -234,7 +271,7 @@ export function createStudy({
       if (card === undefined) edits.delete(id);
       else edits.set(id, card);
     },
-    /** How many cards have an answer that the server doesn't have. Null: that can't be read now. */
+    /** How many cards have an answer or Undo that the server doesn't have. Null: that can't be read now. */
     get unsent(): number | null {
       try {
         const waiting = rows().filter((r) => r.waits);

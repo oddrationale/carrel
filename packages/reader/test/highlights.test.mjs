@@ -6,15 +6,7 @@ import { join } from 'node:path';
 import { highlightColors } from '../../ui-tokens/dist/index.js';
 import { HighlightLocator } from '../../shared/dist/index.js';
 import { palettes } from '../dist/lib/theme.js';
-import {
-  findChromium,
-  loadPlaywright,
-  openPage,
-  repo,
-  serve,
-  shotsDir,
-  step,
-} from './harness.mjs';
+import { findChromium, loadPlaywright, openPage, repo, serve, shotsDir, step } from './harness.mjs';
 
 const { strToU8, zipSync } = createRequire(join(repo, 'apps/server/package.json'))('fflate');
 
@@ -176,7 +168,11 @@ try {
         opened: [],
         taps: 0,
       });
-      assert.notEqual((await msgs('relocate')).at(-1).locator.cfi, before, 'the edge turns the page');
+      assert.notEqual(
+        (await msgs('relocate')).at(-1).locator.cfi,
+        before,
+        'the edge turns the page',
+      );
       await s.move({ type: 'goTo', cfi: highlights[0].cfi });
     } else
       assert.deepEqual(await tap(noted.sign), { opened: ['noted'], taps: 0 }, 'the sign opens it');

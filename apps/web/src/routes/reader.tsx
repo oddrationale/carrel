@@ -20,6 +20,7 @@ import {
   type ReaderTocItem,
   type RelocateEvent,
   type SearchHit,
+  type SelectionEvent,
 } from '@carrel/reader';
 import type { BookDetail, Progress } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
@@ -37,6 +38,7 @@ import { useSavePlace } from '../lib/save-place';
 import { useReadingAwake } from '../lib/awake';
 import { barButton, Drawer, PALETTE, ThemeChoice, type Pal } from '../components/reader-parts';
 import { ContentsTabs, useBookmarks } from '../components/Bookmarks';
+import { SelectionBar, useHighlights } from '../components/Highlights';
 
 /** Only fetched when a PDF is opened. */
 const PdfReaderView = lazy(() => import('./pdf-reader'));
@@ -219,8 +221,10 @@ function ReaderView({
   const [toc, setToc] = useState<ReaderTocItem[]>([]);
   const [panel, setPanel] = useState<Panel>(null);
   const [fromHit, setFromHit] = useState(false);
-  const [selection, setSelection] = useState<{ cfi: string; href: string } | null>(null);
-  /** "Listen from here" is being pressed. iOS takes the selection away as soon as something else is touched. */
+  const [selection, setSelection] = useState<SelectionEvent | null>(null);
+  /** The last thing that touched the text was a mouse: then the bar goes beside what they selected. */
+  const mouse = useRef(window.matchMedia('(pointer: fine)').matches);
+  /** The bar is being pressed. iOS takes the selection away as soon as something else is touched. */
   const pressing = useRef(false);
   const selectionGone = useRef(false);
   const say = useSnack();
@@ -266,6 +270,10 @@ function ReaderView({
   const places = useRef(marks.places);
   places.current = marks.places;
   useEffect(() => readerRef.current?.setBookmarks(marks.places), [marks.places]);
+  const highlights = useHighlights(editionId);
+  const highlightsRef = useRef(highlights);
+  highlightsRef.current = highlights;
+  useEffect(() => readerRef.current?.setHighlights(highlights.drawn), [highlights.drawn]);
 
   // ---- open the book ------------------------------------------------------------------------
   useEffect(() => {
@@ -290,11 +298,12 @@ function ReaderView({
       flow,
       onSelect: (e) => {
         selectionGone.current = !e;
-        if (e || !pressing.current) setSelection(e && { cfi: e.cfi, href: e.href });
+        if (e || !pressing.current) setSelection(e);
       },
       onSection: (doc: Document) => {
         // Touches and keys in the book don't reach the page around it.
         awake.watch(doc);
+        doc.addEventListener('pointerdown', (e) => (mouse.current = e.pointerType === 'mouse'));
         // A quick double tap on the text zoomed the page in. Pinching still does.
         if (isIOS) doc.documentElement.style.touchAction = 'manipulation';
       },
@@ -309,6 +318,10 @@ function ReaderView({
       },
       onToc: (items) => setToc(items),
       onBookmarks: marks.setHere,
+      onHighlight: (id) => {
+        const { list, edit } = highlightsRef.current;
+        edit(list.find((h) => h.id === id) ?? null);
+      },
       onReadAlongSeek: ({ spanIndex }) => seekRef.current(spanIndex),
       onReady: ({ layout }) => {
         setFixed(layout === 'fixed');
@@ -317,6 +330,7 @@ function ReaderView({
       onError: (err) => setError(err.message || 'Can’t open this book.'),
     });
     r.setBookmarks(places.current);
+    r.setHighlights(highlightsRef.current.drawn);
     readerRef.current = r;
     (window as unknown as { __carrelReader: ReaderHandle }).__carrelReader = r;
     r.ready
@@ -380,7 +394,12 @@ function ReaderView({
     return () => window.removeEventListener('keydown', onKey);
   }, [panel]);
 
-  /** Let go of "Listen from here", perhaps without pressing it. */
+  const unselect = () => {
+    pressing.current = false;
+    readerRef.current?.clearSelection();
+    setSelection(null);
+  };
+  /** Let go of the bar, perhaps without pressing anything. */
   const released = () => {
     if (!pressing.current) return;
     pressing.current = false;
@@ -406,6 +425,8 @@ function ReaderView({
     await navigate({ to: '/listen/$editionId', params: { editionId: readAlong.audioEditionId } });
   };
 
+  const canListen = !!readAlong && !along.state.loading;
+  const selected = selection?.highlight && { text: selection.text, highlight: selection.highlight };
   const footer = loc
     ? `${pct(loc.fraction)}% of book${loc.minutesLeftInChapter != null ? ` · ${loc.minutesLeftInChapter <= 1 ? 'Less than a minute' : `About ${loc.minutesLeftInChapter} min`} left in chapter` : ''}`
     : '';
@@ -530,10 +551,29 @@ function ReaderView({
             </p>
           </div>
         )}
-        {selection && readAlong && !along.state.loading && (
-          <button
-            type="button"
-            className="btn btn-primary absolute bottom-4 left-1/2 z-10 -translate-x-1/2 shadow-[var(--shadow-sheet)]"
+        {selection && (selected || canListen) && (selection.at || !mouse.current) && (
+          <SelectionBar
+            at={selection.at}
+            mouse={mouse.current}
+            height={host.current?.clientHeight ?? 0}
+            pal={pal}
+            disabled={!highlights.canAdd}
+            onColor={
+              selected &&
+              ((color) => void highlights.add(selected, color).then((saved) => saved && unselect()))
+            }
+            onNote={() => {
+              if (selected) highlights.addNote(selected);
+              unselect();
+            }}
+            onListen={
+              canListen
+                ? () => {
+                    unselect();
+                    void along.start({ at: { cfi: selection.cfi, href: selection.href } });
+                  }
+                : undefined
+            }
             // Pressing it mustn't take the selection away first.
             onPointerDown={(e) => {
               e.preventDefault();
@@ -542,17 +582,7 @@ function ReaderView({
             }}
             onPointerUp={() => window.setTimeout(released, 400)}
             onPointerCancel={released}
-            onClick={() => {
-              const at = selection;
-              pressing.current = false;
-              readerRef.current?.clearSelection();
-              setSelection(null);
-              void along.start({ at });
-            }}
-            data-testid="listen-from-here"
-          >
-            <Headphones size={20} strokeWidth={1.75} /> Listen from here
-          </button>
+          />
         )}
         {panel === 'text' && (
           <TextPanel
@@ -571,6 +601,7 @@ function ReaderView({
           <Drawer pal={pal} title={bookTitle} onClose={() => setPanel(null)}>
             <ContentsTabs
               marks={marks}
+              highlights={highlights}
               pal={pal}
               label="Chapters"
               onGo={(locator) => {
@@ -610,8 +641,9 @@ function ReaderView({
       </div>
 
       {marks.dialog}
-      {/* (Messages stay clear of the line at the foot, and of the read-along bar.) */}
-      <style>{`:root{--snack-bottom:calc(${along.state.on ? 88 : 48}px + var(--safe-bottom))}`}</style>
+      {highlights.dialog}
+      {/* (Messages stay clear of the line at the foot, and of the bars.) */}
+      <style>{`:root{--snack-bottom:calc(${(along.state.on ? 88 : 48) + (selection && !mouse.current ? 80 : 0)}px + var(--safe-bottom))}`}</style>
       {along.state.on ? (
         <ReadAlongBar
           pal={pal}

@@ -70,7 +70,7 @@ export function createHighlights(ctx: {
   /** Its range, if it is in the section on screen. */
   rangeOf(cfi: string): Range | null;
   /** Where the sign for a note goes, beside this line. */
-  signX(line: LineBox): number;
+  signX: (line: LineBox) => number;
 }) {
   let highlights: ReaderHighlight[] = [];
   let keys: string[] = [];

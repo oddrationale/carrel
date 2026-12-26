@@ -1,13 +1,14 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Bookmark as BookmarkIcon, Ellipsis, Trash2 } from 'lucide-react';
+import { Bookmark as BookmarkIcon, Ellipsis } from 'lucide-react';
 import type { ReaderBookmark } from '@carrel/reader';
 import { newAnswerId } from '@carrel/client';
 import type { Bookmark, Locator } from '@carrel/shared';
-import { api, ApiError, errorMessage, qk, queryClient } from '../lib/api';
+import { api, qk, queryClient } from '../lib/api';
 import { meQuery } from '../lib/places';
 import { pct } from '../lib/format';
-import { Dialog } from './Dialog';
+import { HighlightList, type Highlights } from './Highlights';
+import { failed, MarkDialog, updateList } from './MarkDialog';
 import { useSnack } from './Snackbar';
 import { Segmented } from './ui';
 import { barButton, PALETTE, type Pal } from './reader-parts';
@@ -18,18 +19,6 @@ export interface BookmarkPlace {
   fraction: number;
   label: string;
 }
-
-const failed = (verb: 'save' | 'delete', err: unknown) =>
-  err instanceof ApiError && err.status === 0
-    ? `Can’t ${verb} the bookmark. Check your connection and try again.`
-    : errorMessage(err);
-
-const update = async (change: (list: Bookmark[]) => Bookmark[]) => {
-  // (A list asked for before the change mustn't undo it.)
-  await queryClient.cancelQueries({ queryKey: qk.bookmarks });
-  queryClient.setQueryData<Bookmark[]>(qk.bookmarks, (old) => old && change(old));
-  void queryClient.invalidateQueries({ queryKey: qk.bookmarks });
-};
 
 /** What says where a bookmark is in an ebook. */
 export const chapterAndPercent = (b: Bookmark) => [b.label, `${pct(b.fraction)}%`];
@@ -69,7 +58,7 @@ export function useBookmarks(
   const put = async (b: Bookmark) => {
     const { id, ...body } = b;
     const saved = await api.putBookmark(id, { ...body, userId: userId! });
-    await update((old) => [...old.filter((x) => x.id !== id), saved]);
+    await updateList<Bookmark>(qk.bookmarks, (old) => [...old.filter((x) => x.id !== id), saved]);
     return saved;
   };
 
@@ -93,7 +82,7 @@ export function useBookmarks(
       );
       say('Bookmark added.', 'Add name', () => setEditing(saved));
     } catch (err) {
-      say(failed('save', err));
+      say(failed('save', 'bookmark', err));
     } finally {
       setAdding(false);
     }
@@ -139,7 +128,7 @@ export function useBookmarks(
         }}
         onDelete={async () => {
           await api.deleteBookmark(editing.id, userId!);
-          await update((old) => old.filter((b) => b.id !== editing.id));
+          await updateList<Bookmark>(qk.bookmarks, (old) => old.filter((b) => b.id !== editing.id));
         }}
       />
     ),
@@ -150,121 +139,60 @@ export type Bookmarks = ReturnType<typeof useBookmarks>;
 
 function BookmarkDialog({
   bookmark,
-  where,
-  fallback,
-  onClose,
   onSave,
-  onDelete,
+  ...dialog
 }: {
   bookmark: Bookmark;
   where: string;
-  /** Gets the focus when what opened this is gone: a deleted row, a message. */
   fallback: React.RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   onSave: (name: string | null) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
   const [name, setName] = useState(bookmark.name ?? '');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  useEffect(
-    () => () => {
-      // (After the dialog has given the focus back, if it could.)
-      window.setTimeout(() => {
-        if (document.activeElement !== document.body) return;
-        const tab = document.querySelector<HTMLElement>(
-          ':is(#reader-panel, .dialog) [aria-checked="true"]',
-        );
-        (tab ?? fallback.current)?.focus();
-      });
-    },
-    [fallback],
-  );
-  const run = async (verb: 'save' | 'delete', work: () => Promise<void>) => {
-    setBusy(true);
-    setError('');
-    try {
-      await work();
-      onClose();
-    } catch (err) {
-      setError(failed(verb, err));
-      setBusy(false);
-    }
-  };
   return (
-    <Dialog
-      open
-      onClose={onClose}
+    <MarkDialog
+      kind="bookmark"
       title="Bookmark"
-      width={420}
-      footer={
-        <>
-          <button
-            type="button"
-            className="btn btn-text btn-danger -ml-3"
-            disabled={busy}
-            onClick={() => void run('delete', onDelete)}
-          >
-            <Trash2 size={18} /> Delete
-          </button>
-          <span className="flex-1" />
-          <button type="button" className="btn btn-text" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" form="bookmark-form" className="btn btn-primary" disabled={busy}>
-            Save
-          </button>
-        </>
-      }
+      onSave={() => onSave(name.trim() || null)}
+      {...dialog}
     >
-      <form
-        id="bookmark-form"
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run('save', () => onSave(name.trim() || null));
-        }}
-      >
-        <p className="text-caption text-text-muted">{where}</p>
-        <div className="field">
-          <label htmlFor="bookmark-name">Name</label>
-          <input
-            id="bookmark-name"
-            className="input"
-            maxLength={500}
-            autoComplete="off"
-            data-autofocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          {error && (
-            <p className="err" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
-      </form>
-    </Dialog>
+      <div className="field">
+        <label htmlFor="bookmark-name">Name</label>
+        <input
+          id="bookmark-name"
+          className="input"
+          maxLength={500}
+          autoComplete="off"
+          data-autofocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+    </MarkDialog>
   );
 }
 
-/** The contents and the bookmarks beside them: in the reader's panel, and in the player's dialog. */
+/** The contents, the bookmarks and the highlights beside them: in the reader's panel, and in the player's dialog. */
 export function ContentsTabs({
   marks,
+  highlights,
   pal,
   label,
   onGo,
   children,
 }: {
   marks: Bookmarks;
+  /** Only where there can be any */
+  highlights?: Highlights;
   /** The page's colours. No `pal`: the app's, in a dialog. */
   pal?: Pal;
   /** What the first tab is called, as the button that opens the panel. */
   label: string;
-  onGo: (locator: Locator) => void;
+  onGo: (locator: Pick<Locator, 'cfi' | 'href' | 'audioMs'>) => void;
   children: ReactNode;
 }) {
-  const [tab, setTab] = useState<'contents' | 'bookmarks'>('contents');
+  const [tab, setTab] = useState<'contents' | 'bookmarks' | 'highlights'>('contents');
   return (
     <>
       <div
@@ -288,11 +216,26 @@ export function ContentsTabs({
           options={[
             { value: 'contents', label },
             { value: 'bookmarks', label: 'Bookmarks', count: marks.list.length },
+            ...(highlights
+              ? [
+                  {
+                    value: 'highlights' as const,
+                    label: 'Highlights',
+                    count: highlights.list.length,
+                  },
+                ]
+              : []),
           ]}
         />
       </div>
       {tab === 'contents' ? (
         children
+      ) : tab === 'highlights' && highlights && pal ? (
+        <HighlightList
+          marks={highlights}
+          pal={pal}
+          onGo={({ locator }) => 'cfi' in locator && onGo(locator)}
+        />
       ) : !marks.list.length ? (
         <p className="px-5 text-caption text-text-muted" style={pal && { color: pal.muted }}>
           {marks.loadError ? 'Can’t load your bookmarks.' : 'No bookmarks.'}

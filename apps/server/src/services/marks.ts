@@ -68,6 +68,14 @@ export const listHighlights = async (ctx: PersonCtx) => ({
   items: (await listMarks(ctx, 'highlight')).map(highlightOf),
 });
 
+export async function countHighlights(ctx: PersonCtx, editionId: string) {
+  const [row] = await ctx.sql<{ n: number }[]>`
+    select count(*)::int n from marks m
+    where ${ownMark(ctx, 'm')} and m.edition_id = ${editionId}::uuid
+      and m.kind = 'highlight' and m.deleted_at is null`;
+  return row!.n;
+}
+
 const title = { bookmark: 'Bookmark', highlight: 'Highlight' };
 
 function checkPerson(ctx: PersonCtx, kind: Kind, userId: string) {

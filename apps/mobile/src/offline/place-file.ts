@@ -9,6 +9,7 @@ import {
 
 import type { Disk } from './disk';
 import { SmallFile } from './small-file';
+import type { AudioPlace } from './timeline';
 
 /**
  * Two things about each edition, in a small file of the person's own:
@@ -153,9 +154,17 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
       const { editionId } = progress;
       if (p.unsent.some((o) => idOf(o) === editionId)) return;
       const mine = p.last[editionId];
+      const { inFile }: AudioPlace = progress.locator;
       if (mine) {
-        if (mine.updatedAt === progress.updatedAt && mine.fraction === progress.fraction) return;
-        if (!settled && timeOf(mine.updatedAt) > timeOf(progress.updatedAt)) return;
+        const { inFile: known }: AudioPlace = mine.locator;
+        if (mine.updatedAt === progress.updatedAt) {
+          if (mine.fraction === progress.fraction && (known || !inFile)) return;
+          // (The same place by other times. In its file it is still where it was.)
+          if (known) {
+            const locator: AudioPlace = { ...progress.locator, inFile: known };
+            progress = { ...progress, locator };
+          }
+        } else if (!settled && timeOf(mine.updatedAt) > timeOf(progress.updatedAt)) return;
       }
       setLast(p, progress);
       save();

@@ -132,6 +132,8 @@ const screens = vi.hoisted(() => new Set<(state: string) => void>());
 let disk: FolderDisk;
 let phone: Phone;
 const copies = new Map<string, { audio: AudioResponse; files: { id: string; uri: string }[] }>();
+/** The audiobook as the server has it, when that isn't what is on the phone. */
+let onServer: AudioResponse | null = null;
 const held = new Map<string, number>();
 /** Who hears that a download got further. */
 const downloads = new Set<() => void>();
@@ -264,12 +266,23 @@ afterEach(() => {
   signOut();
   disk.end();
   copies.clear();
+  onServer = null;
   held.clear();
   setOnListenedElsewhere(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
+/** An audiobook of these files, with their minutes. */
+const recording = (...files: [string, number][]) => {
+  let startMs = 0;
+  const parts = files.map(([fileId, minutes]) => {
+    const track = { fileId, url: '', startMs, durationMs: minutes * MINUTE };
+    startMs += track.durationMs;
+    return track;
+  });
+  return { tracks: parts, durationMs: startMs, chapters: [] } as unknown as AudioResponse;
+};
 type Request = Parameters<CarrelClient['putProgress']>[1];
 type Place = Awaited<ReturnType<CarrelClient['putProgress']>>;
 /** A server for whoever signs in now. */
@@ -296,13 +309,18 @@ function library(who = 'ishmael') {
     answer();
     return place;
   });
+  const audio = vi.fn(async () => {
+    answer();
+    return onServer ?? copies.get('a')?.audio ?? recording(['one', 10], ['two', 10]);
+  });
   const client = {
     putProgress: put,
     progress: get,
+    audio,
     audioLinks: async () => ({ tracks: tracks(1), durationMs: 20 * MINUTE, chapters: [] }),
   } as unknown as CarrelClient;
   const on = signIn(client, who);
-  return { ...on, place: () => place, put, get };
+  return { ...on, place: () => place, put, get, audio };
 }
 const book: Pick<BookDetail, 'id' | 'title' | 'editions' | 'authors' | 'coverColor'> = {
   id: 'b',
@@ -354,7 +372,7 @@ describe('saving the listening place across a drop', () => {
     await progressPlayer.seekTo(30_000);
     FakePlaylist.all.at(-1)!.report();
     await settle();
-    expect(old.put).toHaveBeenCalledTimes(1);
+    expect(old.audio).toHaveBeenCalledTimes(1);
     signOut();
     const next = library('queequeg');
     connected = true;
@@ -366,7 +384,8 @@ describe('saving the listening place across a drop', () => {
     await settle();
     connected = true;
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(old.put).toHaveBeenCalledTimes(1);
+    expect(old.audio).toHaveBeenCalledTimes(1);
+    expect(old.put).not.toHaveBeenCalled();
     expect(next.place()?.locator.audioMs).toBe(10_000);
   });
 
@@ -508,6 +527,7 @@ describe('a jump in a stream', () => {
     const player = FakePlaylist.all.at(-1)!;
     player.currentTime = 30;
     player.report();
+    await settle();
     vi.advanceTimersByTime(100);
     await lib.client.putProgress('a', {
       locator: { editionId: 'a', audioMs: 934_567 },
@@ -884,14 +904,8 @@ describe('an audiobook on the phone', () => {
 
   /** The audiobook on the server and on the phone changes: a new chapter of two minutes, or a new recording. */
   const change = (...files: [string, number][]) => {
-    let startMs = 0;
-    const next = files.map(([fileId, minutes]) => {
-      const track = { fileId, url: '', startMs, durationMs: minutes * MINUTE };
-      startMs += track.durationMs;
-      return track;
-    });
     copies.set('a', {
-      audio: { tracks: next, durationMs: startMs, chapters: [] } as unknown as AudioResponse,
+      audio: recording(...files),
       files: files.map(([id]) => ({ id, uri: `file:///phone/${id}.mp3` })),
     });
     for (const tell of downloads) tell();
@@ -933,6 +947,158 @@ describe('an audiobook on the phone', () => {
     const at = progressPlayer.getState().positionMs;
     expect(at).toBeGreaterThan(14 * MINUTE + 15_000);
     expect(at).toBeLessThan(14 * MINUTE + 22_000);
+  });
+
+  describe('that is older than on the server', () => {
+    const minute = () => progressPlayer.getState().positionMs / MINUTE;
+    const minuteThere = (lib: ReturnType<typeof library>) => lib.place()!.locator.audioMs! / MINUTE;
+    /** The app is started again, and the audiobook opened. */
+    const reopen = async (lib = library()) => {
+      restart();
+      const next = { ...lib, ...signIn(lib.client) };
+      await playBook(next, book, { editionId: 'a', autoplay: false });
+      await settle();
+      return next;
+    };
+
+    it('sends the place by the server’s times, and asks for those once', async () => {
+      download();
+      onServer = recording(['one-again', 13], ['two', 10]);
+      const lib = library();
+      await playBook(lib, book, { editionId: 'a', startAtMs: 12 * MINUTE });
+      await listen(35);
+      expect(lib.put.mock.calls.length).toBeGreaterThan(2);
+      expect(lib.audio).toHaveBeenCalledOnce();
+      expect(minuteThere(lib)).toBeCloseTo(15.5, 1);
+      expect(lib.place()!.fraction).toBeCloseTo(15.5 / 23, 2);
+      expect(Object.keys(lib.place()!.locator).sort()).toEqual(['audioMs', 'editionId']);
+      await stopPlayback();
+
+      // In the older copy it is still where they were, also in a chapter that was replaced. And so in the new one.
+      await playBook(lib, book, { editionId: 'a' });
+      expect(minute()).toBeCloseTo(12.6, 1);
+      await progressPlayer.seekTo(4 * MINUTE);
+      await listen(12);
+      await stopPlayback();
+      expect(minuteThere(lib)).toBe(0);
+      let again = await reopen(lib);
+      expect(minute()).toBeCloseTo(4.2, 1);
+      await progressPlayer.seekTo(12 * MINUTE);
+      await listen(1);
+      await stopPlayback();
+      change(['one-again', 13], ['two', 10]);
+      again = await reopen(again);
+      expect(minute()).toBeCloseTo(15, 1);
+    });
+
+    it('sends what was listened to offline by the times of when it is sent', async () => {
+      download();
+      const lib = library();
+      await playBook(lib, book, { editionId: 'a', startAtMs: 12 * MINUTE });
+      await listen(12);
+      expect(minuteThere(lib)).toBeCloseTo(12.2, 1);
+      connected = false;
+      await listen(30);
+      onServer = recording(['one-again', 13], ['two', 10]);
+      await stopPlayback();
+      connected = true;
+      phone.places.wake();
+      await settle();
+      expect(phone.unsent).toBe(0);
+      expect(minuteThere(lib)).toBeCloseTo(15.7, 1);
+    });
+
+    it('asks for the times again when the library has changed', async () => {
+      download();
+      const lib = library();
+      lib.client.libraryCatalog = async () => ({ tag: 'new', catalog: { books: [], shelves: [] } });
+      await playBook(lib, book, { editionId: 'a', startAtMs: 12 * MINUTE });
+      await listen(12);
+      onServer = recording(['one-again', 13], ['two', 10]);
+      phone.catalog.refreshNow();
+      await listen(25);
+      expect(minuteThere(lib)).toBeCloseTo(15.5, 1);
+      expect(lib.audio).toHaveBeenCalledTimes(2);
+    });
+
+    it('has its place sent, whatever becomes of asking for the times', async () => {
+      download();
+      onServer = recording(['one-again', 13], ['two', 10]);
+      const lib = library();
+      // The server answers, but not with that: as before, by the copy.
+      lib.audio.mockRejectedValue(Object.assign(new Error('no'), { status: 500 }));
+      await playBook(lib, book, { editionId: 'a', startAtMs: 12 * MINUTE });
+      await listen(12);
+      expect(minuteThere(lib)).toBeCloseTo(12.2, 1);
+      // It can't be reached: the place waits, and is on the phone.
+      lib.audio.mockRejectedValue(new TypeError('offline'));
+      await listen(12);
+      expect([phone.unsent, onDisk().locator.audioMs! > 12.3 * MINUTE]).toEqual([1, true]);
+      expect(minuteThere(lib)).toBeCloseTo(12.2, 1);
+      lib.audio.mockResolvedValue(onServer);
+      await listen(20);
+      expect(phone.unsent).toBe(0);
+      expect(minuteThere(lib)).toBeGreaterThan(15);
+    });
+
+    it('has a place sent that an app before this one kept', async () => {
+      // The file as 0.31.1 wrote it.
+      const text =
+        '["69b0317fce62cc311e9",{"value":{"version":2,"unsent":[{"userId":"ishmael","body":{"locator":{"editionId":"a","audioMs":720000,"inFile":{"id":"two","ms":120000,"after":"one"}},"fraction":0.6,"label":"The Carpet-Bag","clientUpdatedAt":"2026-06-01T07:00:00.000Z"},"own":1780297200000,"diff":null}],"last":{"a":{"editionId":"a","locator":{"editionId":"a","audioMs":720000,"inFile":{"id":"two","ms":120000,"after":"one"}},"fraction":0.6,"label":"The Carpet-Bag","updatedAt":"2026-06-01T07:00:00.000Z"}}},"unread":[]}]';
+      disk.write('places/ishmael/places.1.json', text);
+      download();
+      onServer = recording(['one-again', 13], ['two', 10]);
+      const lib = library();
+      expect(phone.unsent).toBe(1);
+      await settle();
+      expect(phone.unsent).toBe(0);
+      expect(lib.place()).toMatchObject({
+        locator: { audioMs: 15 * MINUTE },
+        updatedAt: '2026-06-01T07:00:00.000Z',
+      });
+      await playBook(lib, book, { editionId: 'a', autoplay: false });
+      expect(minute()).toBe(12);
+    });
+
+    it('opens at the place of another device', async () => {
+      download();
+      onServer = recording(['one-again', 13], ['two', 10]);
+      const lib = library();
+      const elsewhere = (audioMs: number) =>
+        lib.client.putProgress('a', {
+          locator: { editionId: 'a', audioMs },
+          fraction: audioMs / onServer!.durationMs,
+          label: '',
+          clientUpdatedAt: new Date().toISOString(),
+        });
+      await elsewhere(15 * MINUTE);
+      const offers: (() => void)[] = [];
+      setOnListenedElsewhere((_, go) => void offers.push(go));
+      await playBook(lib, book, { editionId: 'a', autoplay: false });
+      await settle();
+      offers[0]!();
+      await settle();
+      expect(minute()).toBe(12);
+      await stopPlayback();
+
+      // Also when it was heard before, with the book, and there is no connection any more.
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      const progress = await elsewhere(20 * MINUTE);
+      const editions = [{ ...book.editions[0]!, progress }];
+      await phone.book({ book: async () => ({ ...book, editions }) as never }, 'b');
+      await settle();
+      connected = false;
+      await reopen(lib);
+      expect(minute()).toBe(17);
+    });
+
+    it('sends the place in a stream that began before that too', async () => {
+      const lib = library();
+      await playBook(lib, book, { editionId: 'a', startAtMs: 12 * MINUTE });
+      onServer = recording(['one-again', 13], ['two', 10]);
+      await listen(12);
+      expect(minuteThere(lib)).toBeCloseTo(15.2, 1);
+    });
   });
 
   it('has the time in the file for a bookmark, by what is loaded', async () => {

@@ -1,8 +1,8 @@
-import { isRefused, type AudioResponse, type Bookmark, type CarrelClient } from '@carrel/client';
+import { isRefused, type Bookmark, type CarrelClient } from '@carrel/client';
 
 import type { Db, Disk } from './disk';
 import { hasOwn, openOwn, transaction } from './own-db';
-import { audioPlace, inTimesOf, type AudioPlace } from './timeline';
+import { askOnce, audioPlace, inTimesOf, type AudioPlace } from './timeline';
 
 export type BookmarkAsks = Pick<
   CarrelClient,
@@ -86,17 +86,7 @@ export function createBookmarks({
     const mine = client;
     const over = () => isClosed() || client !== mine;
     if (!mine || over()) return;
-    const asked = new Map<string, Promise<AudioResponse | null>>();
-    const audioOf = (editionId: string) => {
-      const audio =
-        asked.get(editionId) ??
-        mine.audio(editionId).catch((error: unknown) => {
-          if (isRefused(error)) return null;
-          throw error;
-        });
-      asked.set(editionId, audio);
-      return audio;
-    };
+    const audioOf = askOnce((editionId) => mine.audio(editionId));
     for (const { id, body, waits } of rows()) {
       if (!waits) continue;
       try {

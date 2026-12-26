@@ -49,10 +49,10 @@ import {
   type PlaceFromHere,
   type ToldPlaces,
 } from './told-places';
-import { inTimesOf } from './timeline';
+import { askOnce, audioPlace, inTimesOf, type AudioPlace } from './timeline';
 import { whyItFailed } from './why';
 
-type Asks = Pick<CarrelClient, 'book' | 'progress' | 'putProgress' | 'libraryCatalog'>;
+type Asks = Pick<CarrelClient, 'book' | 'progress' | 'putProgress' | 'libraryCatalog' | 'audio'>;
 
 export interface PhoneOptions {
   disk: Disk;
@@ -112,7 +112,8 @@ export function openPhone({
   });
   const heardPlaces = (book: BookDetail) => {
     placeFile.know(book);
-    for (const { progress } of book.editions) if (progress) placeFile.heard(progress);
+    askAgain();
+    for (const { progress } of book.editions) if (progress) void hear(progress);
   };
   const downloads = createDownloads({
     disk,
@@ -140,7 +141,10 @@ export function openPhone({
     isClosed: () => access.closed,
     downloaded: () => downloads.books().map((b) => b.id),
     check: (id) => downloads.check(id),
-    onNew: (next, gone) => covers.follow(next, gone),
+    onNew(next, gone) {
+      covers.follow(next, gone);
+      askAgain();
+    },
     onAnswer() {
       covers.answered();
       void bookmarks.sync();
@@ -166,6 +170,26 @@ export function openPhone({
     if (!server) throw new Error('Not signed in');
     return server.client;
   };
+  /** The server's files of an audiobook. They are remembered until something may have changed: `askAgain`. */
+  let audioOf: ReturnType<typeof askOnce>;
+  const askAgain = () => {
+    audioOf = askOnce(async (editionId) => signedIn().audio(editionId));
+  };
+  askAgain();
+  /** Keeps a place that the server told, with the time in its file: an audiobook on the phone can be an older copy. */
+  const hear = async (told: Progress, settled?: boolean): Promise<Progress> => {
+    placeFile.heard(told, settled);
+    const { editionId, locator } = told;
+    const kept = placeFile.last(editionId);
+    if (kept?.updatedAt === told.updatedAt && 'inFile' in kept.locator) return kept;
+    if (locator.audioMs === undefined || !downloads.copy(editionId)?.audio) return told;
+    const audio = await audioOf(editionId).catch(() => null);
+    if (!audio || access.closed) return told;
+    const place = audioPlace(editionId, audio.tracks, locator.audioMs);
+    const placed = { ...told, locator: { ...locator, ...place } };
+    placeFile.heard(placed);
+    return placed;
+  };
   const sender = createPlaceSender({
     read: async (editionId) => {
       const there = await signedIn().progress(editionId);
@@ -179,14 +203,27 @@ export function openPhone({
   const places = createPlaceKeeper({
     store: placeFile.store,
     clock,
-    put(editionId, body) {
-      // (It can have been reached in an older copy than the one that is here now.)
-      const now = inTimesOf(downloads.copy(editionId)?.audio, body);
-      return sender.send(editionId, now, placeFile.cutSince(editionId));
+    async put(editionId, body) {
+      const since = placeFile.cutSince(editionId);
+      const { inFile }: AudioPlace = body.locator;
+      try {
+        // It can have been reached in an older copy than the server's. Without a connection it waits. With another
+        // error it goes by the copy that is here now.
+        const audio =
+          inFile &&
+          (await audioOf(editionId).catch((error: { status?: number }) => {
+            if (!error.status) throw error;
+          }));
+        const now = inTimesOf(audio ?? downloads.copy(editionId)?.audio, body);
+        return await sender.send(editionId, now, since);
+      } catch (error) {
+        askAgain();
+        throw error;
+      }
     },
     onSaved: (progress) => {
       placeFile.setCut(progress.editionId, undefined);
-      placeFile.heard(progress, true);
+      void hear(progress, true);
       if (!access.closed) for (const tell of savedListeners) tell(progress);
     },
   });
@@ -226,6 +263,7 @@ export function openPhone({
     /** Without a server when they have to sign in again: what is here still opens. */
     connect(next: { client: Asks & BookmarkAsks; url: string; remote: Remote } | null) {
       if (access.closed || userId === null) return;
+      askAgain();
       // (Another server can have another time.)
       if (next && server && server.url !== next.url) clock.reset();
       if (next) server = next;
@@ -240,6 +278,7 @@ export function openPhone({
     /** The connection may be back, or the app is on screen again. */
     wake() {
       if (access.closed) return;
+      askAgain();
       places.wake();
       downloads.wake();
       // (Those that couldn't be read before.)
@@ -323,18 +362,18 @@ export function openPhone({
       return book;
     },
     /** Where the server says to open it, after it got what was waiting here. Null when it hasn't been opened. */
-    lookUpPlace: (client: Pick<Asks, 'progress'>, editionId: string): Promise<Progress | null> =>
-      places.lookUp(editionId, async () => {
+    async lookUpPlace(client: Pick<Asks, 'progress'>, editionId: string): Promise<Progress | null> {
+      const there = await places.lookUp(editionId, async () => {
         if (access.closed) throw new Error('Someone else can be signed in by now.');
         try {
-          const progress = await client.progress(editionId);
-          if (!access.closed && progress) placeFile.heard(progress);
-          return progress;
+          return await client.progress(editionId);
         } catch (err) {
           if (err instanceof ApiError && err.isNotFound) return null;
           throw err;
         }
-      }),
+      });
+      return there && !access.closed ? hear(there) : there;
+    },
     /** The book with the places of this phone, where those are later than what the server said. */
     withPlaces(book: BookDetail): BookDetail {
       let changed = false;
@@ -396,6 +435,7 @@ const NOBODY: Asks = {
   progress: () => Promise.reject(new Error('Not signed in')),
   putProgress: () => Promise.reject(new Error('Not signed in')),
   libraryCatalog: () => Promise.reject(new Error('Not signed in')),
+  audio: () => Promise.reject(new Error('Not signed in')),
 };
 
 const othersThan = (disk: Disk, userId: string | null) =>

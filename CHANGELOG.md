@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.2](https://github.com/oddrationale/carrel/compare/v0.31.1...v0.31.2) (2026-12-26)
+
+
+### Fixed
+
+* **android:** A listening place stays right when a chapter gets new audio ([#410](https://github.com/oddrationale/carrel/issues/410)) ([50764bb](https://github.com/oddrationale/carrel/commit/50764bbe7397509cedec927d6291088e5d3b4584))
+
 ## [0.31.1](https://github.com/oddrationale/carrel/compare/v0.31.0...v0.31.1) (2026-12-26)
 
 

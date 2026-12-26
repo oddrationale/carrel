@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0](https://github.com/oddrationale/carrel/compare/v0.31.2...v0.32.0) (2026-12-26)
+
+
+### New
+
+* **android:** Your decks also show without a connection ([#413](https://github.com/oddrationale/carrel/issues/413)) ([473fa44](https://github.com/oddrationale/carrel/commit/473fa447aa3c4c1622c023425c99a0f837d6a0cb))
+
 ## [0.31.2](https://github.com/oddrationale/carrel/compare/v0.31.1...v0.31.2) (2026-12-26)
 
 

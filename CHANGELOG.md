@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/oddrationale/carrel/compare/v0.30.0...v0.31.0) (2026-12-26)
+
+
+### New
+
+* **android:** Bookmarks in the audio player ([#406](https://github.com/oddrationale/carrel/issues/406)) ([b402084](https://github.com/oddrationale/carrel/commit/b40208455e45d30fc97eabb1682e2af8ed25e4ea))
+
 ## [0.30.0](https://github.com/oddrationale/carrel/compare/v0.29.0...v0.30.0) (2026-12-26)
 
 

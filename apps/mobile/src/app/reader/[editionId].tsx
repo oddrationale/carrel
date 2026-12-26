@@ -1,6 +1,7 @@
 import {
   followReading,
   isFromReader,
+  placeOfHighlight,
   readerLink,
   type HighlightDraft,
   type Locator,
@@ -895,12 +896,9 @@ export default function ReaderScreen() {
             highlights.list.length || (highlights.canAdd && !pdf && !fixed)
               ? {
                   list: highlights.list,
-                  onPick: ({ locator, fraction }) => {
+                  onPick: (h) => {
                     setSheet(null);
-                    // (In a PDF, made on the web: to its page.)
-                    const place =
-                      'cfi' in locator ? locator : { href: `#page=${locator.page}`, fraction };
-                    send({ type: 'goTo', locator: place });
+                    send({ type: 'goTo', locator: placeOfHighlight(h) });
                   },
                   onEdit: editHighlight,
                 }

@@ -63,18 +63,20 @@ export async function listAccessTokens(ctx: PersonCtx): Promise<AccessToken[]> {
   return rows.map(tokenFromRow);
 }
 
+export const newAccessToken = () => TOKEN_PREFIX + randomBytes(32).toString('base64url');
+
 export async function createAccessToken(
   ctx: PersonCtx,
   req: CreateAccessTokenRequest,
+  { token = newAccessToken(), ownAgent = false } = {},
 ): Promise<CreateAccessTokenResponse> {
   const [n] = await ctx.sql<{ n: number }[]>`
     select count(*)::int as n from access_tokens where user_id = ${ctx.viewer.userId}::uuid`;
   if ((n?.n ?? 0) >= MAX_TOKENS)
     throw conflict('You have too many connections. Revoke one you don’t use first.', 'too_many');
-  const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
   const [row] = await ctx.sql<TokenRow[]>`
-    insert into access_tokens (user_id, name, token_hash, hint, scope)
-    select id, ${req.name}, ${hashToken(token)}, ${token.slice(-4)}, ${req.scope} from users u
+    insert into access_tokens (user_id, name, token_hash, hint, scope, own_agent)
+    select id, ${req.name}, ${hashToken(token)}, ${token.slice(-4)}, ${req.scope}, ${ownAgent} from users u
     where id = ${ctx.viewer.userId}::uuid and ${isHere(ctx, 'u')} for share returning *`;
   if (!row) throw unauthorized();
   return { item: tokenFromRow(row), token };

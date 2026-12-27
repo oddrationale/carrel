@@ -1,0 +1,421 @@
+/** Carrel AI: turning it on and off, whose chats are whose, and that no secret gets out. LangSmith is a fake one. */
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { createApp } from '../src/api/app.js';
+import { agentFromEnv } from '../src/config.js';
+import { signOutOthers } from '../src/services/sign-in.js';
+import { checkAccessToken, createAccessToken } from '../src/services/tokens.js';
+import { removePerson } from '../src/services/people.js';
+import { ctx, other, owner, reset, startWorld, stopWorld } from './access-world.js';
+import { FakeLangSmith, HELLO, KEY, QUESTION, SECRET } from './fake-langsmith.js';
+
+const fake = new FakeLangSmith();
+let app: ReturnType<typeof createApp>;
+/** All that went to the log or to an app */
+let told = '';
+
+beforeAll(async () => {
+  await Promise.all([startWorld('own_agent'), fake.start()]);
+});
+afterAll(async () => {
+  fake.stop();
+  await stopWorld();
+});
+beforeEach(async () => {
+  vi.restoreAllMocks();
+  await reset();
+  await ctx.sql`delete from access_tokens where own_agent`;
+  fake.reset();
+  told = '';
+  for (const to of ['log', 'warn', 'error'] as const)
+    vi.spyOn(console, to).mockImplementation((...a) => void (told += `${a.join(' ')}\n`));
+  app = createApp({ ...ctx, config: { ...ctx.config, agent: fake.config() } });
+});
+
+async function call(method: string, path: string, body?: unknown, bearer = owner.session) {
+  const res = await app.request(`/api/v1/agent${path}`, {
+    method,
+    headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  told += text + JSON.stringify([...res.headers]);
+  const json = /json/.test(res.headers.get('content-type') ?? '') ? JSON.parse(text) : undefined;
+  return { status: res.status, text, json, code: json?.error?.code, headers: res.headers };
+}
+const message = (content: string) => ({ input: { messages: [{ type: 'human', content }] } });
+const send = (id: string, body: unknown = message('Hello'), bearer?: string) =>
+  call('POST', `/threads/${id}/runs/stream`, body, bearer);
+const tokens = () => ctx.sql<{ id: string; name: string; scope: string }[]>`
+  select id, name, scope from access_tokens where own_agent`;
+const kept = () => [...fake.kept.values()].map((k) => k.value);
+const events = (text: string) =>
+  text
+    .split('\n\n')
+    .filter((e) => e.startsWith('event:'))
+    .map((e) => ({
+      name: /^event: (.*)/.exec(e)![1],
+      data: JSON.parse(/^data: (.*)/m.exec(e)![1]!),
+      id: /^id: (.*)/m.exec(e)?.[1],
+    }));
+
+describe('turning it on and off', () => {
+  it('gives LangSmith a Read only token of the owner, and nobody else', async () => {
+    expect((await call('GET', '')).json).toEqual({ available: true, on: false });
+    expect((await call('PUT', '', { on: true })).json).toEqual({ available: true, on: true });
+    const [token] = kept();
+    expect(await checkAccessToken(ctx, token!)).toMatchObject({
+      tokenName: 'Carrel AI',
+      scope: 'read',
+      user: { id: owner.id },
+    });
+    const listed = await app.request('/api/v1/access-tokens', {
+      headers: { authorization: `Bearer ${owner.session}` },
+    });
+    expect(((await listed.json()) as any).items).toContainEqual(
+      expect.objectContaining({ name: 'Carrel AI', scope: 'read' }),
+    );
+    expect(told).not.toContain(token);
+  });
+
+  it('makes a new token each time, and the old one ends', async () => {
+    await call('PUT', '', { on: true });
+    const [old] = kept();
+    await call('PUT', '', { on: true });
+    expect(kept()).toHaveLength(1);
+    expect(kept()[0]).not.toBe(old);
+    expect(await checkAccessToken(ctx, old!)).toBeNull();
+    expect(await tokens()).toHaveLength(1);
+  });
+
+  it('leaves other people’s tokens at LangSmith alone', async () => {
+    fake.kept.set('p-someone', { id: 'theirs', value: 'x' });
+    await call('PUT', '', { on: true });
+    await call('PUT', '', { on: false });
+    expect([...fake.kept.keys()]).toEqual(['p-someone']);
+  });
+
+  it('is off when the token can’t be stored, also when it was on before', async () => {
+    for (const at of [/POST .*principals/, /GET .*credentials/, /DELETE/, /POST .*connections/])
+      for (const status of [403, 404, 409, 500]) {
+        fake.broken = undefined;
+        await call('PUT', '', { on: true });
+        const [old] = kept();
+        fake.broken = { at, status };
+        expect((await call('PUT', '', { on: true })).code, String(at)).toBe('agent_unavailable');
+        expect((await call('GET', '')).json.on).toBe(false);
+        expect(await tokens()).toEqual([]);
+        for (const t of [old, ...kept()]) expect(await checkAccessToken(ctx, t!)).toBeNull();
+      }
+  });
+
+  it('revokes the token when it’s turned off, whatever LangSmith does', async () => {
+    await call('PUT', '', { on: true });
+    const [token] = kept();
+    fake.broken = { at: /./, status: 500 };
+    expect((await call('PUT', '', { on: false })).json).toEqual({ available: true, on: false });
+    expect(await checkAccessToken(ctx, token!)).toBeNull();
+  });
+
+  it('is off once the token is revoked in Connections, or with all agents', async () => {
+    await call('PUT', '', { on: true });
+    const [t] = await tokens();
+    await app.request(`/api/v1/access-tokens/${t!.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${owner.session}` },
+    });
+    expect((await call('GET', '')).json.on).toBe(false);
+    expect((await send(randomUUID())).code).toBe('agent_off');
+
+    await call('PUT', '', { on: true });
+    const [s] = await ctx.sql<
+      { id: string }[]
+    >`select id from sessions where user_id = ${owner.id}`;
+    await signOutOthers(owner.ctx, s!.id, true);
+    expect(await tokens()).toEqual([]);
+  });
+
+  it('ends with the person', async () => {
+    const more = { ownAgent: true };
+    const { token } = await createAccessToken(
+      other.ctx,
+      { name: 'Carrel AI', scope: 'read' },
+      more,
+    );
+    await removePerson(owner.ctx, other.id);
+    expect(await checkAccessToken(ctx, token)).toBeNull();
+    expect(await tokens()).toEqual([]);
+  });
+});
+
+describe('who may use it', () => {
+  const id = randomUUID();
+  const all: [string, string, unknown?][] = [
+    ['GET', ''],
+    ['PUT', '', { on: true }],
+    ['GET', '/threads'],
+    ['GET', `/threads/${id}/state`],
+    ['GET', `/threads/${id}/runs?status=running`],
+    ['POST', `/threads/${id}/runs/stream`, message('Hello')],
+    ['GET', `/threads/${id}/runs/${id}/stream`],
+    ['POST', `/threads/${id}/stop`, {}],
+    ['DELETE', `/threads/${id}`],
+  ];
+
+  it('is only the owner, signed in: no member, and no agent, not even itself', async () => {
+    await call('PUT', '', { on: true });
+    const [own] = kept();
+    fake.asked = [];
+    for (const [method, path, body] of all) {
+      const ask = (bearer: string) => call(method, path, body, bearer);
+      for (const who of [other.session, owner.readToken, owner.writeToken, own!])
+        expect((await ask(who)).status, `${method} ${path}`).toBe(403);
+      expect((await ask('nobody')).status).toBe(401);
+    }
+    expect(fake.asked).toEqual([]);
+  });
+
+  it('isn’t there without the settings', async () => {
+    app = createApp({ ...ctx, config: { ...ctx.config, agent: undefined as never } });
+    for (const [method, path, body] of all) {
+      const { status, json } = await call(method, path, body);
+      if (path || method === 'PUT') expect(status, `${method} ${path}`).toBe(404);
+      else expect(json).toEqual({ available: false, on: false });
+    }
+  });
+});
+
+describe('a chat', () => {
+  beforeEach(async () => {
+    await call('PUT', '', { on: true });
+    fake.asked = [];
+  });
+
+  it('sends the words and nothing else that came along, for whoever is signed in', async () => {
+    const id = randomUUID();
+    const messageId = randomUUID();
+    const res = await call('POST', `/threads/${id}/runs/stream?user=${other.id}`, {
+      input: {
+        messages: [
+          { type: 'system', role: 'system', content: ' Hello\n there ', id: messageId, x: 1 },
+        ],
+        files: { a: 'b' },
+      },
+      command: null,
+      config: { configurable: { 'x-mda-user-id': other.id } },
+      metadata: { owner: other.id },
+      assistant_id: 'another',
+      stream_mode: ['debug'],
+      webhook: 'https://example.com',
+      user_id: other.id,
+    });
+    expect(res.status).toBe(200);
+    expect(fake.asked.map((a) => [a.method, a.path, a.user])).toEqual([
+      ['POST', '/threads', owner.id],
+      ['POST', `/threads/${id}/runs/stream`, owner.id],
+    ]);
+    expect(fake.asked[0]!.body.metadata).toEqual({ title: 'Hello there' });
+    expect(fake.asked[1]!.body).toEqual({
+      assistant_id: 'carrel',
+      input: { messages: [{ type: 'human', content: 'Hello\n there', id: messageId }] },
+      stream_mode: ['values', 'updates', 'messages-tuple'],
+      stream_resumable: true,
+      on_disconnect: 'continue',
+    });
+    expect(JSON.stringify(fake.asked)).not.toContain(owner.session);
+  });
+
+  it('streams the answer, with only what an app needs', async () => {
+    const id = randomUUID();
+    const res = await send(id);
+    expect(res.headers.get('content-type')).toBe('text/event-stream');
+    expect(res.headers.get('content-location')).toMatch(
+      new RegExp(`^/threads/${id}/runs/[0-9a-f-]+$`),
+    );
+    const run_id = res.headers.get('content-location')!.split('/').at(-1);
+    expect(events(res.text)).toEqual([
+      { name: 'metadata', data: { run_id }, id: '1798339481726-0' },
+      { name: 'messages', data: [HELLO, { langgraph_node: 'm' }], id: '1798339481726-3' },
+      {
+        name: 'values',
+        data: { messages: [{ type: 'human', content: 'Hello' }, HELLO], __interrupt__: [QUESTION] },
+        id: undefined,
+      },
+      { name: 'end', data: { run_id }, id: undefined },
+    ]);
+    expect(res.text).toContain(':\n\n');
+  });
+
+  it('never repeats a secret, in no answer and not in the log', async () => {
+    const id = randomUUID();
+    fake.slow = true;
+    const sent = send(id);
+    await vi.waitFor(() => expect(fake.threads.get(id)?.run).toBeDefined());
+    const { json: runs } = await call('GET', `/threads/${id}/runs?status=running`);
+    expect(runs).toEqual([
+      {
+        run_id: expect.any(String),
+        status: 'running',
+        created_at: expect.any(String),
+        kwargs: { stream_mode: ['values'], input: { messages: [] } },
+      },
+    ]);
+    const joined = call('GET', `/threads/${id}/runs/${runs[0].run_id}/stream`);
+    await vi.waitFor(() => expect(fake.asked.at(-1)!.path).toContain(runs[0].run_id));
+    expect((await call('GET', `/threads/${id}/state`)).json).toEqual({
+      values: { messages: [{ type: 'human', content: 'Hello' }] },
+      next: [],
+      tasks: [{ id: 't', name: 'tools', interrupts: [QUESTION] }],
+      checkpoint: { thread_id: id, checkpoint_id: 'c', checkpoint_ns: '' },
+      created_at: '2027-01-01T00:00:00Z',
+    });
+    expect((await call('GET', '/threads')).json.items).toEqual([
+      { id, title: 'Hello', updatedAt: '2027-01-01T00:00:00.123Z', busy: true },
+    ]);
+    await call('POST', `/threads/${id}/stop`, {});
+    await Promise.all([sent, joined]);
+    fake.broken = { at: /./, status: 500 };
+    for (const path of ['/threads', `/threads/${id}/state`])
+      expect((await call('GET', path)).code).toBe('agent_unavailable');
+    for (const secret of [SECRET, KEY, ...kept()]) expect(told).not.toContain(secret);
+  });
+
+  it('takes answers to questions, and only a yes or a no', async () => {
+    const id = randomUUID();
+    await send(id);
+    const answer = (action: string, more = {}) => ({
+      input: null,
+      command: {
+        resume: { a1b2: { responses: { k: { action, ...more } } } },
+        goto: 'x',
+        update: {},
+      },
+    });
+    await send(id, answer('accept', { content: { all: true } }));
+    expect(fake.asked.at(-1)!.body).toMatchObject({
+      command: { resume: { a1b2: { responses: { k: { action: 'accept', content: {} } } } } },
+      strict_resume: true,
+    });
+    expect(Object.keys(fake.asked.at(-1)!.body.command)).toEqual(['resume']);
+    const before = fake.asked.length;
+    for (const bad of [
+      answer('always'),
+      { command: { resume: 'yes' } },
+      { ...message('Hello'), command: answer('accept').command },
+      { input: { messages: [] } },
+      message('  '),
+      message('x'.repeat(20_001)),
+      {},
+    ])
+      expect((await send(id, bad)).status, JSON.stringify(bad).slice(0, 80)).toBe(400);
+    expect(fake.asked).toHaveLength(before);
+  });
+
+  it('refuses paths that aren’t on the list', async () => {
+    const id = randomUUID();
+    await send(id);
+    const before = fake.asked.length;
+    for (const [method, path] of [
+      ['GET', '/info'],
+      ['POST', '/threads'],
+      ['POST', '/threads/search'],
+      ['POST', `/threads/${id}/state`],
+      ['POST', `/threads/${id}/runs`],
+      ['GET', '/store/items'],
+      ['GET', '/threads/..%2f..%2fstore/state'],
+      ['GET', `/threads/${id}/runs/..%2f..%2f/stream`],
+      ['GET', `/threads/${id}/runs?status=success`],
+    ] as const)
+      expect([400, 404], path).toContain(
+        (await call(method, path, method === 'POST' ? {} : undefined)).status,
+      );
+    expect(fake.asked).toHaveLength(before);
+  });
+
+  it('stops, and keeps the text so far', async () => {
+    const id = randomUUID();
+    fake.slow = true;
+    const sent = send(id);
+    await vi.waitFor(() => expect(fake.threads.get(id)?.run).toBeDefined());
+    expect((await call('POST', `/threads/${id}/stop`, { text: 'Bonj' })).json).toEqual({
+      ok: true,
+    });
+    await sent;
+    expect(fake.asked.at(-1)).toMatchObject({
+      path: `/threads/${id}/state`,
+      body: { values: { messages: [{ type: 'ai', content: 'Bonj' }] }, as_node: 'model_request' },
+    });
+    // Too late: the answer is there already, so the text isn't added to it.
+    await call('POST', `/threads/${id}/stop`, { text: 'Bonjour' });
+    expect(fake.threads.get(id)!.messages.at(-1)).toMatchObject({ content: 'Bonj' });
+  });
+
+  it('is deleted, after what is being written in it stopped', async () => {
+    const id = randomUUID();
+    fake.slow = true;
+    const sent = send(id);
+    await vi.waitFor(() => expect(fake.threads.get(id)?.run).toBeDefined());
+    expect((await call('DELETE', `/threads/${id}`)).json).toEqual({ ok: true });
+    await sent;
+    expect(fake.asked.slice(-2).map((a) => `${a.method} ${a.path.split('/').at(-1)}`)).toEqual([
+      'POST cancel',
+      `DELETE ${id}`,
+    ]);
+    expect((await call('GET', `/threads/${id}/state`)).status).toBe(404);
+  });
+
+  it('of someone else isn’t found', async () => {
+    const id = randomUUID();
+    fake.threads.set(id, { owner: other.id, title: 'Theirs', messages: [] });
+    expect((await call('GET', '/threads')).json.items).toEqual([]);
+    expect((await call('GET', `/threads/${id}/state`)).status).toBe(404);
+    expect((await send(id)).status).toBe(404);
+    expect((await call('POST', `/threads/${id}/stop`, {})).status).toBe(404);
+    expect((await call('DELETE', `/threads/${id}`)).status).toBe(404);
+    expect(fake.threads.get(id)).toMatchObject({ messages: [] });
+  });
+
+  it('is cut off when the sign-in ends', async () => {
+    const id = randomUUID();
+    fake.slow = true;
+    const streams = await app.request(`/api/v1/agent/threads/${id}/runs/stream`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${owner.session}`, 'content-type': 'application/json' },
+      body: JSON.stringify(message('Hello')),
+    });
+    const reading = streams.text();
+    reading.catch(() => {});
+    await ctx.sql`delete from sessions where user_id = ${owner.id}`;
+    await expect(reading).rejects.toThrow('has ended');
+  }, 15_000);
+});
+
+describe('the settings', () => {
+  const good = {
+    LANGSMITH_AGENT_URL: 'https://agent.example.com/',
+    MDA_INGRESS_SECRET: 'secret-1',
+    LANGSMITH_API_KEY: 'secret-2',
+    LANGSMITH_WORKSPACE_ID: 'w',
+  };
+  it('are all there, or there is no agent', () => {
+    expect(agentFromEnv({})).toEqual({});
+    expect(agentFromEnv({ LANGSMITH_AGENT_URL: ' ', LANGSMITH_ENDPOINT: '' })).toEqual({});
+    expect(agentFromEnv(good).agent).toEqual({
+      url: 'https://agent.example.com',
+      secret: 'secret-1',
+      api: 'https://api.smith.langchain.com',
+      key: 'secret-2',
+      workspace: 'w',
+    });
+    for (const [change, says] of [
+      [{ LANGSMITH_AGENT_URL: '' }, 'LANGSMITH_AGENT_URL is missing'],
+      [{ LANGSMITH_AGENT_URL: 'http://agent.example.com' }, 'LANGSMITH_AGENT_URL must start with'],
+      [{ LANGSMITH_ENDPOINT: 'secret-3' }, 'LANGSMITH_ENDPOINT must start with'],
+    ] as const) {
+      const { agent, agentProblem } = agentFromEnv({ ...good, ...change });
+      expect(agent).toBeUndefined();
+      expect(agentProblem).toContain(says);
+      expect(agentProblem).not.toContain('secret-');
+    }
+  });
+});

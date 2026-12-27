@@ -74,10 +74,25 @@ export interface Config {
   skillsDir?: string;
   /** Whether agents can look for reading operations of the API and run them (AGENT_API_READS): a trial, #209. */
   agentApiReads: boolean;
+  /** Carrel's own agent at LangSmith (services/own-agent.ts). Without it there is none. */
+  agent?: AgentConfig;
+  /** What is wrong with its settings, for the owner. Then `agent` isn't set. */
+  agentProblem?: string;
   /** How to send email (SMTP_*, MAIL_FROM). Without it nobody can sign in by email. */
   mail?: MailConfig;
   /** What is wrong with those settings, for the owner. Then `mail` isn't set. */
   mailProblem?: string;
+}
+
+export interface AgentConfig {
+  /** Where the agent answers */
+  url: string;
+  /** Shows the agent that this server asks. Whoever has it can ask for anyone. */
+  secret: string;
+  /** LangSmith's own API, which keeps people's tokens for the agent, and this server's key for it */
+  api: string;
+  key: string;
+  workspace: string;
 }
 
 export interface MailConfig {
@@ -178,6 +193,43 @@ export function mailFromEnv(env: NodeJS.ProcessEnv): Pick<Config, 'mail' | 'mail
   };
 }
 
+/**
+ * Carrel's own agent. None of its settings: no agent. Something missing or wrong: no agent either, and `agentProblem`
+ * says what, by name only. (LANGSMITH_ENDPOINT alone is no attempt: it has a value that is right for most.)
+ */
+export function agentFromEnv(env: NodeJS.ProcessEnv): Pick<Config, 'agent' | 'agentProblem'> {
+  const names = [
+    'LANGSMITH_AGENT_URL',
+    'MDA_INGRESS_SECRET',
+    'LANGSMITH_API_KEY',
+    'LANGSMITH_WORKSPACE_ID',
+  ] as const;
+  const [address, secret, key, workspace] = names.map((n) => env[n]?.trim() ?? '') as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  const missing = names.filter((n) => !env[n]?.trim());
+  if (missing.length === names.length) return {};
+  const problem = (what: string) => ({ agentProblem: `Carrel AI is off: ${what}` });
+  if (missing.length)
+    return problem(`${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} missing.`);
+  // Secrets go to both, so nothing in between may read along.
+  const origin = (text: string) => {
+    const url = URL.parse(text);
+    const here = url?.hostname === 'localhost' || url?.hostname === '127.0.0.1';
+    return url && (url.protocol === 'https:' || (here && url.protocol === 'http:'))
+      ? url.origin
+      : null;
+  };
+  const url = origin(address);
+  const api = origin(env.LANGSMITH_ENDPOINT?.trim() || 'https://api.smith.langchain.com');
+  if (!url) return problem('LANGSMITH_AGENT_URL must start with https://.');
+  if (!api) return problem('LANGSMITH_ENDPOINT must start with https://.');
+  return { agent: { url, secret, api, key, workspace } };
+}
+
 const MAKE_ONE =
   'Make one with `openssl rand -hex 32`, put it in .env as SESSION_SECRET and start Carrel again. ' +
   'Your library and sign-ins stay as they are; download links made before stop working.';
@@ -258,6 +310,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ),
     maxUploadBytes: int(env.UPLOAD_MAX_MB, 4096) * 1024 * 1024,
     ...mailFromEnv(env),
+    ...agentFromEnv(env),
     agentApiReads: bool(env.AGENT_API_READS, false),
     skillsDir: path.resolve(
       env.SKILLS_DIR ?? firstExisting([path.resolve(SERVER_ROOT, '../../skills'), '/app/skills']),

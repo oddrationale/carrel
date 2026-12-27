@@ -26,6 +26,7 @@ import { apiRoutes } from './routes.js';
 import { dataRoutes } from './data-routes.js';
 import { libraryRoutes } from './library-routes.js';
 import { connectionRoutes } from './connection-routes.js';
+import { ownAgentRoutes } from './own-agent-routes.js';
 import { oauthApiRoutes, oauthRoutes } from './oauth-routes.js';
 import { mcpEndpoint } from '../mcp/index.js';
 import { mediaRoutes } from './media.js';
@@ -167,6 +168,7 @@ export function createApp(ctx: AppCtx) {
   app.route('/api/v1', libraryRoutes());
   app.route('/api/v1', connectionRoutes(ctx));
   app.route('/api/v1', oauthApiRoutes(ctx));
+  app.route('/api/v1', ownAgentRoutes());
 
   // MCP for outside agents (its own bearer-token check), and OAuth for the ones that sign in. Other
   // discovery addresses answer a plain 404 instead of the web app's page.

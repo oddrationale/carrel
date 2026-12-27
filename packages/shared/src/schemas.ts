@@ -1799,6 +1799,84 @@ export const OAuthDecisionRequest = z.object({
 });
 export const OAuthDecisionResponse = z.object({ redirectTo: z.string() });
 
+// Carrel's own agent, and chats with it. The chats have the paths and names of LangGraph's own API, as far as
+// `useStream` (@langchain/react) needs them.
+
+/** `available`: this server has the settings for it. `on`: this person turned it on. */
+export const OwnAgent = z.object({ available: z.boolean(), on: z.boolean() });
+export const SetOwnAgentRequest = z.object({ on: z.boolean() });
+
+export const Chat = z.object({
+  id,
+  /** How the first message starts */
+  title: z.string(),
+  updatedAt: isoTime,
+  /** An answer is being written */
+  busy: z.boolean(),
+});
+export const ChatsResponse = z.object({ items: z.array(Chat) });
+
+export const ChatMessage = z.looseObject({
+  id: z.string().optional(),
+  type: z.string(),
+  content: z.union([z.string(), z.array(z.looseObject({ type: z.string() }))]),
+});
+export const ChatState = z.object({
+  values: z.object({ messages: z.array(ChatMessage) }),
+  next: z.array(z.string()),
+  /** With the questions that wait for an answer */
+  tasks: z.array(
+    z.looseObject({
+      interrupts: z.array(z.object({ id: z.string().optional(), value: z.unknown() })),
+    }),
+  ),
+  checkpoint: z.looseObject({}),
+  created_at: z.string().nullable(),
+});
+/** An answer that is being written, or waits for its turn */
+export const ChatRun = z.object({
+  run_id: z.string(),
+  status: z.string(),
+  created_at: z.string(),
+  kwargs: z.looseObject({ input: z.object({ messages: z.array(ChatMessage) }) }),
+});
+
+const few = (r: object) => Object.keys(r).length <= 20;
+/** One message, or answers to the questions of a chat. Everything else that comes along is ignored. */
+export const SendToChatRequest = z
+  .object({
+    input: z
+      .object({
+        messages: z
+          .array(
+            z.object({
+              id: z.string().uuid().optional(),
+              content: z.string().trim().min(1).max(20_000),
+            }),
+          )
+          .length(1),
+      })
+      .nullish(),
+    command: z
+      .object({
+        /** By the id of the question's stop, and then by the question's own key */
+        resume: z
+          .record(
+            z.string().max(100),
+            z.object({
+              responses: z
+                .record(z.string().max(100), z.object({ action: z.enum(['accept', 'decline']) }))
+                .refine(few),
+            }),
+          )
+          .refine(few),
+      })
+      .nullish(),
+  })
+  .refine((r) => !r.input !== !r.command, 'Send one message, or answers.');
+/** `text`: what the person could read of the answer when they stopped it. It stays in the chat. */
+export const StopChatRequest = z.object({ text: z.string().max(100_000).optional() });
+
 // SSE events on GET /events
 export const LibraryEvent = z.object({
   /**
@@ -1999,6 +2077,15 @@ export type TokenActivityItem = z.infer<typeof TokenActivityItem>;
 export type TokenActivityResponse = z.infer<typeof TokenActivityResponse>;
 export type SkillInfo = z.infer<typeof SkillInfo>;
 export type ConnectionsResponse = z.infer<typeof ConnectionsResponse>;
+export type OwnAgent = z.infer<typeof OwnAgent>;
+export type SetOwnAgentRequest = z.infer<typeof SetOwnAgentRequest>;
+export type Chat = z.infer<typeof Chat>;
+export type ChatsResponse = z.infer<typeof ChatsResponse>;
+export type ChatMessage = z.infer<typeof ChatMessage>;
+export type ChatState = z.infer<typeof ChatState>;
+export type ChatRun = z.infer<typeof ChatRun>;
+export type SendToChatRequest = z.infer<typeof SendToChatRequest>;
+export type StopChatRequest = z.infer<typeof StopChatRequest>;
 export type OAuthRequestResponse = z.infer<typeof OAuthRequestResponse>;
 export type OAuthDecisionRequest = z.infer<typeof OAuthDecisionRequest>;
 export type OAuthDecisionResponse = z.infer<typeof OAuthDecisionResponse>;

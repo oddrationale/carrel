@@ -15,10 +15,16 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ConfigError, configDir, parseEnvFile, readIfExists, type Env } from '../config.ts';
+import { ConfigError, type Env } from '../config.ts';
+import { agentSettings } from './settings.ts';
 
 const AGENT = join(import.meta.dirname, '../../../agent');
-const NAMES = ['LANGSMITH_API_KEY', 'LANGSMITH_WORKSPACE_ID', 'MDA_INGRESS_SECRET', 'CARREL_URL'];
+const NAMES = [
+  'LANGSMITH_API_KEY',
+  'LANGSMITH_WORKSPACE_ID',
+  'MDA_INGRESS_SECRET',
+  'CARREL_URL',
+] as const;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
 export interface Calls {
@@ -32,23 +38,16 @@ export interface Calls {
 export function calls(
   argv: string[],
   env: Env,
-  read: (path: string) => string | null = readIfExists,
+  read?: (path: string) => string | null,
   now = Date.now(),
 ): Calls {
   const other = argv.find((a) => a !== '--check');
   if (other) throw new ConfigError(`Unknown option ${other}. There is only --check.`);
-  const file = join(configDir(env), 'agent.env');
-  const saved = parseEnvFile(read(file) ?? '');
-  const pick = (name: string) => env[name] || saved[name] || '';
-  const missing = NAMES.filter((name) => !pick(name));
-  if (missing.length)
-    throw new ConfigError(
-      `Missing ${missing.join(', ')}. Set them in the environment or in ${file}.`,
-    );
+  const set = agentSettings(NAMES, env, read);
   // LangSmith calls the server from outside, with people's tokens.
-  const url = URL.parse(pick('CARREL_URL'));
+  const url = URL.parse(set.CARREL_URL);
   if (url?.protocol !== 'https:') throw new ConfigError('CARREL_URL must start with https://.');
-  if (pick('MDA_INGRESS_SECRET').length < 32)
+  if (set.MDA_INGRESS_SECRET.length < 32)
     throw new ConfigError('MDA_INGRESS_SECRET must have at least 32 characters.');
 
   return {
@@ -57,13 +56,13 @@ export function calls(
       : [['deploy', '--yes', '--context-strategy', 'overwrite', '--env-file']],
     env: {
       ...env,
-      LANGSMITH_API_KEY: pick('LANGSMITH_API_KEY'),
-      LANGSMITH_WORKSPACE_ID: pick('LANGSMITH_WORKSPACE_ID'),
+      LANGSMITH_API_KEY: set.LANGSMITH_API_KEY,
+      LANGSMITH_WORKSPACE_ID: set.LANGSMITH_WORKSPACE_ID,
       CARREL_URL: url.origin,
       // `mda` picks versions with npm, which doesn't know the week in pnpm-workspace.yaml.
       npm_config_before: new Date(now - WEEK).toISOString(),
     },
-    settings: `MDA_INGRESS_SECRET=${pick('MDA_INGRESS_SECRET')}\nCARREL_URL=${url.origin}\n`,
+    settings: `MDA_INGRESS_SECRET=${set.MDA_INGRESS_SECRET}\nCARREL_URL=${url.origin}\n`,
   };
 }
 

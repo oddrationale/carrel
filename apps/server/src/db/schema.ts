@@ -139,23 +139,33 @@ export const signInCodes = pgTable(
  * `oauth_tokens`). Only hashes are stored. Revoking deletes the row, which also ends its OAuth tokens
  * and every file link made with it.
  */
-export const accessTokens = pgTable('access_tokens', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  name: text('name').notNull(),
-  tokenHash: text('token_hash').unique(),
-  /** OAuth connections: the app's client ID (the https address of its metadata, or an id in oauth_clients) */
-  clientId: text('client_id'),
-  /** The last characters, to tell tokens apart ('' for OAuth connections) */
-  hint: text('hint').notNull(),
-  scope: text('scope').$type<'read' | 'write'>().notNull().default('read'),
-  createdAt: ts('created_at').notNull().defaultNow(),
-  lastUsedAt: ts('last_used_at'),
-  /** The app that last connected with it, e.g. "claude-code" */
-  lastClient: text('last_client'),
-});
+export const accessTokens = pgTable(
+  'access_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    tokenHash: text('token_hash').unique(),
+    /** OAuth connections: the app's client ID (the https address of its metadata, or an id in oauth_clients) */
+    clientId: text('client_id'),
+    /** The last characters, to tell tokens apart ('' for OAuth connections) */
+    hint: text('hint').notNull(),
+    scope: text('scope').$type<'read' | 'write'>().notNull().default('read'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    lastUsedAt: ts('last_used_at'),
+    /** The app that last connected with it, e.g. "claude-code" */
+    lastClient: text('last_client'),
+    /** Carrel's own agent has it (services/own-agent.ts). While there is one, the agent is on for this person. */
+    ownAgent: boolean('own_agent').notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex('access_tokens_own_agent_idx')
+      .on(t.userId)
+      .where(sql`${t.ownAgent}`),
+  ],
+);
 
 /**
  * One-time codes from the OAuth approval page, swapped for tokens within minutes. A used code stays

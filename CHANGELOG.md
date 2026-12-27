@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.0](https://github.com/oddrationale/carrel/compare/v0.44.0...v0.45.0) (2026-12-27)
+
+
+### New
+
+* **android:** Ask Carrel, a chat about your books ([#459](https://github.com/oddrationale/carrel/issues/459)) ([2d8ad67](https://github.com/oddrationale/carrel/commit/2d8ad67b6e57a3fa20e5af512e939d4a1ffb4f48))
+
 ## [0.44.0](https://github.com/oddrationale/carrel/compare/v0.43.0...v0.44.0) (2026-12-27)
 
 

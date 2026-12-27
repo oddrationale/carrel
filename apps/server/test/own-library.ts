@@ -40,7 +40,7 @@ export const usesTheirOwn = (name: 'owner' | 'third') =>
           for (const r of these) {
             const { p, l, marks } = world(name);
             const before = await everything(p.id);
-            const s = sampleOf(r, l, await tokenOf(p));
+            const s = sampleOf(r, l, await tokenOf(p), name);
             const a = await during(() => ask(r, s, { bearer: p.session }));
             if (name !== 'owner' && forTheServer(r.needs)) {
               expect(a.status, r.key).toBe(403);
@@ -112,7 +112,7 @@ export const usesTheirOwn = (name: 'owner' | 'third') =>
         .filter((r) => r.method === 'GET' && !forTheServer(r.needs))
         .filter((r) => !['GET /events', 'GET /skills.zip', 'GET /oauth/request'].includes(r.key))
         .flatMap((r) => {
-          const s = sampleOf(r, l, token);
+          const s = sampleOf(r, l, token, name);
           return [s.path, ...(s.also ?? [])].map((path) => ({ r, s: { ...s, path } }));
         });
       expect(urls.length).toBeGreaterThan(40);
@@ -128,7 +128,7 @@ export const usesTheirOwn = (name: 'owner' | 'third') =>
         const out: Record<string, string> = {};
         for (const { r, s } of urls) {
           const a = await ask(r, s, { bearer: p.session });
-          expect(a.status, `${s.path}: ${a.text}`).toBe(200);
+          expect(a.status, `${s.path}: ${a.text}`).toBe(s.owner ?? 200);
           // A device's last use and the presence of another account can legitimately change.
           if (r.key === 'GET /library/home') {
             out[s.path] = JSON.stringify({ ...JSON.parse(a.text), hasOtherPeople: undefined });

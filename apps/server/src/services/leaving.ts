@@ -25,6 +25,7 @@ import { dropEdition, eraseEdition } from './editions.js';
 import { movingFiles, type FileMoves } from './file-moves.js';
 import { keepUnshared } from './keep-own.js';
 import { clearRemovedFolder, lockBooks, writeBookJson } from './library.js';
+import { deleteChat, listChats } from './own-agent.js';
 import { retention } from './people.js';
 import { finishRemoved, noteRemoved } from './removed-files.js';
 import { READ_ALONG, TRANSCRIPT } from '../db/schema.js';
@@ -110,6 +111,15 @@ async function deletePerson(ctx: SystemCtx, id: string): Promise<void> {
     const marked = await sql`update books set deleted_at = coalesce(deleted_at, now())
       where id = ${b.id}::uuid and owner_id = ${theirs}`;
     if (marked.count) await deleteBook(ctx, b.id, { ownerId: id });
+  }
+
+  // Keep the id until all the chats and their computers are gone, even if member access is now off.
+  if (ctx.config.agent) {
+    for (;;) {
+      const page = await listChats(person);
+      if (!page.length) break;
+      for (const chat of page) await deleteChat(person, chat.id);
+    }
   }
 
   const gone = await sql`delete from users u where u.id = ${theirs} and ${tooLate(ctx)}`;

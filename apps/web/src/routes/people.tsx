@@ -23,7 +23,7 @@ import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
 import { CodeToPassOn } from '../components/OneTimeCode';
 import { useSnack } from '../components/Snackbar';
-import { PageLoading, Segmented, Spinner } from '../components/ui';
+import { PageLoading, Segmented, Spinner, Switch } from '../components/ui';
 import { ago, bytes, day } from '../lib/format';
 
 /** One line for Settings: "Just you", "3 people, 1 invited". */
@@ -190,6 +190,13 @@ function PersonRow({
   onRemove: () => void;
 }) {
   const you = p.role === 'owner';
+  const qc = useQueryClient();
+  const say = useSnack();
+  const grant = useMutation({
+    mutationFn: (allowed: boolean) => api.setAskCarrelAccess(p.id, allowed),
+    onError: (error) => say(errorMessage(error)),
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.people }),
+  });
   return (
     <div className="flex min-h-[72px] items-center gap-4 py-3 pr-2 pl-4" data-testid="person-row">
       <span className="flex w-6 flex-none justify-center text-text-muted">
@@ -205,6 +212,17 @@ function PersonRow({
           {p.lastSeenAt ? `Last active ${ago(p.lastSeenAt)}` : 'Not signed in'} ·{' '}
           {bytes(p.sizeBytes)}
         </p>
+        {p.askCarrelAllowed !== undefined && (
+          <div className="mt-2 flex items-center gap-3 text-caption">
+            Ask Carrel
+            <Switch
+              label={`Ask Carrel for ${p.name}`}
+              checked={p.askCarrelAllowed}
+              disabled={grant.isPending}
+              onChange={(allowed) => grant.mutate(allowed)}
+            />
+          </div>
+        )}
         {!you && canSend && !p.emailConfirmed && (
           <p className="flex items-start gap-1.5 text-caption text-warning">
             <CircleAlert size={15} className="mt-0.5 flex-none" /> Email not confirmed

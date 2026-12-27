@@ -53,7 +53,7 @@ describe.each(NAMES)('%s, asking for what the others have', (name) => {
     const before = await everything(p.id);
     for (const { p: whose, l } of others)
       for (const r of routes.filter((r) => !(name === 'owner' && forTheServer(r.needs)))) {
-        const s = sampleOf(r, l, await tokenOf(whose));
+        const s = sampleOf(r, l, await tokenOf(whose), name);
         const { session } = r.key === 'POST /auth/logout' ? await withAccess(ctx, p.id) : p;
         const all = r.method === 'GET' ? null : await everyRow();
         const a = await ask(r, s, { bearer: session });

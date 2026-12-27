@@ -26,7 +26,7 @@ import { forPerson, type PersonCtx, type Role } from '../src/services/context.js
 import { getDerived } from '../src/services/derived.js';
 import { invite, listInvitations, takeBackInvitation } from '../src/services/invitations.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
-import { bringBack, listPeople, removePerson } from '../src/services/people.js';
+import { bringBack, listPeople, removePerson, setAskCarrelAccess } from '../src/services/people.js';
 import {
   deleteReport,
   listReports,
@@ -300,6 +300,17 @@ const FOR_THE_SERVER: Record<string, (c: PersonCtx, l: FullLibrary) => Promise<u
   'sources.browse': (c) => browse(c),
   'sources.addSource': (c) => addSource(c, { path: `${MARK} new` }),
   'sources.deleteSource': (c, l) => deleteSource(c, l.source),
+  'people.setAskCarrelAccess': (c) => {
+    const agent = {
+      members: true,
+      url: 'https://example.test',
+      api: 'https://example.test',
+      secret: 'fake',
+      key: 'fake',
+      workspace: 'fake',
+    };
+    return setAskCarrelAccess({ ...c, config: { ...c.config, agent } }, ids.third, true);
+  },
   'people.listPeople': (c) => listPeople(c),
   'people.removePerson': (c) => removePerson(c, ids.third),
   'people.bringBack': (c) => bringBack(c, ids.third),

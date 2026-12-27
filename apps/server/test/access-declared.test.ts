@@ -433,6 +433,7 @@ describe('the viewer', () => {
         'paid-audio.checkRequest',
         'people.personById',
         'people.isHere',
+        'people.canAsk',
         'invitations.acceptInvitation',
         'invitations.lookAtInvitation',
         'email-codes.anyoneByEmail',

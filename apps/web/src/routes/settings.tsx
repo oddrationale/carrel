@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ASK_NOTE } from '@carrel/client';
+import { askNote } from '@carrel/client';
 import {
   ChevronRight,
   Clock,
@@ -112,8 +112,9 @@ function TimeZoneRow({ zone, onChange }: { zone: string; onChange: (zone: string
   );
 }
 
-/** Turning Ask Carrel on and off, for whoever runs a server that has its settings. */
+/** Turning Ask Carrel on and off, for people with access. */
 function AiSection() {
+  const admin = useRunsServer() === true;
   const qc = useQueryClient();
   const say = useSnack();
   const agent = useOwnAgent();
@@ -127,7 +128,7 @@ function AiSection() {
   if (!agent?.available) return null;
   return (
     <Section title="AI">
-      <Row icon={<Sparkles size={22} strokeWidth={1.75} />} title="Ask Carrel" sub={ASK_NOTE}>
+      <Row icon={<Sparkles size={22} strokeWidth={1.75} />} title="Ask Carrel" sub={askNote(admin)}>
         <Segmented<'off' | TokenScope>
           label="Ask Carrel"
           className="w-full flex-none sm:w-[320px]"

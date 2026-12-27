@@ -73,7 +73,8 @@ async function spend(app: AppCtx, chat: string, work: AudioWork, cost: number): 
     update audio_allowances set spent = spent + ${cost}
     where spent + ${cost} <= agreed and id = (
       select a.id from audio_allowances a join access_tokens t on t.id = a.token_id
-      where a.chat_id = ${chat}::uuid and a.work = ${work} and t.own_agent and t.scope = 'write'
+      join users u on u.id = t.user_id
+      where u.role = 'owner' and a.chat_id = ${chat}::uuid and a.work = ${work} and t.own_agent and t.scope = 'write'
         and a.opened_at > now() - ${VALID}::interval
       order by a.opened_at desc limit 1)
     returning id`;
@@ -84,7 +85,8 @@ async function spend(app: AppCtx, chat: string, work: AudioWork, cost: number): 
 async function hasAllowance(app: AppCtx, chat: string): Promise<boolean> {
   const found = await app.sql`
     select 1 from audio_allowances a join access_tokens t on t.id = a.token_id
-    where a.chat_id = ${chat}::uuid and t.own_agent and t.scope = 'write'
+    join users u on u.id = t.user_id
+    where u.role = 'owner' and a.chat_id = ${chat}::uuid and t.own_agent and t.scope = 'write'
       and a.opened_at > now() - ${VALID}::interval limit 1`;
   return found.length > 0;
 }

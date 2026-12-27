@@ -12,10 +12,12 @@ import { mp3Seconds } from '../src/lib/mp3.js';
 import {
   agreedInChat,
   askedFor,
+  checkRequest,
   openAllowance,
   proofFor,
   type AudioWork,
 } from '../src/services/paid-audio.js';
+import { removePerson, setAskCarrelAccess } from '../src/services/people.js';
 import { createAccessToken } from '../src/services/tokens.js';
 import {
   connectAs,
@@ -130,6 +132,50 @@ const spent = async () => {
   const [a] = await ctx.sql`select coalesce(sum(spent), 0)::int as spent from audio_allowances`;
   return a!.spent as number;
 };
+
+it.each(['revoke', 'remove'])(
+  'refuses member audio even with an allowance and clears it on %s',
+  async (action) => {
+    const agent = {
+      url: 'http://x',
+      api: 'http://x',
+      secret: SECRET,
+      key: 'k',
+      workspace: 'w',
+      members: true,
+    };
+    const config = { ...ctx.config, agent };
+    const admin = { ...owner.ctx, config };
+    const member = { ...other.ctx, config };
+    await setAskCarrelAccess(admin, other.id, true);
+    const { item, token } = await createAccessToken(
+      member,
+      { name: 'Ask Carrel', scope: 'write' },
+      { ownAgent: true },
+    );
+    const client = await connectAs(token, undefined, '?audio=1', createApp({ ...ctx, config }));
+    const tools = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(tools).not.toContain('ask_about_cost');
+
+    // Even if an earlier version issued an allowance, it must not authorize a request.
+    const mark = randomUUID();
+    await askedFor(member, item.id, { edition: library.ebook, work: 'narrate', usd: 1, mark });
+    await agreedInChat(member, chat, [mark]);
+    expect(await openAllowance(member, item.id, mark)).toBe(true);
+
+    const pay = asked(speech('Hello.'));
+    const receipt = asked({}, `${AT}/generation?id=example`, { method: 'GET' });
+    for (const request of [pay, receipt])
+      expect(await checkRequest(member, chat, JSON.stringify(request))).toBe(false);
+    expect(await spent()).toBe(0);
+    if (action === 'remove') await removePerson(admin, other.id);
+    else await setAskCarrelAccess(admin, other.id, false);
+    expect(await checkRequest(member, chat, JSON.stringify(pay))).toBe(false);
+    expect(
+      await ctx.sql`select 1 from audio_allowances where token_id = ${item.id}::uuid`,
+    ).toHaveLength(0);
+  },
+);
 
 it('nothing goes out without a yes', async () => {
   expect(await gate(asked(speech('Hello.')))).toEqual(SHUT);
@@ -292,7 +338,9 @@ it('no log, answer or table has the key or the book’s text', async () => {
     await gate(`{"host":"${text}${KEY}"}`),
   ];
   // The database is gone in the middle of it.
-  const broken = Object.assign(() => Promise.reject(new Error(`${text} ${KEY}`)), {});
+  const broken = () => {
+    throw new Error(`${text} ${KEY}`);
+  };
   const agent = { url: 'http://x', api: 'http://x', secret: SECRET, key: 'k', workspace: 'w' };
   const good = app;
   app = createApp({ ...ctx, sql: broken as never, config: { ...ctx.config, agent } });

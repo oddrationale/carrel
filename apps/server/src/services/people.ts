@@ -31,6 +31,10 @@ export const retention = (sql: postgres.Sql | postgres.TransactionSql) =>
 /** Accounts `u` that aren't removed. */
 export const isHere = (app: AppCtx, u: string) => app.sql`${app.sql(u)}.removed_at is null`;
 
+// Called with the users row as u. The server setting also gates already-issued tokens and their file links.
+export const canAsk = (app: AppCtx) =>
+  app.sql`(u.role = 'owner' or (${!!app.config.agent?.members} and u.ask_carrel_allowed))`;
+
 /** Who a job or a task runs for; null when they're gone, or removed. */
 export async function personById(app: AppCtx, id: string): Promise<Person | null> {
   const [u] = await app.sql<Person[]>`
@@ -52,6 +56,7 @@ export async function listPeople(ctx: PersonCtx): Promise<PersonOnServer[]> {
   checkRunsServer(ctx);
   const rows = await ctx.sql<
     (Person & {
+      ask_carrel_allowed: boolean;
       confirmed: boolean;
       seen: Date | null;
       size: number;
@@ -60,7 +65,7 @@ export async function listPeople(ctx: PersonCtx): Promise<PersonOnServer[]> {
       removed_at: Date | null;
     })[]
   >`
-    select u.id, u.name, u.email, u.role, u.removed_at, u.email_confirmed_at is not null as confirmed,
+    select u.id, u.name, u.email, u.role, u.ask_carrel_allowed, u.removed_at, u.email_confirmed_at is not null as confirmed,
       (select max(s.last_seen_at) from sessions s where s.user_id = u.id) as seen,
       (select coalesce(sum(f.size_bytes), 0)::float8 from files f join editions e on e.id = f.edition_id
         join books b on b.id = e.book_id where coalesce(e.added_by, b.owner_id) = u.id) as size,
@@ -81,6 +86,9 @@ export async function listPeople(ctx: PersonCtx): Promise<PersonOnServer[]> {
     email: r.email,
     role: r.role,
     emailConfirmed: r.confirmed,
+    ...(ctx.config.agent?.members && r.role === 'member' && !r.removed_at
+      ? { askCarrelAllowed: r.ask_carrel_allowed }
+      : {}),
     ...(r.seen ? { lastSeenAt: r.seen.toISOString() } : {}),
     sizeBytes: r.size,
     ...(r.only_files ? { onlyTheirs: { files: r.only_files, sizeBytes: r.only_size } } : {}),
@@ -91,6 +99,19 @@ export async function listPeople(ctx: PersonCtx): Promise<PersonOnServer[]> {
         }
       : {}),
   }));
+}
+
+/** Let someone choose whether to turn on Ask Carrel. Taking it away ends its token too. */
+export async function setAskCarrelAccess(ctx: PersonCtx, id: string, allowed: boolean) {
+  checkRunsServer(ctx);
+  if (!ctx.config.agent?.members) throw notFound();
+  await ctx.sql.begin(async (tx) => {
+    const person = await lockPerson(tx, id);
+    if (person.role !== 'member' || person.removed_at) throw notFound('Person not found.');
+    await tx`update users set ask_carrel_allowed = ${allowed} where id = ${id}::uuid`;
+    if (!allowed) await tx`delete from access_tokens where user_id = ${id}::uuid and own_agent`;
+  });
+  if (!allowed) await ctx.streams?.check();
 }
 
 /** Within a transaction: end every way in that someone has now, and those being made. */
@@ -116,7 +137,7 @@ export async function removePerson(ctx: PersonCtx, id: string): Promise<void> {
     const u = await lockPerson(tx, id);
     if (u.role === 'owner') throw conflict('The admin can’t be removed.', 'runs_server');
     if (u.removed_at) return;
-    await tx`update users set removed_at = clock_timestamp() where id = ${id}::uuid`;
+    await tx`update users set ask_carrel_allowed = false, removed_at = clock_timestamp() where id = ${id}::uuid`;
     await signOutEverywhere(tx, id);
     // What hasn't started doesn't. A job that is running ends as it would have.
     await tx`update jobs set status = 'cancelled', finished_at = now()

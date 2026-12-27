@@ -742,8 +742,12 @@ export const PasswordsRequest = z.object({
 /** A code that works once, and the page that takes it, for whoever it's for. Shown once. */
 export const OneTimeCode = z.object({ code: z.string(), link: z.string(), expiresAt: isoTime });
 
+export const SetAskCarrelAccess = z.object({ allowed: z.boolean() });
+
 /** Someone with an account here, for whoever runs the server. */
 export const PersonOnServer = z.object({
+  /** Absent when the admin cannot change this person's access. */
+  askCarrelAllowed: z.boolean().optional(),
   id,
   name: z.string(),
   email: z.string(),

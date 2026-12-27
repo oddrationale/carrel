@@ -69,9 +69,7 @@ const says = (page: Page, words: string) =>
   messages(page).getByRole('status').getByText(words, { exact: true }).waitFor();
 const asked = () => fake.sent.filter((s) => s.path.endsWith('/runs/stream'));
 
-test('Settings turns it on and off, only for whoever runs a server that has it', async ({
-  onTestFinished,
-}) => {
+test('Settings turns it on and off, only for people with access', async ({ onTestFinished }) => {
   const page = await open('/settings', onTestFinished, { on: false });
   const ai = page.getByRole('region', { name: 'AI' });
   await ai.getByText('Uses a paid AI service that sees your questions and library.').waitFor();
@@ -88,7 +86,16 @@ test('Settings turns it on and off, only for whoever runs a server that has it',
     .toBe('true');
   await ai.getByRole('radio', { name: 'Off' }).click();
   await expect.poll(() => fake.agent.on).toBe(false);
-  for (const no of [{ role: 'member' }, { available: false, on: false }]) {
+  const member = await open('/settings', onTestFinished, { role: 'member', on: false });
+  await member
+    .getByText(
+      'Uses a paid AI service that sees your questions and library. Your admin can read your chats.',
+    )
+    .waitFor();
+  for (const no of [
+    { role: 'member', available: false, on: false },
+    { available: false, on: false },
+  ]) {
     const other = await open('/settings', onTestFinished, no);
     await other.getByRole('region', { name: 'App', exact: true }).waitFor();
     expect(await other.getByRole('region', { name: 'AI' }).count()).toBe(0);

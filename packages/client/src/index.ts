@@ -571,6 +571,8 @@ export function createClient(opts: ClientOptions) {
 
     // People and invitations
     people: () => get<PeopleResponse>('/people'),
+    setAskCarrelAccess: (id: string, allowed: boolean) =>
+      put<OkResponse>(`/people/${enc(id)}/ask-carrel`, { allowed }),
     removePerson: (id: string) => del<OkResponse>(`/people/${enc(id)}`),
     bringBack: (id: string) => post<OkResponse>(`/people/${enc(id)}/restore`),
     signInLinkFor: (id: string) => post<OneTimeCode>(`/people/${enc(id)}/sign-in-link`),

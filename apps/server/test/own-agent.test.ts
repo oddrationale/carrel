@@ -6,7 +6,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-
 import { createApp } from '../src/api/app.js';
 import { agentFromEnv } from '../src/config.js';
 import { signOutOthers } from '../src/services/sign-in.js';
-import { checkAccessToken, createAccessToken } from '../src/services/tokens.js';
+import {
+  checkAccessToken,
+  checkLink,
+  createAccessToken,
+  signLink,
+} from '../src/services/tokens.js';
+import { deleteLeftPeople } from '../src/services/leaving.js';
 import { deleteLostComputers } from '../src/services/own-agent.js';
 import { removePerson } from '../src/services/people.js';
 import { asSystem } from '../src/services/system-viewer.js';
@@ -29,6 +35,7 @@ beforeEach(async () => {
   vi.restoreAllMocks();
   await reset();
   await ctx.sql`delete from access_tokens where own_agent`;
+  await ctx.sql`update users set ask_carrel_allowed = false`;
   fake.reset();
   told = '';
   for (const to of ['log', 'warn', 'error'] as const)
@@ -191,16 +198,59 @@ describe('turning it on and off', () => {
   });
 
   it('ends with the person', async () => {
+    const config = { ...ctx.config, agent: { ...fake.config(), members: true } };
+    await ctx.sql`update users set ask_carrel_allowed = true where id = ${other.id}::uuid`;
     const more = { ownAgent: true };
     const { token } = await createAccessToken(
-      other.ctx,
+      { ...other.ctx, config },
       { name: 'Ask Carrel', scope: 'read' },
       more,
     );
+    expect(await checkAccessToken({ ...ctx, config }, token)).not.toBeNull();
     await removePerson(owner.ctx, other.id);
     expect(await checkAccessToken(ctx, token)).toBeNull();
     expect(await tokens()).toEqual([]);
   });
+});
+
+describe('when a removed account expires', () => {
+  const clean = () =>
+    deleteLeftPeople(
+      asSystem({ ...ctx, config: { ...ctx.config, agent: fake.config() } }, 'clean-up'),
+    );
+  const remains = async () =>
+    (await ctx.sql`select 1 from users where id = ${other.id}::uuid`).length;
+
+  beforeEach(async () => {
+    await removePerson(owner.ctx, other.id);
+    await ctx.sql`update users set removed_at = now() - interval '31 days' where id = ${other.id}::uuid`;
+  });
+
+  it('deletes an account with no chats', async () => {
+    expect(await clean()).toBe(1);
+    expect(await remains()).toBe(0);
+  });
+
+  it('keeps the id on failure and resumes through the last page with member access off', async () => {
+    const mine = randomUUID();
+    fake.threads.set(mine, { owner: owner.id, title: '', messages: [] });
+    const ids = Array.from({ length: 103 }, () => randomUUID());
+    for (const id of ids) {
+      const name = `carrel--${id}`;
+      fake.boxes.set(name, { created_at: new Date().toISOString() });
+      fake.threads.set(id, { owner: other.id, title: '', messages: [], boxes: [name] });
+    }
+    fake.broken = { at: new RegExp(`DELETE /threads/${ids[1]}`), status: 503 };
+    expect(await clean()).toBe(0);
+    expect(await remains()).toBe(1);
+    expect(fake.threads.has(ids[0]!)).toBe(false);
+    expect(fake.threads.has(ids[1]!)).toBe(true);
+    fake.broken = undefined;
+    expect(await clean()).toBe(1);
+    expect(await remains()).toBe(0);
+    expect([...fake.threads.keys()]).toEqual([mine]);
+    expect(fake.boxes.size).toBe(0);
+  }, 30000);
 });
 
 describe('who may use it', () => {
@@ -217,18 +267,100 @@ describe('who may use it', () => {
     ['DELETE', `/threads/${id}`],
   ];
 
-  it('is only the owner, signed in: no member, and no agent, not even itself', async () => {
+  it('keeps members out by default, and never accepts access tokens', async () => {
     await call('PUT', '', { on: true });
     const [own] = kept();
     fake.asked = [];
     for (const [method, path, body] of all) {
       const ask = (bearer: string) => call(method, path, body, bearer);
-      for (const who of [other.session, owner.readToken, owner.writeToken, own!])
+      if (method === 'GET' && !path)
+        expect((await ask(other.session)).json).toEqual({ available: false, on: false });
+      else expect((await ask(other.session)).status).toBe(403);
+      for (const who of [owner.readToken, owner.writeToken, own!])
         expect((await ask(who)).status, `${method} ${path}`).toBe(403);
       expect((await ask('nobody')).status).toBe(401);
     }
     expect(fake.asked).toEqual([]);
   });
+
+  const grant = (allowed: boolean, bearer = owner.session, id = other.id) =>
+    app.request(`/api/v1/people/${id}/ask-carrel`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ allowed }),
+    });
+  const people = async () => {
+    const res = await app.request('/api/v1/people', {
+      headers: { authorization: `Bearer ${owner.session}` },
+    });
+    return ((await res.json()) as { people: { id: string; askCarrelAllowed?: boolean }[] }).people;
+  };
+  const members = (enabled: boolean) => {
+    const config = { ...ctx.config, agent: { ...fake.config(), members: enabled } };
+    const appCtx = { ...ctx, config };
+    delete appCtx.streams;
+    app = createApp(appCtx);
+    return appCtx;
+  };
+
+  it('requires the server setting, an admin grant and the person’s own choice', async () => {
+    expect((await grant(true)).status).toBe(404);
+    expect((await people()).every((p) => p.askCarrelAllowed === undefined)).toBe(true);
+    const enabled = members(true);
+    expect((await people()).find((p) => p.id === other.id)?.askCarrelAllowed).toBe(false);
+    expect((await people()).find((p) => p.id === owner.id)?.askCarrelAllowed).toBeUndefined();
+    for (const bearer of [owner.writeToken, other.session])
+      expect((await grant(true, bearer)).status).toBe(403);
+    expect((await grant(true, owner.session, owner.id)).status).toBe(404);
+    expect((await call('PUT', '', { on: true }, other.session)).status).toBe(403);
+    expect((await grant(true)).status).toBe(200);
+    expect((await call('GET', '', undefined, other.session)).json).toEqual({
+      available: true,
+      on: false,
+    });
+    expect((await send(id, message('Hi'), other.session)).code).toBe('agent_off');
+    await call('PUT', '', { on: true, scope: 'write' }, other.session);
+    await call('PUT', '', { on: true });
+    const token = fake.kept.get(`p-${other.id}`)!.value;
+    const connection = await checkAccessToken(enabled, token);
+    expect(connection?.user.id).toBe(other.id);
+    const { key } = signLink(enabled, connection!.tokenId, 'file', id);
+    expect((await checkLink(enabled, key, 'file', id))?.user.id).toBe(other.id);
+    expect((await send(id, message('Hi'), other.session)).status).toBe(200);
+    expect((await call('GET', `/threads/${id}/state`)).status).toBe(404);
+    expect((await call('POST', `/threads/${id}/stop`, {})).status).toBe(404);
+    expect((await call('DELETE', `/threads/${id}`)).status).toBe(404);
+    const disabled = members(false);
+    expect(await checkAccessToken(disabled, token)).toBeNull();
+    expect(await checkLink(disabled, key, 'file', id)).toBeNull();
+    expect((await grant(false)).status).toBe(404);
+    for (const [method, path, body] of all) {
+      const res = await call(method, path, body, other.session);
+      if (method === 'GET' && !path) expect(res.json).toEqual({ available: false, on: false });
+      else expect(res.status, path).toBe(403);
+    }
+    members(true);
+    expect((await call('GET', `/threads/${id}/state`, undefined, other.session)).status).toBe(200);
+    expect((await grant(false)).status).toBe(200);
+    expect(await checkAccessToken(enabled, token)).toBeNull();
+    expect((await call('GET', '')).json.on).toBe(true);
+    expect((await call('GET', '/threads', undefined, other.session)).status).toBe(403);
+    expect(fake.threads.has(id)).toBe(true);
+    await grant(true);
+    expect((await call('GET', '', undefined, other.session)).json.on).toBe(false);
+  });
+
+  it('ends an open chat stream when the admin takes away access', async () => {
+    members(true);
+    await grant(true);
+    await call('PUT', '', { on: true }, other.session);
+    fake.slow = true;
+    const reading = send(randomUUID(), message('Hello'), other.session);
+    const ended = expect(reading).rejects.toThrow('has ended');
+    await vi.waitFor(() => expect([...fake.threads.values()][0]?.run).toBeDefined());
+    await grant(false);
+    await ended;
+  }, 15000);
 
   it('isn’t there without the settings', async () => {
     app = createApp({ ...ctx, config: { ...ctx.config, agent: undefined as never } });
@@ -646,6 +778,12 @@ describe('the settings', () => {
     const shared = /^x-carrel-env:.*\n(?: {2}.*\n)+/m.exec(readFileSync(file, 'utf8'))![0];
     for (const name of [...Object.keys(good), 'LANGSMITH_ENDPOINT', 'PUBLIC_URL'])
       expect(shared).toContain(`  ${name}: \${${name}:-`);
+  });
+  it('opens member access only for the exact on setting', () => {
+    for (const value of ['on', 'ON', 'true', '1', 'on ', 'off', ''])
+      expect(!!agentFromEnv({ ...good, ASK_CARREL_MEMBERS: value }).agent?.members).toBe(
+        value === 'on',
+      );
   });
   it('are all there, or there is no agent', () => {
     expect(agentFromEnv({})).toEqual({});

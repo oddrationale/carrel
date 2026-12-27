@@ -42,6 +42,7 @@ afterAll(async () => {
 
 async function open(options: BrowserContextOptions = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...options });
+  let allowed = false;
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
   await page.route('**/api/v1/**', async (route) => {
@@ -53,13 +54,37 @@ async function open(options: BrowserContextOptions = {}) {
       return json({ user: { id: id(1), name: 'Jo', email: 'jo@example.test', role: 'owner' } });
     if (pathname.endsWith('/settings'))
       return json({ newCardsPerDay: 20, theme: 'system', timeZone: 'UTC' });
-    if (pathname.endsWith('/people')) return json({ people, invitations: [], canSend: false });
+    if (pathname.endsWith(`/people/${id(2)}/ask-carrel`) && route.request().method() === 'PUT') {
+      allowed = route.request().postDataJSON().allowed;
+      return json({ ok: true });
+    }
+    if (pathname.endsWith('/people'))
+      return json({
+        people: people.map((p) => (p.id === id(2) ? { ...p, askCarrelAllowed: allowed } : p)),
+        invitations: [],
+        canSend: false,
+      });
     if (pathname.endsWith('/jobs')) return json({ items: [] });
     return json({}, 404);
   });
   await page.goto(`${url}/settings/people`);
   return { page, close: () => context.close() };
 }
+
+test('Ask Carrel is a switch only where the server offers it', async () => {
+  const { page, close } = await open();
+  try {
+    const grant = page.getByRole('switch', { name: 'Ask Carrel for Sam' });
+    await grant.waitFor();
+    expect(await page.getByRole('switch').count()).toBe(1);
+    for (const checked of [true, false]) {
+      await grant.click();
+      await expect.poll(() => grant.getAttribute('aria-checked')).toBe(String(checked));
+    }
+  } finally {
+    await close();
+  }
+});
 
 test('removing someone says how much goes that only they can open, and never which', async () => {
   const { page, close } = await open();

@@ -102,8 +102,9 @@ export async function withFile<T>(
 export function whileSignedIn(
   c: Context<any>,
   body: ReadableStream<Uint8Array>,
+  chat = false,
 ): ReadableStream<Uint8Array> {
   const who = (c as Context<AppEnv>).get('credential');
   // (The web app's own files are for anyone.)
-  return who ? ctxOf(c).streams!.hold(who, body) : body;
+  return who ? ctxOf(c).streams!.hold(who, body, chat) : body;
 }

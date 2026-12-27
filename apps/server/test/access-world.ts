@@ -165,10 +165,16 @@ export async function ask(
 /** A success is 200 or, for something new, 201. */
 export const answers = (status: number) => (status === 200 ? [200, 201] : [status]);
 
-export function sampleOf(r: Declared, l = library, token = ownerToken): RouteSample {
+export function sampleOf(r: Declared, l = library, token = ownerToken, asking?: Name): RouteSample {
   const make = ROUTES[r.key];
   if (!make) throw new Error(`${r.key} has no sample in access-samples.ts.`);
-  return make(l, token);
+  const sample = make(l, token);
+  // On a server without Ask Carrel the answer depends only on who asks, even with another person's ids.
+  if (asking && (sample.path.startsWith('/agent/') || r.key === 'PUT /agent')) {
+    const status = asking === 'owner' ? 404 : 403;
+    return { ...sample, owner: status, other: status };
+  }
+  return sample;
 }
 
 /**
@@ -333,7 +339,12 @@ export const asOther = requestsOf(() => other);
 export const asThird = requestsOf(() => third);
 
 /** Someone's agent, with this token. `capabilities`: what its app can do, in the newest protocol. */
-export async function connectAs(token: string, capabilities?: object, more = ''): Promise<Client> {
+export async function connectAs(
+  token: string,
+  capabilities?: object,
+  more = '',
+  server = app,
+): Promise<Client> {
   const client = new Client(
     { name: 'test-agent', version: '1.0.0' },
     capabilities && { capabilities, versionNegotiation: { mode: { pin: '2026-07-28' } } },
@@ -342,7 +353,7 @@ export async function connectAs(token: string, capabilities?: object, more = '')
     new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp${more}`), {
       requestInit: { headers: { Authorization: `Bearer ${token}` } },
       fetch: (async (url: string | URL, init?: RequestInit) =>
-        app.request(String(url), init)) as typeof fetch,
+        server.request(String(url), init)) as typeof fetch,
     }),
   );
   agents.push(client);

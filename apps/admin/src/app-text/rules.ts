@@ -14,7 +14,7 @@ const LONG = 6;
 export const WORDS: Record<App, number> = {
   web: 396,
   android: 566,
-  shared: 950,
+  shared: 956, // Members need to know the admin can read their chats.
   server: 1354,
   questions: 265,
 };

@@ -45,6 +45,7 @@ export const users = pgTable(
     name: text('name').notNull(),
     email: text('email').notNull(),
     passwordHash: text('password_hash').notNull(),
+    askCarrelAllowed: boolean('ask_carrel_allowed').notNull().default(false),
     /** owner: runs the server. It says nothing about whose books they see. */
     role: text('role').$type<'owner' | 'member'>().notNull().default('member'),
     createdAt: ts('created_at').notNull().defaultNow(),

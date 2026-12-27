@@ -399,6 +399,12 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'POST /auth/help-seen': () => ({ path: '/auth/help-seen', other: 200 }),
 
   // About the server: only for whoever runs it.
+  'PUT /people/:id/ask-carrel': (l) => ({
+    path: `/people/${l.person}/ask-carrel`,
+    body: { allowed: true },
+    other: 403,
+    owner: 404,
+  }),
   'GET /people': () => ({ path: '/people', other: 403 }),
   // (Whoever runs it stays, and has no need of the others. people.test.ts does these to someone else.)
   'DELETE /people/:id': (l) => ({ path: `/people/${l.person}`, other: 403, owner: 409 }),
@@ -425,7 +431,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'GET /backups/:id/download': (l) => ({ path: `/backups/${l.backup}/download`, other: 403 }),
 
   // Ask Carrel, on a server without it (with it: own-agent.test.ts).
-  'GET /agent': () => ({ path: '/agent', other: 403 }),
+  'GET /agent': () => ({ path: '/agent', other: 200 }),
   'PUT /agent': () => ({ path: '/agent', body: { on: true }, other: 403, owner: 404 }),
   'GET /agent/threads': () => ({ path: '/agent/threads', other: 403, owner: 404 }),
   'GET /agent/threads/:id/state': (l) => ({

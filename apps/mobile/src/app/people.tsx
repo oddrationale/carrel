@@ -13,6 +13,7 @@ import { Icon } from '@/components/Icon';
 import { GroupLabel, ListRow } from '@/components/ListRow';
 import { TopBar } from '@/components/Screen';
 import { Sheet } from '@/components/Sheet';
+import { SwitchVisual } from '@/components/Switch';
 import { SheetAction } from '@/components/SheetAction';
 import { Text } from '@/components/Text';
 import { TextField } from '@/components/TextField';
@@ -190,6 +191,21 @@ export default function PeopleScreen() {
       <Sheet visible={!!picked} onClose={() => setPicked(null)} title={picked?.name ?? ''}>
         {picked ? (
           <View>
+            {picked.askCarrelAllowed !== undefined && (
+              <ListRow
+                title="Ask Carrel"
+                trailing={<SwitchVisual on={picked.askCarrelAllowed} />}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: picked.askCarrelAllowed }}
+                onPress={() => {
+                  setPicked(null);
+                  void client
+                    .setAskCarrelAccess(picked.id, !picked.askCarrelAllowed)
+                    .catch((e: unknown) => snack.show(messageOf(e)))
+                    .then(refresh);
+                }}
+              />
+            )}
             <SheetAction
               icon="key"
               label="Create sign-in link"

@@ -20,7 +20,7 @@ import type {
 } from '@carrel/shared';
 import type { AppCtx, PersonCtx, Role, SystemCtx } from './context.js';
 import { canSeeBook, inLibrary } from './access.js';
-import { isHere, type Person } from './people.js';
+import { canAsk, isHere, type Person } from './people.js';
 import { unexpired } from './sign-in.js';
 import { hashToken } from '../lib/auth.js';
 import { conflict, notFound, unauthorized } from '../lib/http.js';
@@ -77,7 +77,7 @@ export async function createAccessToken(
   const [row] = await ctx.sql<TokenRow[]>`
     insert into access_tokens (user_id, name, token_hash, hint, scope, own_agent)
     select id, ${req.name}, ${hashToken(token)}, ${token.slice(-4)}, ${req.scope}, ${ownAgent} from users u
-    where id = ${ctx.viewer.userId}::uuid and ${isHere(ctx, 'u')} for share returning *`;
+    where id = ${ctx.viewer.userId}::uuid and ${isHere(ctx, 'u')} and (not ${ownAgent} or ${canAsk(ctx)}) for share returning *`;
   if (!row) throw unauthorized();
   return { item: tokenFromRow(row), token };
 }
@@ -141,7 +141,7 @@ export async function checkAccessToken(app: AppCtx, token: string): Promise<Toke
     select t.id as token_id, t.name as token_name, t.scope, t.last_client, t.own_agent,
       u.id, u.name, u.email, u.role
     from access_tokens t join users u on u.id = t.user_id
-    where t.token_hash = ${hashToken(token)} and ${isHere(app, 'u')}`;
+    where t.token_hash = ${hashToken(token)} and ${isHere(app, 'u')} and (not t.own_agent or ${canAsk(app)})`;
   if (!r) return null;
   touch(app, r.token_id);
   return identity(r);
@@ -245,7 +245,7 @@ export async function checkLink(
   const [r] = await app.sql<IdentityRow[]>`
     select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email, u.role
     from access_tokens t join users u on u.id = t.user_id
-    where t.id = ${p.t ?? null}::uuid and ${isHere(app, 'u')}`;
+    where t.id = ${p.t ?? null}::uuid and ${isHere(app, 'u')} and (not t.own_agent or ${canAsk(app)})`;
   if (!r || (purpose === 'upload' && r.scope !== 'write')) return null;
   const token = identity(r);
   return { user: token.user, token };

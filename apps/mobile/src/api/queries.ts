@@ -182,15 +182,14 @@ export function usePeople() {
   return useQuery({ queryKey: [key, 'people'], queryFn: () => client.people(), enabled });
 }
 
-/** Whether this server has Carrel's own agent, and whether it is on. Only for whoever runs the server. */
+/** Whether this server has Carrel's own agent, and whether it is on. */
 export function useOwnAgent() {
   const { client } = useSession();
   const key = useKey();
-  const enabled = useRunsServer();
   return useQuery({
     queryKey: [key, 'own-agent'],
     queryFn: () => client.ownAgent(),
-    enabled,
+    enabled: useRunsServer() || (client.serverLevel() ?? 0) >= 44,
     staleTime: 5 * 60_000,
   });
 }

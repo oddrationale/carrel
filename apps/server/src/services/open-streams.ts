@@ -6,6 +6,7 @@
  */
 import { log } from '../lib/log.js';
 import type { AppCtx } from './context.js';
+import { canAsk } from './people.js';
 import { unexpired } from './sign-in.js';
 
 /** What a request came with: a session, or an access token or signed-in app (services/tokens.ts). */
@@ -18,7 +19,7 @@ type Bytes = ReadableStream<Uint8Array>;
 const EVERY_MS = 5_000;
 
 export class OpenStreams {
-  private open = new Set<{ who: Credential; cut: () => void }>();
+  private open = new Set<{ who: Credential; chat: boolean; cut: () => void }>();
   private timer: ReturnType<typeof setInterval> | undefined;
 
   constructor(private app: AppCtx) {}
@@ -28,10 +29,10 @@ export class OpenStreams {
   }
 
   /** The same bytes, until `who` is gone. Then it fails, so the other side can tell it isn't complete. */
-  hold(who: Credential, body: Bytes): Bytes {
+  hold(who: Credential, body: Bytes, chat = false): Bytes {
     const from = body.getReader();
     const done = () => void this.open.delete(entry);
-    const entry = { who, cut: () => {} };
+    const entry = { who, chat, cut: () => {} };
     return new ReadableStream<Uint8Array>(
       {
         start: (to) => {
@@ -78,11 +79,12 @@ export class OpenStreams {
       ...new Set(now.filter((o) => o.who.kind === kind).map((o) => o.who.id)),
     ];
     try {
-      const rows = await this.app.sql<{ id: string }[]>`
-        select id from sessions where id = any(${ids('session')}::uuid[]) and ${unexpired(this.app)}
-        union all select id from access_tokens where id = any(${ids('token')}::uuid[])`;
-      const there = new Set(rows.map((r) => r.id));
-      for (const o of now) if (!there.has(o.who.id)) o.cut();
+      const rows = await this.app.sql<{ id: string; allowed: boolean }[]>`
+        select s.id, ${canAsk(this.app)} as allowed
+        from sessions s join users u on u.id = s.user_id where s.id = any(${ids('session')}::uuid[]) and ${unexpired(this.app)}
+        union all select id, false from access_tokens where id = any(${ids('token')}::uuid[])`;
+      const there = new Map(rows.map((r) => [r.id, r.allowed]));
+      for (const o of now) if (!there.has(o.who.id) || (o.chat && !there.get(o.who.id))) o.cut();
     } catch (e) {
       log.debug('could not check open streams', { error: String(e) });
     }

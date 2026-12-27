@@ -85,6 +85,7 @@ export interface Config {
 }
 
 export interface AgentConfig {
+  members?: boolean;
   /** Where the agent answers */
   url: string;
   /** Shows the agent that this server asks. Whoever has it can ask for anyone. */
@@ -227,7 +228,16 @@ export function agentFromEnv(env: NodeJS.ProcessEnv): Pick<Config, 'agent' | 'ag
   const api = origin(env.LANGSMITH_ENDPOINT?.trim() || 'https://api.smith.langchain.com');
   if (!url) return problem('LANGSMITH_AGENT_URL must start with https://.');
   if (!api) return problem('LANGSMITH_ENDPOINT must start with https://.');
-  return { agent: { url, secret, api, key, workspace } };
+  return {
+    agent: {
+      url,
+      secret,
+      api,
+      key,
+      workspace,
+      ...(env.ASK_CARREL_MEMBERS === 'on' ? { members: true } : {}),
+    },
+  };
 }
 
 const MAKE_ONE =

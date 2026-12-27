@@ -1,7 +1,7 @@
 import {
   aboutLine,
   ApiError,
-  ASK_NOTE,
+  askNote,
   otherTimeZone,
   REPORT_WORDS,
   REPORTS_SINCE,
@@ -336,7 +336,7 @@ export default function SettingsScreen() {
         visible={sheet === 'ask'}
         onClose={() => setSheet(null)}
         title="Ask Carrel"
-        note={ASK_NOTE}
+        note={askNote(runsServer)}
         options={ASK}
         value={asks}
         onChange={(to) => to !== asks && setAsk.mutate(to)}

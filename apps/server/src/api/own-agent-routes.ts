@@ -33,6 +33,14 @@ const stream = {
   description: 'The answer as it is written, as server-sent events',
   content: { 'text/event-stream': { schema: z.string() } },
 };
+const streamResponses = {
+  200: stream,
+  ...refused,
+  429: json(
+    ApiErrorBody,
+    'Four chat streams are already open for this person (`chat_stream_limit`)',
+  ),
+};
 const common = { tags: ['agent'] };
 const reads = { effect: 'read', idempotent: true, peopleOnly: 'A person’s own chats.' } as const;
 const RunParam = IdParam.extend({ run: z.string().uuid().toLowerCase() });
@@ -116,7 +124,7 @@ export function ownAgentRoutes() {
       description:
         'The app makes the id of a new chat. The answer goes on when the app closes: see `joinChat`.',
       request: { params: IdParam, ...bodyOf(SendToChatRequest) },
-      responses: { 200: stream, ...refused },
+      responses: streamResponses,
     }),
     async (c) => {
       const { id } = c.req.valid('param');
@@ -138,7 +146,7 @@ export function ownAgentRoutes() {
       description:
         'From now on, or after the event in the `Last-Event-ID` header; -1 is from its start.',
       request: { params: RunParam },
-      responses: { 200: stream, ...refused },
+      responses: streamResponses,
     },
     async (c) => {
       const at = RunParam.safeParse(c.req.param());

@@ -335,6 +335,47 @@ describe('a chat', () => {
     expect(told).not.toContain(SECRET);
   });
 
+  it('can rejoin a finished answer only in its own chat', async () => {
+    const id = randomUUID();
+    const second = randomUUID();
+    const first = await send(id);
+    await send(second);
+    const path = first.headers.get('content-location')! + '/stream';
+    expect((await call('GET', path.replace(id, second))).status).toBe(404);
+    expect(fake.asked.at(-1)!.path).not.toContain('/stream');
+    expect((await call('GET', path)).status).toBe(200);
+  });
+
+  it('counts sends and joins together and frees a place after a disconnect or a failed join', async () => {
+    const id = randomUUID();
+    fake.slow = true;
+    const headers = {
+      authorization: `Bearer ${owner.session}`,
+      'content-type': 'application/json',
+    };
+    const sent = await app.request(`/api/v1/agent/threads/${id}/runs/stream`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(message('Hello')),
+    });
+    const path = sent.headers.get('content-location')! + '/stream';
+    const join = () => app.request('/api/v1/agent' + path, { headers });
+    const joined = await Promise.all([join(), join(), join()]);
+    expect(joined.map((r) => r.status)).toEqual([200, 200, 200]);
+    const before = fake.asked.length;
+    expect((await send(randomUUID())).status).toBe(429);
+    expect((await call('GET', path)).code).toBe('chat_stream_limit');
+    expect(fake.asked).toHaveLength(before);
+    await sent.body!.cancel();
+    await vi.waitFor(async () =>
+      expect((await call('GET', path.replace(id, randomUUID()))).status).toBe(404),
+    );
+    const next = await join();
+    expect(next.status).toBe(200);
+    await call('POST', `/threads/${id}/stop`, {});
+    await Promise.all([...joined, next].map((r) => r.text()));
+  });
+
   it('never repeats a secret, in no answer and not in the log', async () => {
     const id = randomUUID();
     fake.slow = true;
@@ -362,7 +403,7 @@ describe('a chat', () => {
       },
     ]);
     const joined = call('GET', `/threads/${id}/runs/${runs[0].run_id}/stream`);
-    await vi.waitFor(() => expect(fake.asked.at(-1)!.path).toContain(runs[0].run_id));
+    await vi.waitFor(() => expect(fake.asked.at(-1)!.path).toContain(`${runs[0].run_id}/stream`));
     expect((await call('GET', `/threads/${id}/state`)).json).toEqual({
       // (What a tool got and found isn't for the app.)
       values: {

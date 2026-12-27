@@ -120,18 +120,20 @@ function seenEvent(text: string, run: string | undefined): string {
 export function seenEvents(
   body: ReadableStream<Uint8Array>,
   run: string | undefined,
+  release: () => void,
 ): ReadableStream<Uint8Array> {
   const from = new TextDecoder();
   const to = new TextEncoder();
   let rest = '';
-  return body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(bytes, out) {
-        const events = (rest + from.decode(bytes, { stream: true })).split(/\r?\n\r?\n/);
-        rest = events.pop()!;
-        const text = events.map((e) => seenEvent(e, run)).join('');
-        if (text) out.enqueue(to.encode(text));
-      },
-    }),
-  );
+  const filtered = new TransformStream<Uint8Array, Uint8Array>({
+    transform(bytes, out) {
+      const events = (rest + from.decode(bytes, { stream: true })).split(/\r?\n\r?\n/);
+      rest = events.pop()!;
+      const text = events.map((e) => seenEvent(e, run)).join('');
+      if (text) out.enqueue(to.encode(text));
+    },
+  });
+  // Both the end of the answer and a reader leaving (including sign-out) free the slot.
+  void body.pipeTo(filtered.writable).then(release, release);
+  return filtered.readable;
 }

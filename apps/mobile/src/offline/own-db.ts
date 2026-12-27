@@ -14,6 +14,8 @@ const VERSIONS = [
   'create table cards (body text not null)',
   // Answers to cards that aren't in that copy. `waits`: null when the server has it. 'answer' or 'undo': to be sent.
   'create table answers (id text primary key, body text not null, waits text)',
+  // As bookmarks. (Not in their table: an app from before highlights would show them as bookmarks.)
+  'create table highlights (id text primary key, body text not null, waits text)',
 ];
 
 function transaction(db: Db, act: () => void) {

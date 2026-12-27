@@ -1,4 +1,4 @@
-import { Pressable, View } from 'react-native';
+import { Pressable, useWindowDimensions, View } from 'react-native';
 
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -20,9 +20,12 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   const { colors } = useTheme();
+  // Of the same width when there is room. Else as wide as their words, on a second line if need be.
+  const { fontScale } = useWindowDimensions();
+  const tight = items.length > 2 || fontScale > 1.15;
   return (
     <View
-      className={`flex-row rounded-full bg-surface-2 p-1 ${className}`}
+      className={`flex-row flex-wrap rounded-[24px] bg-surface-2 p-1 ${className}`}
       accessibilityRole="tablist"
       accessibilityLabel={label}
     >
@@ -34,7 +37,7 @@ export function Segmented<T extends string>({
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             onPress={() => onChange(it.value)}
-            className="h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-full px-1"
+            className={`min-h-10 flex-row items-center justify-center gap-1.5 rounded-full px-1 ${tight ? 'grow' : 'flex-1'}`}
             style={
               on
                 ? { backgroundColor: colors.surface, boxShadow: '0 1px 3px rgba(0,0,0,0.14)' }

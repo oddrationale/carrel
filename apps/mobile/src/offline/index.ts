@@ -6,6 +6,7 @@ import {
   type Edition,
   type UnsavedPlace,
 } from '@carrel/client';
+import { uuid } from 'expo';
 import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
 import { AppState } from 'react-native';
@@ -79,6 +80,7 @@ export function phoneOf(userId: string): Phone {
     emptyImages: () => Promise.all([Image.clearDiskCache(), Image.clearMemoryCache()]),
     viewBefore,
     unsure: unsureAnswer,
+    newId: () => uuid.v4(),
   });
   return phone;
 }

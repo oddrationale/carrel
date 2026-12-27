@@ -12,7 +12,7 @@ import { newSchedule, schedule, STATE_NAMES } from '@carrel/shared/schedule';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
-import { noBookmarksOrCards, offline } from './phone-server';
+import { noMarksOrCards, offline } from './phone-server';
 
 // Reviewing on Android: the answers are kept on the phone, and sent when that can be done. (That the phone says the
 // same as the real server after any reviews is in apps/server/test/phone-study.test.ts.)
@@ -89,7 +89,7 @@ const reply = async (what: string) => {
 const gone = () => new ApiError(404, 'not_found', 'Card not found.');
 const client = {
   ...createClient({ baseUrl: 'http://carrel.test', getToken: () => null }),
-  ...noBookmarksOrCards,
+  ...noMarksOrCards,
   libraryCatalog: () => Promise.reject(offline()),
   async studyCards(tag?: string) {
     await reached('cards');

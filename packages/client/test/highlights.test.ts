@@ -27,10 +27,12 @@ const selected = {
 const fresh = newHighlight(id, selected, 'pink', id, now);
 const saved: Highlight = { ...fresh, note: 'Mine', version: 3 };
 
-/** A server that keeps one highlight and joins notes, as Carrel's does. */
+const LINE = '\n\n---\n\n';
+/** A server that keeps one highlight, joins notes and lets the later colour win, as Carrel's does. */
 function world(start: Highlight | null = null) {
   const w = {
     kept: start,
+    colorAt: start ? Date.parse(start.changedAt) : 0,
     sent: null as SentHighlight | null,
     bodies: [] as Omit<PutHighlightRequest, 'userId'>[],
     /** What happens to the next change: its answer is lost, it never arrives, or it is refused */
@@ -63,11 +65,14 @@ function world(start: Highlight | null = null) {
       const old = w.kept;
       if (old && baseVersion === null) throw new ApiError(409, 'highlight_version', 'Old');
       const joins = old && note !== undefined && note !== old.note && baseVersion! < old.version;
+      const at = Date.parse(body.changedAt);
+      const newer = color !== undefined && at > w.colorAt;
+      if (newer) w.colorAt = at;
       w.kept = {
         ...rest,
         id,
-        color: color === undefined ? old?.color : color,
-        note: note === undefined ? old?.note : joins ? `${old.note} + ${note}` : note,
+        color: newer ? color : old?.color,
+        note: note === undefined ? old?.note : joins ? old.note + LINE + note : note,
         version: (old?.version ?? 0) + 1,
       };
     },
@@ -160,7 +165,41 @@ it('loses nothing that another device wrote meanwhile', async () => {
   await expect(w.save(saved, typed)).rejects.toThrow();
   w.kept = { ...w.kept!, note: 'Theirs', version: 5 };
   await w.save(saved, more);
-  expect(w.kept?.note).toBe('Theirs + Meet Friday at 5');
+  expect(w.kept?.note).toBe(`Theirs${LINE}Meet Friday at 5`);
+});
+
+it('leaves a newer colour of another device alone after a lost answer', async () => {
+  for (const [color, wins] of [
+    ['pink', 'orange'], // they changed only the note
+    ['blue', 'orange'], // theirs is from before
+    ['yellow', 'yellow'], // theirs is from after
+  ] as const) {
+    const w = world(saved);
+    w.next = 'lost';
+    await expect(w.save(saved, typed, now + 1000)).rejects.toThrow();
+    const at = new Date(now + 3000).toISOString();
+    w.put({ ...w.bodies[0]!, note: undefined, color: 'orange', changedAt: at, changeId: 'other' });
+    await w.save(saved, { ...more, color }, now + (color === 'yellow' ? 4000 : 2000));
+    expect(w.kept).toMatchObject({ color: wins, note: more.note });
+  }
+});
+
+it('puts newer words in the place of the ones that were joined', async () => {
+  const w = world(saved);
+  w.kept = { ...saved, note: 'Theirs', version: 5 };
+  w.next = 'lost';
+  await expect(w.save(saved, typed)).rejects.toThrow();
+  expect(w.kept?.note).toBe(`Theirs${LINE}Meet Friday`);
+  w.loseAt = 3;
+  await expect(w.save(saved, more)).rejects.toThrow();
+  await w.save(saved, { ...more, note: 'Meet Friday at 6' });
+  expect(w.kept?.note).toBe(`Theirs${LINE}Meet Friday at 6`);
+  // Without words of their own, those of the other device stay.
+  w.next = 'lost';
+  const seen = { ...w.kept!, version: 1 };
+  await expect(w.save(seen, typed)).rejects.toThrow();
+  await w.save(seen, { ...typed, note: null });
+  expect(w.kept?.note).toContain('Theirs');
 });
 
 it('forgets a change that was refused, or that they have read past', async () => {

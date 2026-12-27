@@ -28,6 +28,7 @@ import {
 import { coversOnPhone, createCovers, finishCovers, removeCovers } from './covers';
 import type { Carrier } from './carrier';
 import { closable } from './disk';
+import { createHighlights, type HighlightAsks } from './highlights';
 import {
   createLibraryView,
   folderOf,
@@ -72,6 +73,8 @@ export interface PhoneOptions {
   /** Where a review keeps the one answer that it isn't sure of. */
   unsure?: AnswerStore;
   now?: () => number;
+  /** The app has no `crypto` to make them with. */
+  newId?: () => string;
 }
 
 export type Phone = ReturnType<typeof openPhone>;
@@ -100,6 +103,7 @@ export function openPhone({
   viewBefore = () => ({}),
   unsure = { get: () => null, set: () => {} },
   now,
+  newId,
 }: PhoneOptions) {
   if (userId !== null) {
     safely(() => finishRemovals(disk));
@@ -143,13 +147,12 @@ export function openPhone({
     isClosed,
     isAway: () => catalog.reachable === false,
   });
+  const marks = { own, person: userId ?? '', now: () => clock.now().at, isClosed };
   const bookmarks = createBookmarks({
-    own,
-    person: userId ?? '',
-    now: () => clock.now().at,
-    isClosed,
+    ...marks,
     isHere: (editionId) => downloads.copy(editionId) !== null,
   });
+  const highlights = createHighlights({ ...marks, newId });
   const howSure = createHowSure({ isReached: () => catalog.reachable === true });
   const catalog = createCatalog({
     store: createCatalogFile(access.disk, userId ?? ''),
@@ -163,6 +166,7 @@ export function openPhone({
     onAnswer() {
       covers.answered();
       void bookmarks.sync();
+      void highlights.sync();
       void study.sync();
     },
     onAsk: howSure.ask,
@@ -252,6 +256,7 @@ export function openPhone({
     // (An open book has its last move kept now.)
     places.signedOut();
     bookmarks.close();
+    highlights.close();
     study.close();
     own.close();
     downloads.close();
@@ -272,6 +277,7 @@ export function openPhone({
     downloads,
     places,
     bookmarks,
+    highlights,
     study,
     catalog,
     covers,
@@ -280,7 +286,13 @@ export function openPhone({
     /** The same library once more, to choose books from. */
     viewBeside: (search: LibrarySearch) => viewBeside(view, access.disk, search),
     /** Without a server when they have to sign in again: what is here still opens. */
-    connect(next: { client: Asks & BookmarkAsks & StudyAsks; url: string; remote: Remote } | null) {
+    connect(
+      next: {
+        client: Asks & BookmarkAsks & HighlightAsks & StudyAsks;
+        url: string;
+        remote: Remote;
+      } | null,
+    ) {
       if (access.closed || userId === null) return;
       askAgain();
       // (Another server can have another time.)
@@ -289,6 +301,7 @@ export function openPhone({
       else if (server) server = { ...server, client: NOBODY };
       downloads.connect(next?.remote ?? null);
       bookmarks.connect(next?.client ?? null);
+      highlights.connect(next?.client ?? null);
       study.connect(next?.client ?? null);
       catalog.connect(next?.client ?? null);
       covers.connect(next?.remote ?? null);
@@ -468,7 +481,7 @@ const othersThan = (disk: Disk, userId: string | null) =>
     ...viewsOnPhone(disk),
   ].filter((o) => o.person !== userId);
 
-/** The places and bookmarks first: those could be sent. */
+/** The places and what they made first: those could be sent. */
 function removeAll(
   disk: Disk,
   person: string,

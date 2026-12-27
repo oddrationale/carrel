@@ -299,11 +299,8 @@ function InviteSheet({
         }
       >
         <View className="gap-4 px-6">
-          <Text>Send {name.trim()} the link or the code. You can’t see them again.</Text>
+          <Text>You can’t see these again. They work once, until {day(made.expiresAt)}.</Text>
           <CodeToPassOn made={made} />
-          <Text variant="caption" muted>
-            Works once, until {day(made.expiresAt)}.
-          </Text>
         </View>
       </Sheet>
     );
@@ -433,11 +430,8 @@ function HelpSheet({ person: p, onClose }: { person: PersonOnServer; onClose: ()
     >
       {made ? (
         <View className="gap-4 px-6">
-          <Text>Send {p.name} the link or the code. You can’t see them again.</Text>
+          <Text>You can’t see these again. They work once, for 24 hours.</Text>
           <CodeToPassOn made={made} />
-          <Text variant="caption" muted>
-            Works once, for 24 hours.
-          </Text>
         </View>
       ) : (
         <View className="gap-3 px-6">

@@ -2,7 +2,7 @@ import {
   connectedBy,
   connectHint,
   detailsLabel,
-  scopeDetail,
+  FULL_ACCESS,
   scopeLabel,
   type AccessToken,
   type CreateAccessTokenResponse,
@@ -18,7 +18,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   useAccessTokens,
   useConnections,
-  useMe,
   useQueryKey,
   useTokenActivity,
   useUpdateServer,
@@ -57,7 +56,6 @@ export default function ConnectionsScreen() {
   const tokens = useAccessTokens();
   const activity = useTokenActivity();
   // (While it isn't known, say it: too much is better than too little here.)
-  const runsServer = (useMe().data?.user.role ?? 'owner') === 'owner';
   /** A change whose lines after the first say what it takes to undo it: the books of a deleted shelf, or which went to the trash. */
   const [details, setDetails] = useState<TokenActivityItem | null>(null);
   const [open, setOpen] = useState(false);
@@ -270,11 +268,7 @@ export default function ConnectionsScreen() {
                   key={s}
                   inset={24}
                   title={scopeLabel(s)}
-                  caption={
-                    <Text variant="caption" muted>
-                      {scopeDetail(s, runsServer)}
-                    </Text>
-                  }
+                  caption={s === 'write' ? FULL_ACCESS : undefined}
                   trailing={
                     scope === s ? <Icon name="check" size={22} color={colors.primary} /> : undefined
                   }

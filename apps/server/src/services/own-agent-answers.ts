@@ -61,7 +61,7 @@ export const seenRuns = (runs: unknown): ChatRun[] =>
     } as ChatRun;
   });
 
-const LIMIT = 'The spending limit is reached. Raise it in LangSmith, or wait until it resets.';
+const LIMIT = 'The AI spending limit is reached. Raise it or wait until it resets.';
 const ENDED = 'This chat can’t continue. Start a new chat.';
 
 /** One event of an answer, by its name. What isn't named here doesn't go on. */

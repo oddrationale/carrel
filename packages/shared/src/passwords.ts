@@ -7,8 +7,8 @@ export function passwordsLine(
   if (s.passwordsOff)
     return {
       text: s.passwords
-        ? 'Off. Passwords still work while this server can’t send email.'
-        : 'Off. Everyone signs in with a code by email.',
+        ? 'Passwords still work while this server can’t send email.'
+        : 'Passwords are off.',
       turn: s.owner ? 'on' : undefined,
     };
   if (!s.owner || !s.canSend) return undefined;
@@ -23,10 +23,9 @@ export function passwordsOffWords(people: PersonOnServer[]) {
   const without = people.filter((p) => !p.removedAt && !p.emailConfirmed);
   return {
     title: 'Turn off passwords?',
-    text: 'Everyone will sign in with a code by email.',
-    warning: without.length
+    text: without.length
       ? `${namesOf(without)} won’t be able to sign in. Ask them to confirm their email first.`
-      : undefined,
+      : 'Everyone will sign in with a code by email.',
     button: without.length ? 'Turn off anyway' : 'Turn off',
     /** For the request: the server refuses when there is someone else by then. */
     leaveOut: without.map((p) => p.id),

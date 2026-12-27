@@ -27,6 +27,12 @@ describe('the texts people see', () => {
     ]);
   });
 
+  it('name no AI company', () => {
+    expect(wrong('Anthropic receives it.')).toHaveLength(1);
+    expect(wrong('Raise it in LangSmith.')).toHaveLength(1);
+    expect(wrong('Add it to Claude or ChatGPT.')).toEqual([]);
+  });
+
   it('are only the questions, in the tools for agents', () => {
     const source = `
       const a = { description: 'Call this tool first.', words: 'delete trash' };

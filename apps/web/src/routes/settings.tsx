@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ASK_WORDS } from '@carrel/client';
+import { ASK_NOTE } from '@carrel/client';
 import {
   ChevronRight,
   Clock,
@@ -127,17 +127,7 @@ function AiSection() {
   if (!agent?.available) return null;
   return (
     <Section title="AI">
-      <Row
-        icon={<Sparkles size={22} strokeWidth={1.75} />}
-        title="Ask Carrel"
-        sub={
-          <>
-            {ASK_WORDS.about}
-            <br />
-            {ASK_WORDS.full}
-          </>
-        }
-      >
+      <Row icon={<Sparkles size={22} strokeWidth={1.75} />} title="Ask Carrel" sub={ASK_NOTE}>
         <Segmented<'off' | TokenScope>
           label="Ask Carrel"
           className="w-full flex-none sm:w-[320px]"

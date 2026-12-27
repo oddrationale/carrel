@@ -85,7 +85,7 @@ export function MergeDialog({
           </p>
         ) : words && lines ? (
           <div className="flex flex-col gap-4 text-body">
-            <Side book={into} files={lines.slice(0, into.editions.length)} what={words.into} />
+            <Side book={into} files={lines.slice(0, into.editions.length)} />
             <Side book={from} files={lines.slice(into.editions.length)} what={words.from} />
             <fieldset>
               <legend>The second book is:</legend>
@@ -148,7 +148,7 @@ export function MergeDialog({
   );
 }
 
-function Side({ book, files, what }: { book: BookDetail; files: string[]; what: string }) {
+function Side({ book, files, what }: { book: BookDetail; files: string[]; what?: string }) {
   return (
     <section className="flex gap-4" aria-label={book.title}>
       <Cover book={book} variant="thumb" size="sm" className="w-14 flex-none" />
@@ -160,7 +160,7 @@ function Side({ book, files, what }: { book: BookDetail; files: string[]; what: 
             <li key={book.editions[i]!.id}>{line}</li>
           ))}
         </ul>
-        <p className="mt-1">{what}</p>
+        {what && <p className="mt-1">{what}</p>}
       </div>
     </section>
   );

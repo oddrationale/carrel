@@ -29,7 +29,6 @@ export function HelpedNote() {
         <p className="text-body">
           Your admin created a sign-in link for your account {ago(me.data.helpedAt)}.
         </p>
-        <p className="mt-1 text-caption">Didn’t ask for it? Tell your admin.</p>
         <Link to="/settings/devices" className="btn btn-sm btn-text -ml-3">
           Check devices
         </Link>

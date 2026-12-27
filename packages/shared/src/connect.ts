@@ -14,21 +14,8 @@ export const connectedBy = (kind: 'token' | 'app' | undefined) =>
 export const scopeLabel = (scope: 'read' | 'write') =>
   scope === 'write' ? 'Full access' : 'Read only';
 
-/**
- * What each choice lets an agent do, for the token form and the approval page. People decide by these words, so they
- * change before a tool for agents can do more. Each part is on a line of its own. `runsServer`: whoever reads them runs
- * this server.
- */
-export const scopeDetail = (scope: 'read' | 'write', runsServer: boolean) =>
-  scope === 'write'
-    ? [
-        'Read, change, delete and share your books, notes and cards.',
-        runsServer && 'Scan folders and make backups.',
-        'It is told to ask you before it deletes or shares.',
-      ]
-        .filter(Boolean)
-        .join('\n')
-    : 'Read your books, notes and cards.';
+/** What Full access adds, for the token form and the approval page: people decide by it. */
+export const FULL_ACCESS = 'Can change, delete and share your library.';
 
 /** Over the lines that some of the Recent changes keep after the first (TokenActivityItem.summary): what they list. */
 export const detailsLabel = (tool: string) =>

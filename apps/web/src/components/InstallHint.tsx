@@ -27,10 +27,9 @@ export function InstallDialog({ open, onClose }: { open: boolean; onClose: () =>
   return (
     <Dialog open={open} onClose={onClose} title="Add to Home Screen" closeButton>
       <InstallSteps />
-      <p className="mt-4 text-caption text-text-muted">
-        {!isIOSSafari && 'Use Safari for these steps. '}Then open Carrel from the new icon and sign
-        in.
-      </p>
+      {!isIOSSafari && (
+        <p className="mt-4 text-caption text-text-muted">Use Safari for these steps.</p>
+      )}
     </Dialog>
   );
 }

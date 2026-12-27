@@ -26,9 +26,8 @@ export function UploadBooks() {
     <View className="gap-4 pt-2">
       {chosen ? null : (
         <View className="gap-4 px-4">
-          <Text>EPUBs, PDFs or audiobooks</Text>
           <Text variant="caption" muted>
-            Upload one audiobook at a time. Select all its files.
+            Upload one audiobook at a time, with all its files.
           </Text>
           <Button label="Choose files" variant="primary" icon="file" onPress={choose} />
         </View>

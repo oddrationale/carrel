@@ -290,12 +290,9 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
         }
       >
         <p className="mb-4 text-body">
-          Send {made.invitation.name} the link or the code. You can’t see them again.
+          You can’t see these again. They work once, until {day(made.code.expiresAt)}.
         </p>
         <CodeToPassOn made={made.code} />
-        <p className="mt-4 text-caption text-text-muted">
-          Works once, until {day(made.code.expiresAt)}.
-        </p>
       </Dialog>
     );
   return (
@@ -528,11 +525,8 @@ function HelpDialog({ person: p, onClose }: { person: PersonOnServer; onClose: (
     >
       {made ? (
         <>
-          <p className="mb-4 text-body">
-            Send {p.name} the link or the code. You can’t see them again.
-          </p>
+          <p className="mb-4 text-body">You can’t see these again. They work once, for 24 hours.</p>
           <CodeToPassOn made={made} />
-          <p className="mt-4 text-caption text-text-muted">Works once, for 24 hours.</p>
         </>
       ) : (
         <div className="flex flex-col gap-3 text-body">

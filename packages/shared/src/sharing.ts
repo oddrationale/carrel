@@ -187,12 +187,11 @@ export const MERGE_AS = [
 ] as const;
 export type MergeAs = (typeof MERGE_AS)[number]['as'];
 
-/** What to say before two books are merged: of the one that stays, of the one that goes into it, and of both. */
+/** What to say before two books are merged: of the one that goes into the other, and of both. */
 export const mergeWords = (
   from: SharedBook & { title: string },
   into: SharedBook & { title: string },
 ) => ({
-  into: 'Keeps its title.',
   from: 'Its files, notes and cards move to the first book.',
   text: [movedSharing([from], into), 'This can’t be undone.'].filter((t) => !!t),
 });

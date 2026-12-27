@@ -42,6 +42,6 @@ it('names everyone who couldn’t sign in any more, before the button', () => {
     person('Pip', { emailConfirmed: false }),
     person('Kit', { emailConfirmed: false, removedAt: '2026-01-01T00:00:00.000Z' }),
   ]);
-  expect(words.warning).toMatch(/^Sam, Lee, and Pip won’t be able to sign in\./);
+  expect(words.text).toMatch(/^Sam, Lee, and Pip won’t be able to sign in\./);
   expect(words).toMatchObject({ button: 'Turn off anyway', leaveOut: ['sam', 'lee', 'pip'] });
 });

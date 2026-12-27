@@ -391,10 +391,7 @@ function AddSourceDialog({
         </>
       }
     >
-      <p className="text-caption text-text-muted">
-        New books in this folder are added automatically.
-      </p>
-      <nav className="mt-4 flex flex-wrap items-center gap-1 text-caption" aria-label="Folder path">
+      <nav className="flex flex-wrap items-center gap-1 text-caption" aria-label="Folder path">
         <button
           type="button"
           className="rounded-[4px] px-1.5 py-0.5 hover:bg-surface-2"

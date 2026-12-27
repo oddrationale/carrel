@@ -42,7 +42,7 @@ export default function DownloadsScreen() {
         ) : (
           <View className="gap-1 px-4 pt-6">
             <Text variant="heading">No downloads</Text>
-            <Text muted>To add one, open a book and tap Download.</Text>
+            <Text muted>Open a book and tap Download.</Text>
           </View>
         )}
         {offline.inBackground ? (

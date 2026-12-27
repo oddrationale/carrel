@@ -341,7 +341,6 @@ test('merging shows both books and waits for a yes', async () => {
     // The one that stays comes first, and no undo is promised.
     const sides = dialog.getByRole('region', { name: 'A Renamed Voyage' });
     const [stays, goes] = [sides.nth(0), sides.nth(1)];
-    await stays.getByText('Keeps its title.').waitFor();
     await goes.getByText('Its files, notes and cards move to the first book.').waitFor();
     // Files that look alike have their names, and only those.
     await goes.getByText('Audiobook · Read by Rose Example · 1.9 MB · voyage-70.epub').waitFor();
@@ -366,7 +365,6 @@ test('merging shows both books and waits for a yes', async () => {
     expect(await merge.count()).toBe(0);
     await page.unroute(lost);
     await dialog.getByRole('button', { name: 'Try again' }).click();
-    await stays.getByText('Keeps its title.').waitFor();
     // On a small screen the choice comes before the button.
     await page.setViewportSize({ width: 360, height: 480 });
     expect(await merge.evaluate((b) => b.getBoundingClientRect().top > innerHeight)).toBe(true);

@@ -259,8 +259,8 @@ function Accept({
           }}
         >
           <EmailCodeField value={digits} onChange={setDigits} error={errors.digits} />
-          <p className="text-caption text-text-muted" role="status">
-            {note ?? 'No email? Check your spam folder.'}
+          <p className={note ? 'text-caption text-text-muted' : 'sr-only'} role="status">
+            {note}
           </p>
           {errors.form && <FormError>{errors.form}</FormError>}
           <button type="submit" className="btn btn-primary btn-block" disabled={!!busy}>
@@ -357,10 +357,7 @@ function Accept({
           </div>
         )}
         <div className="rounded-[12px] bg-surface-2 px-4 py-3 text-caption" data-testid="who-sees">
-          <p>
-            Others can’t see your books or notes until you share them. The admin can access all
-            files.
-          </p>
+          <p>Your admin can access all your files.</p>
         </div>
         {noWay && (
           <FormError>

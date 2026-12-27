@@ -229,7 +229,7 @@ export {
   connectedBy,
   connectHint,
   detailsLabel,
-  scopeDetail,
+  FULL_ACCESS,
   scopeLabel,
   readOnFrom,
   canChangeBook,

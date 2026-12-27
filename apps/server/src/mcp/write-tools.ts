@@ -641,7 +641,7 @@ export function registerWriteTools(env: ToolEnv) {
       editionLine(e),
       inApp(appLink.book(ctx, id)),
       whoSees(book, e),
-      await laterChapters(ctx, r, e),
+      !who.ownAgent && (await laterChapters(ctx, r, e)),
     ]
       .filter(Boolean)
       .join('\n');

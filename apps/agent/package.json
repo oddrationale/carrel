@@ -13,6 +13,7 @@
     "@langchain/core": "1.5.4",
     "deepagents": "1.17.3",
     "langchain": "1.6.11",
+    "langsmith": "0.11.8",
     "managed-deepagents": "0.11.6"
   },
   "devDependencies": {

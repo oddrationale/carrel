@@ -271,12 +271,20 @@ describe('chapter audio for an audiobook that others see', () => {
     let id = await idIn(ctx.sql, 'edition', said);
     await says('add_chapter_audio', { ...(await args(1, id)), code: codeOf(said) });
     expect(await heard(id)).toBe(2);
-    // The worker's answer has it too.
+    // When the worker adds it, its answer is no yes: by then other people may see it, or another agent asks.
     const many = { ...add, files: await chapters(11), title: 'Aloud too' };
     id = /job_id: (\S+)/.exec(await agreed('add_book', { origin: 'made', ...many }))![1]!;
     await runLibraryJob(system(ctx), id);
+    await stopSharingBook(owner.ctx, library.book);
+    await shareBook(owner.ctx, library.book);
     said = await says('job_status', { job_id: id });
-    await says('add_chapter_audio', { ...(await args(1, id)), code: codeOf(said) });
+    expect(said).toContain('Added');
+    expect(said).not.toMatch(/code [0-9a-f]{12}/);
+    const next = await args(1, id);
+    await says('add_chapter_audio', {
+      ...next,
+      code: codeIn(await asked('add_chapter_audio', next)),
+    });
     expect(await heard(id)).toBe(12);
   });
 

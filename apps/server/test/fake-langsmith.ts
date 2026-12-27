@@ -34,8 +34,8 @@ export class FakeLangSmith {
   /** The tokens it keeps, by person */
   kept = new Map<string, { id: string; value: string }>();
   threads = new Map<string, Thread>();
-  /** All computers of the workspace: when each was made, by name */
-  boxes = new Map<string, string>();
+  /** All computers of the workspace, by name: when each was made, and what the agent wrote on it */
+  boxes = new Map<string, { created_at: string; labels?: Record<string, string> }>();
   /** Answers with this status where the method and path match */
   broken: { at: RegExp; status: number } | undefined;
   /** Keeps answers going until they are stopped */
@@ -109,7 +109,10 @@ export class FakeLangSmith {
       const name = path.split('/')[4];
       if (method === 'DELETE') return json(this.boxes.delete(name!) ? 204 : 404);
       const [limit, offset] = ['limit', 'offset'].map((n) => Number(url.searchParams.get(n)));
-      const all = [...this.boxes].map(([name, created_at]) => ({ name, created_at }));
+      const [key, value] = url.searchParams.get('label')?.split('=') ?? [];
+      const all = [...this.boxes]
+        .filter(([, b]) => !key || b.labels?.[key] === value)
+        .map(([name, b]) => ({ name, ...b }));
       return json(200, { sandboxes: all.slice(offset, offset! + limit!) });
     }
 
@@ -135,7 +138,7 @@ export class FakeLangSmith {
       return json(
         200,
         [...this.threads]
-          .filter(([, t]) => t.owner === user)
+          .filter(([id, t]) => t.owner === user && (!body.ids || body.ids.includes(id)))
           .slice(body.offset, (body.offset ?? 0) + body.limit)
           .map(([thread_id, t]) => ({
             thread_id,

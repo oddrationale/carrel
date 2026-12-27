@@ -108,8 +108,8 @@ new APK, the release notes say so.
 - Carrel itself calls no AI service. If you connect an agent, the text it reads goes to that agent's
   provider, under your own account with them.
 - Ask Carrel is off until you set it up and turn it on. Then LangSmith and Anthropic get what you ask and what
-  it reads to answer you, under your own account. Book files it works with stay at LangSmith until you delete
-  the chat.
+  it reads to answer you, under your own account. Book files it works with, and in a long
+  chat also what it read, stay there until you delete the chat.
 - You connect each agent yourself in Settings → Connections, by signing in or with an access token: Read
   only, or Full access, which lets it do what you can do in the app, deleting included. It can never invite
   people, connect another agent or change how you sign in. You can see what it changed and disconnect it at

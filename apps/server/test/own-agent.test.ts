@@ -320,8 +320,18 @@ describe('a chat', () => {
     fake.slow = true;
     const sent = send(id);
     await vi.waitFor(() => expect(fake.threads.get(id)?.run).toBeDefined());
-    const found = { type: 'tool', name: 'read_text', tool_call_id: 't1' };
-    fake.threads.get(id)!.messages.push({ ...found, content: `A chapter, ${SECRET}` });
+    const found = { type: 'tool', name: 'execute', tool_call_id: 't1' };
+    const [use, args] = [{ id: 't1', name: 'execute' }, `curl ${SECRET}`];
+    const text = { type: 'text', text: 'One moment.' };
+    fake.threads.get(id)!.messages.push(
+      {
+        type: 'ai',
+        content: [text, { ...use, type: 'tool_use', input: args }],
+        tool_calls: [{ ...use, args: { command: args } }],
+        tool_call_chunks: [{ ...use, index: 1, args }],
+      },
+      { ...found, content: `A chapter, ${SECRET}` },
+    );
     const { json: runs } = await call('GET', `/threads/${id}/runs?status=running`);
     expect(runs).toEqual([
       {
@@ -334,10 +344,16 @@ describe('a chat', () => {
     const joined = call('GET', `/threads/${id}/runs/${runs[0].run_id}/stream`);
     await vi.waitFor(() => expect(fake.asked.at(-1)!.path).toContain(runs[0].run_id));
     expect((await call('GET', `/threads/${id}/state`)).json).toEqual({
-      // (What a tool found isn't for the app.)
+      // (What a tool got and found isn't for the app.)
       values: {
         messages: [
           { type: 'human', content: 'Hello' },
+          {
+            type: 'ai',
+            content: [text],
+            tool_calls: [use],
+            tool_call_chunks: [{ ...use, index: 1 }],
+          },
           { ...found, content: '' },
         ],
       },
@@ -447,7 +463,7 @@ describe('a chat', () => {
     // (What isn't of this agent stays, whatever is written down with the chat.)
     const boxes = ['carrel--1', 'someones'];
     fake.threads.set(id, { owner: owner.id, title: 'Mine', messages: [], boxes });
-    for (const b of [...boxes, 'carrel--2']) fake.boxes.set(b, 'then');
+    for (const b of [...boxes, 'carrel--2']) fake.boxes.set(b, { created_at: 'then' });
 
     fake.broken = { at: /DELETE .*boxes/, status: 500 };
     expect((await call('DELETE', `/threads/${id}`)).code).toBe('agent_unavailable');
@@ -463,22 +479,28 @@ describe('a chat', () => {
   });
 
   describe('computers without a chat', () => {
-    const old = new Date(Date.now() - 25 * 3_600_000).toISOString();
-    const look = () => {
-      const config = { ...ctx.config, agent: fake.config() };
+    const look = (publicUrl = 'https://carrel.example.com') => {
+      const config = { ...ctx.config, publicUrl, agent: fake.config() };
       return deleteLostComputers(asSystem({ ...ctx, config }, 'clean-up'));
     };
+    const box = (name: string, chat?: string, hours = 25, server = 'carrel.example.com') =>
+      fake.boxes.set(name, {
+        created_at: new Date(Date.now() - hours * 3_600_000).toISOString(),
+        labels: { 'carrel-server': server, ...(chat ? { 'carrel-chat': chat } : {}) },
+      });
     beforeEach(() => {
       // More than fit on one page, and the last ones count too.
       for (let i = 0; i < 205; i++) {
-        const [who, name] = [i % 2 ? owner : other, `carrel--used${i}`];
-        const thread = { owner: who.id, title: '', messages: [], boxes: [name] };
-        fake.threads.set(randomUUID(), thread);
-        fake.boxes.set(name, old);
+        const id = randomUUID();
+        fake.threads.set(id, { owner: (i % 2 ? owner : other).id, title: '', messages: [] });
+        box(`carrel--used${i}`, id);
       }
-      fake.boxes.set('carrel--lost', old);
-      fake.boxes.set('carrel--new', new Date().toISOString());
-      for (const name of ['carrel-test--lost', 'someones']) fake.boxes.set(name, old);
+      box('carrel--lost', randomUUID());
+      box('carrel--new', randomUUID(), 23);
+      box('carrel--unknown');
+      box('carrel--theirs', randomUUID(), 25, 'carrel.example.org');
+      box('carrel-test--lost', randomUUID());
+      fake.boxes.set('someones', { created_at: '2026-01-01T00:00:00Z' });
     });
 
     it('are deleted after a day, and nothing else', async () => {
@@ -487,7 +509,13 @@ describe('a chat', () => {
       expect([...fake.boxes.keys()]).toEqual(all.filter((b) => b !== 'carrel--lost'));
     });
 
-    it('stay when not all chats are known', async () => {
+    it('are left to the server they belong to', async () => {
+      const all = [...fake.boxes.keys()];
+      await look('https://carrel.example.org');
+      expect([...fake.boxes.keys()]).toEqual(all.filter((b) => b !== 'carrel--theirs'));
+    });
+
+    it('stay when LangSmith doesn’t say whether the chat is there', async () => {
       const { size } = fake.boxes;
       for (const at of [/GET .*boxes/, /threads.search/]) {
         fake.broken = { at, status: 500 };

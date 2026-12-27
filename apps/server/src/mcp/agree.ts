@@ -335,16 +335,12 @@ export async function askAboutChapters(now: PersonCtx, id: string): Promise<Ques
   };
 }
 /**
- * What add_chapter_audio takes when the user agreed already, with the edition. Nothing when it wouldn't ask. For Carrel's
- * own agent that is kept here instead.
+ * What add_chapter_audio takes when the user agreed just now, with the edition. Nothing when it wouldn't ask. It's made
+ * from who sees the edition now, so ask for it only in the call that had their yes.
  */
 export async function chaptersCode(ctx: PersonCtx, id: string): Promise<string | undefined> {
   const q = await askAboutChapters(ctx, id);
-  if (!q) return;
-  const code = codeFor(ctx, 'add_chapter_audio', q);
-  const { by } = ctx.viewer;
-  if (by.kind !== 'token' || !by.token.ownAgent) return code;
-  agreedInChat.add(code);
+  return q ? codeFor(ctx, 'add_chapter_audio', q) : undefined;
 }
 
 /** Who else has an edition now, and won't when it's gone from the book. '' when nobody has. */

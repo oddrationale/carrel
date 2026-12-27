@@ -401,40 +401,33 @@ const deleteComputer = (app: AppCtx, name: string) =>
     if (!(e instanceof HttpError && e.status === 404)) throw e;
   });
 
-/** All of a list that comes in pages. */
-async function allPages<T>(page: (limit: number, offset: number) => Promise<T[]>): Promise<T[]> {
-  const all: T[] = [];
-  for (;;) {
-    const some = await page(100, all.length);
-    all.push(...some);
-    if (some.length < 100) return all;
-  }
-}
-
 /**
- * Deletes the computers that no chat has any more, such as when one was made while its chat was being deleted. Any
- * request that fails ends it: a chat that isn't known would lose its files.
+ * Deletes the computers that no chat has any more, such as when one was made while its chat was being deleted. Only
+ * those of this server, as the agent wrote on them (apps/agent/sandbox): another one may use the same agent. Any request
+ * that fails ends it: a chat that isn't known would lose its files.
  */
 export async function deleteLostComputers(ctx: SystemCtx): Promise<void> {
   if (!ctx.config.agent) return;
-  const boxes = await allPages(async (limit, offset) => {
-    const path = `${COMPUTERS}?limit=${limit}&offset=${offset}`;
-    type Boxes = { sandboxes: { name: string; created_at: string }[] };
-    return (await langsmith<Boxes>(ctx, 'GET', path)).sandboxes;
-  });
-  // (A new one may not be written down with its chat yet.)
-  const old = boxes.filter((b) => isOurs(b.name) && Date.parse(b.created_at) < Date.now() - DAY_MS);
-  if (!old.length) return;
-  const used = new Set<string>();
-  for (const { id } of await ctx.sql<{ id: string }[]>`select id from users`) {
-    const chats = await allPages(async (limit, offset) => {
-      // (In an order that doesn't change meanwhile, or one could be missed between two pages.)
-      const sort = { sort_by: 'created_at', sort_order: 'asc' };
-      const body = { limit, offset, ...sort, select: ['thread_id', 'metadata'] };
-      const res = await askFor(ctx, id, 'POST', '/threads/search', { body });
-      return (await res.json()) as WithComputer[];
-    });
-    for (const name of chats.flatMap(computersOf)) used.add(name);
+  const label = `carrel-server=${new URL(ctx.config.publicUrl).host}`;
+  const boxes: { name: string; created_at: string; labels?: Record<string, string> }[] = [];
+  for (let more = true; more;) {
+    const page = new URLSearchParams({ label, limit: '100', offset: `${boxes.length}` });
+    const path = `${COMPUTERS}?${page.toString()}`;
+    const { sandboxes } = await langsmith<{ sandboxes: typeof boxes }>(ctx, 'GET', path);
+    boxes.push(...sandboxes);
+    more = sandboxes.length === 100;
   }
-  for (const { name } of old) if (!used.has(name)) await deleteComputer(ctx, name);
+  const people = await ctx.sql<{ id: string }[]>`select id from users`;
+  for (const { name, created_at, labels } of boxes) {
+    const chat = labels?.['carrel-chat'];
+    if (!chat || !isOurs(name) || Date.parse(created_at) > Date.now() - DAY_MS) continue;
+    let used = false;
+    for (const { id } of people) {
+      if (used) break;
+      const body = { ids: [chat], limit: 1, select: ['thread_id'] };
+      const res = await askFor(ctx, id, 'POST', '/threads/search', { body });
+      used = ((await res.json()) as { thread_id: string }[]).some((t) => t.thread_id === chat);
+    }
+    if (!used) await deleteComputer(ctx, name);
+  }
 }

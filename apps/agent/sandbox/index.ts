@@ -17,10 +17,16 @@ export const sandbox = defineSandbox({
   memBytes: 4294967296,
   fsCapacityBytes: 17179869184,
   // (In here because `mda` takes only fixed values above. Without an image the agent has no files, and all else works.)
-  resolve: () =>
+  resolve: ({ thread }) =>
     snapshotId && CARREL_URL
       ? defineSandbox({
           snapshotId,
+          // Whose it is. Carrel looks for those whose chat is gone (deleteLostComputers). This takes the `langsmith` in
+          // package.json: without it, `mda` deploys an older one that leaves the labels out.
+          labels: {
+            'carrel-server': new URL(CARREL_URL).host,
+            ...(thread && { 'carrel-chat': thread.id }),
+          },
           proxyConfig: { access_control: { allow_list: [`${new URL(CARREL_URL).hostname}:443`] } },
         })
       : null,

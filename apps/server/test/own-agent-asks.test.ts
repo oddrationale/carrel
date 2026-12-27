@@ -202,7 +202,7 @@ it('a yes to the audio of one chapter counts for the later ones, for as long as 
   await shareBook(owner.ctx, library.book);
   expect((await add()).name).toBeDefined();
 
-  // A yes to a whole new audiobook has its later chapters in it.
+  // A new audiobook is asked about when it gets its first later chapter, and then no more.
   const whole = {
     book_id: library.book,
     files: [await chapter()],
@@ -214,6 +214,9 @@ it('a yes to the audio of one chapter counts for the later ones, for as long as 
   const { name } = await call('add_book', whole);
   const { text } = await call('add_book', whole, { [name!]: 'accept' });
   const made = await idIn(ctx.sql, 'edition', text);
+  const later = await args(made);
+  const again = await call('add_chapter_audio', later);
+  await call('add_chapter_audio', later, { [again.name!]: 'accept' });
   expect((await add(made)).text).toMatch(/^Added audio for 1 chapter/);
 });
 

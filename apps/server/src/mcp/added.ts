@@ -45,7 +45,10 @@ export function whoSees(book: BookSummary | undefined, e: Edition): string {
     : 'The user shares this book, so everyone on this server sees the new file.';
 }
 
-/** So that a narration the user agreed to doesn't ask again at its next chapters. */
+/**
+ * So that a narration the user agreed to doesn't ask again at its next chapters. Only in the call that had their yes:
+ * `job_status` can come much later, or from another agent, when other people see it. (Carrel's own agent gets no code.)
+ */
 export async function laterChapters(ctx: PersonCtx, r: LibraryResult, e: Edition): Promise<string> {
   const code = r.agreed && e.kind === 'audiobook' && (await chaptersCode(ctx, e.id));
   return code
@@ -69,8 +72,8 @@ export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<strin
       `New edition: ${editionLine(e)}`,
       ...(await doubts(ctx, r.book)),
     );
-  lines.push(...[whoSees(book, e), await laterChapters(ctx, r, e)].filter(Boolean));
-  return lines.join('\n');
+  lines.push(whoSees(book, e));
+  return lines.filter(Boolean).join('\n');
 }
 
 /** After a scan: what was added, by name. */

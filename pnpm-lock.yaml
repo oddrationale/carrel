@@ -214,6 +214,9 @@ importers:
       '@carrel/client':
         specifier: workspace:*
         version: link:../../packages/client
+      langsmith:
+        specifier: 0.16.1
+        version: 0.16.1(@opentelemetry/api@1.9.1)(ws@8.23.4)
     devDependencies:
       '@types/node':
         specifier: ^26.6.12

@@ -13,7 +13,8 @@
     "test": "vp test run"
   },
   "dependencies": {
-    "@carrel/client": "workspace:*"
+    "@carrel/client": "workspace:*",
+    "langsmith": "0.16.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

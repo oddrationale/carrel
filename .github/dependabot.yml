@@ -42,6 +42,7 @@ updates:
           - deepagents
           - langchain
           - '@langchain/*'
+          - langsmith
       toolchain:
         patterns:
           - vite
@@ -78,6 +79,7 @@ updates:
           - deepagents
           - langchain
           - '@langchain/*'
+          - langsmith
           - vite
           - vitest
           - vite-plus
@@ -107,6 +109,7 @@ updates:
           - deepagents
           - langchain
           - '@langchain/*'
+          - langsmith
           - vite
           - vitest
           - vite-plus

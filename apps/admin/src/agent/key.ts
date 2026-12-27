@@ -9,9 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { ConfigError, type Env } from '../config.ts';
-import { agentSettings } from './settings.ts';
-
-const API = 'https://api.smith.langchain.com';
+import { agentSettings, LANGSMITH } from './settings.ts';
 
 interface Step {
   what: string;
@@ -25,7 +23,7 @@ export async function checkKey(env: Env, ask: typeof fetch = fetch): Promise<Ste
     ['LANGSMITH_SERVER_KEY', 'LANGSMITH_WORKSPACE_ID'] as const,
     env,
   );
-  const api = env.LANGSMITH_ENDPOINT || API;
+  const api = env.LANGSMITH_ENDPOINT || LANGSMITH;
   const steps: Step[] = [];
   const step = async (
     what: string,
@@ -67,8 +65,10 @@ export async function checkKey(env: Env, ask: typeof fetch = fetch): Promise<Ste
     if (it) await step('delete it', 'DELETE', `${auth}/credentials/${it}`);
     await step('see that it’s gone', 'GET', list, undefined, (a) => !!a?.items && !theirs(a));
   }
-  // (For later: a chat that works with files has a sandbox, which is deleted with it. Not found: it may delete.)
-  const box = `/v2/sandboxes/boxes/carrel-key-check-${randomUUID().slice(0, 8)}`;
+  // A chat that works with files has a sandbox, which is deleted with it. (Not found: it may delete.)
+  const boxes = '/v2/sandboxes/boxes';
+  await step('see the sandboxes', 'GET', `${boxes}?limit=1`, undefined, (a) => !!a?.sandboxes);
+  const box = `${boxes}/carrel-key-check-${randomUUID().slice(0, 8)}`;
   await step('delete a sandbox', 'DELETE', box, undefined, (_, got) => [204, 404].includes(got));
   return steps;
 }

@@ -9,17 +9,20 @@ import { shareBook, stopSharingBook } from '../src/services/sharing.js';
 import {
   asOther,
   asOwner,
+  app,
   codeIn,
   connectAs,
   ctx,
   library,
+  ORIGIN,
   owner,
   reset,
   startWorld,
   stopWorld,
   use,
 } from './access-world.js';
-import { MARK } from './full-library.js';
+import { MARK, sound } from './full-library.js';
+import { idIn } from './id-in.js';
 
 let agent: Client;
 beforeAll(() => startWorld('own_agent_asks'));
@@ -68,6 +71,14 @@ const titles = async (as = asOwner) =>
   (await as('GET', '/books')).items.map((b: any) => b.title).sort();
 const changes = async () => (await asOwner('GET', '/access-tokens/activity')).items;
 const [DAYS, NIGHTS] = [`${MARK} Days`, `${MARK} Nights`];
+const chapter = async () => {
+  const res = await app.request(`${ORIGIN}/api/v1/uploads?name=more.mp3`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${owner.writeToken}` },
+    body: new Uint8Array(sound(ctx.config.workDir, 'More')),
+  });
+  return { upload_id: ((await res.json()) as { id: string }).id };
+};
 const trash = () => ({ book_ids: [library.book] });
 
 it('asks in Carrel’s words, does it after a yes, and Recent changes says who it was', async () => {
@@ -167,6 +178,43 @@ it('never tells the model about codes, and takes none from it', async () => {
   const sent = await use(agent, 'move_to_trash', { ...trash(), code: codeIn(text) });
   expect(sent.isError).toBe(true);
   expect(await titles()).toEqual([DAYS, NIGHTS]);
+});
+
+it('a yes to the audio of one chapter counts for the later ones, for as long as the same people see them', async () => {
+  const args = async (edition_id = library.audiobook) => ({
+    edition_id,
+    chapters: [await chapter()],
+  });
+  const add = async (id?: string) => call('add_chapter_audio', await args(id));
+  await shareBook(owner.ctx, library.book);
+  const first = await args();
+  const q = await call('add_chapter_audio', first);
+  // (Asked, but not answered yet.)
+  expect((await add()).name).toBe(q.name);
+  await call('add_chapter_audio', first, { [q.name!]: 'accept' });
+  expect((await add()).text).toMatch(/^Added audio for 1 chapter/);
+
+  // It's no yes to anything else, nor for another agent.
+  expect((await call('move_to_trash', trash())).name).toBeDefined();
+  const theirs = await connectAs(owner.writeToken);
+  expect((await use(theirs, 'add_chapter_audio', await args())).text).toMatch(/^Nothing was/);
+  await stopSharingBook(owner.ctx, library.book);
+  await shareBook(owner.ctx, library.book);
+  expect((await add()).name).toBeDefined();
+
+  // A yes to a whole new audiobook has its later chapters in it.
+  const whole = {
+    book_id: library.book,
+    files: [await chapter()],
+    title: 'Aloud',
+    origin: 'made',
+    chapter_audio: true,
+    share_with_everyone: true,
+  };
+  const { name } = await call('add_book', whole);
+  const { text } = await call('add_book', whole, { [name!]: 'accept' });
+  const made = await idIn(ctx.sql, 'edition', text);
+  expect((await add(made)).text).toMatch(/^Added audio for 1 chapter/);
 });
 
 it('other agents still ask themselves, whatever their app can do', async () => {

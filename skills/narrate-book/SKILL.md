@@ -59,7 +59,7 @@ If the user already has an audiobook of this book, they may want the `read-along
     It prints which tool to call and what to send:
     - The first time, `add_book` with the book's `book_id`, the files, `origin: made`, `chapter_audio: true`, the ebook as `made_from_edition_id`, a title such as “AI narration · Laura”, the voice as narrator, and the service, model, voice and cost it printed. While part of the book is missing, set `extent` to `excerpt`.
     - After that, `add_chapter_audio` with the chapters exactly as printed, in that order.
-    - When others see the audiobook, a tool answers with what to ask the user first. Their yes counts for the whole audiobook: send the same code with every later `add_chapter_audio` for it.
+    - When others see the audiobook, a tool answers with what to ask the user first. Their yes counts for the whole audiobook. If you got a code, send the same one with every later `add_chapter_audio` for it.
 
     If the tool started a job, wait until `job_status` says it's finished. Then run `narrate.py upload --work . --added`, so that the script knows what Carrel has.
 11. **Add the read-along.** Upload `read-along.json` with curl as `create_upload_link` shows, and call `add_transcript_or_read_along` with `kind: read_along`, the new audiobook edition, the ebook edition and the upload id. Do this again after every change to the chapters: the file always covers everything in the folder. Leave out `cost_usd` here.

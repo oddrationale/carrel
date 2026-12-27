@@ -5,7 +5,9 @@ import { createApp } from '../src/api/app.js';
 import { agentFromEnv } from '../src/config.js';
 import { signOutOthers } from '../src/services/sign-in.js';
 import { checkAccessToken, createAccessToken } from '../src/services/tokens.js';
+import { deleteLostComputers } from '../src/services/own-agent.js';
 import { removePerson } from '../src/services/people.js';
+import { asSystem } from '../src/services/system-viewer.js';
 import { ctx, other, owner, reset, startWorld, stopWorld } from './access-world.js';
 import { FakeLangSmith, HELLO, KEY, QUESTION, SECRET } from './fake-langsmith.js';
 
@@ -318,6 +320,8 @@ describe('a chat', () => {
     fake.slow = true;
     const sent = send(id);
     await vi.waitFor(() => expect(fake.threads.get(id)?.run).toBeDefined());
+    const found = { type: 'tool', name: 'read_text', tool_call_id: 't1' };
+    fake.threads.get(id)!.messages.push({ ...found, content: `A chapter, ${SECRET}` });
     const { json: runs } = await call('GET', `/threads/${id}/runs?status=running`);
     expect(runs).toEqual([
       {
@@ -330,7 +334,13 @@ describe('a chat', () => {
     const joined = call('GET', `/threads/${id}/runs/${runs[0].run_id}/stream`);
     await vi.waitFor(() => expect(fake.asked.at(-1)!.path).toContain(runs[0].run_id));
     expect((await call('GET', `/threads/${id}/state`)).json).toEqual({
-      values: { messages: [{ type: 'human', content: 'Hello' }] },
+      // (What a tool found isn't for the app.)
+      values: {
+        messages: [
+          { type: 'human', content: 'Hello' },
+          { ...found, content: '' },
+        ],
+      },
       next: [],
       tasks: [{ id: 't', name: 'tools', interrupts: [QUESTION] }],
       checkpoint: { thread_id: id, checkpoint_id: 'c', checkpoint_ns: '' },
@@ -424,11 +434,67 @@ describe('a chat', () => {
     await vi.waitFor(() => expect(fake.threads.get(id)?.run).toBeDefined());
     expect((await call('DELETE', `/threads/${id}`)).json).toEqual({ ok: true });
     await sent;
-    expect(fake.asked.slice(-2).map((a) => `${a.method} ${a.path.split('/').at(-1)}`)).toEqual([
+    expect(fake.asked.slice(-3).map((a) => `${a.method} ${a.path.split('/').at(-1)}`)).toEqual([
       'POST cancel',
+      `GET ${id}`,
       `DELETE ${id}`,
     ]);
     expect((await call('GET', `/threads/${id}/state`)).status).toBe(404);
+  });
+
+  it('is deleted with its computer, and only with its own', async () => {
+    const id = randomUUID();
+    // (What isn't of this agent stays, whatever is written down with the chat.)
+    const boxes = ['carrel--1', 'someones'];
+    fake.threads.set(id, { owner: owner.id, title: 'Mine', messages: [], boxes });
+    for (const b of [...boxes, 'carrel--2']) fake.boxes.set(b, 'then');
+
+    fake.broken = { at: /DELETE .*boxes/, status: 500 };
+    expect((await call('DELETE', `/threads/${id}`)).code).toBe('agent_unavailable');
+    expect(fake.threads.has(id)).toBe(true);
+    fake.broken = undefined;
+    expect((await call('DELETE', `/threads/${id}`)).json).toEqual({ ok: true });
+    expect([...fake.boxes.keys()]).toEqual(['someones', 'carrel--2']);
+    expect(fake.threads.has(id)).toBe(false);
+
+    // One that is gone already is no reason to keep the chat.
+    fake.threads.set(id, { owner: owner.id, title: 'Mine', messages: [], boxes });
+    expect((await call('DELETE', `/threads/${id}`)).json).toEqual({ ok: true });
+  });
+
+  describe('computers without a chat', () => {
+    const old = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    const look = () => {
+      const config = { ...ctx.config, agent: fake.config() };
+      return deleteLostComputers(asSystem({ ...ctx, config }, 'clean-up'));
+    };
+    beforeEach(() => {
+      // More than fit on one page, and the last ones count too.
+      for (let i = 0; i < 205; i++) {
+        const [who, name] = [i % 2 ? owner : other, `carrel--used${i}`];
+        const thread = { owner: who.id, title: '', messages: [], boxes: [name] };
+        fake.threads.set(randomUUID(), thread);
+        fake.boxes.set(name, old);
+      }
+      fake.boxes.set('carrel--lost', old);
+      fake.boxes.set('carrel--new', new Date().toISOString());
+      for (const name of ['carrel-test--lost', 'someones']) fake.boxes.set(name, old);
+    });
+
+    it('are deleted after a day, and nothing else', async () => {
+      const all = [...fake.boxes.keys()];
+      await look();
+      expect([...fake.boxes.keys()]).toEqual(all.filter((b) => b !== 'carrel--lost'));
+    });
+
+    it('stay when not all chats are known', async () => {
+      const { size } = fake.boxes;
+      for (const at of [/GET .*boxes/, /threads.search/]) {
+        fake.broken = { at, status: 500 };
+        await expect(look()).rejects.toThrow('Ask Carrel isn’t available');
+      }
+      expect(fake.boxes.size).toBe(size);
+    });
   });
 
   it('of someone else isn’t found', async () => {

@@ -73,10 +73,21 @@ const allOf = (tool: string, q: Question) => [tool, q.about, wordsOf(q)];
 const codeFor = (ctx: PersonCtx, tool: string, q: Question): string =>
   markOf(ctx, allOf(tool, q), q.lasting ? null : undefined);
 
+/**
+ * The lasting questions that had a yes in Ask Carrel, by their marks, which are of one token each: its agent has no
+ * code to send again. After a restart, Carrel asks once more.
+ */
+const agreedInChat = new Set<string>();
+
 /** Go on only when this is what the user said yes to. Otherwise nothing was done, and the answer is what to ask. */
 export function mustAgree(env: ToolEnv, tool: string, code: string | undefined, q: Question): void {
   const now = codeFor(env.ctx, tool, q);
-  if (code === now || (code && !q.lasting && markFits(env.ctx, code, allOf(tool, q)))) return;
+  if (agreedInChat.has(now)) return;
+  if (code === now) {
+    if (q.lasting && env.who.ownAgent) agreedInChat.add(now);
+    return;
+  }
+  if (code && !q.lasting && markFits(env.ctx, code, allOf(tool, q))) return;
   throw askFirst(tool, code, wordsOf(q), now);
 }
 
@@ -323,10 +334,17 @@ export async function askAboutChapters(now: PersonCtx, id: string): Promise<Ques
     ],
   };
 }
-/** What add_chapter_audio takes when the user agreed already, with the edition. Nothing when it wouldn't ask. */
+/**
+ * What add_chapter_audio takes when the user agreed already, with the edition. Nothing when it wouldn't ask. For Carrel's
+ * own agent that is kept here instead.
+ */
 export async function chaptersCode(ctx: PersonCtx, id: string): Promise<string | undefined> {
   const q = await askAboutChapters(ctx, id);
-  return q ? codeFor(ctx, 'add_chapter_audio', q) : undefined;
+  if (!q) return;
+  const code = codeFor(ctx, 'add_chapter_audio', q);
+  const { by } = ctx.viewer;
+  if (by.kind !== 'token' || !by.token.ownAgent) return code;
+  agreedInChat.add(code);
 }
 
 /** Who else has an edition now, and won't when it's gone from the book. '' when nobody has. */

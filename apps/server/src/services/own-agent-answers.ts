@@ -11,8 +11,8 @@ const list = (v: unknown) => (Array.isArray(v) ? v.filter(isObject) : []);
 const pick = (from: unknown, ...names: string[]): Json =>
   isObject(from) ? Object.fromEntries(names.filter((n) => n in from).map((n) => [n, from[n]])) : {};
 
-const message = (m: unknown) =>
-  pick(
+const message = (m: unknown) => ({
+  ...pick(
     m,
     'id',
     'type',
@@ -22,7 +22,10 @@ const message = (m: unknown) =>
     'tool_call_chunks',
     'tool_call_id',
     'status',
-  );
+  ),
+  // (What a tool found is for the model. It may be whole chapters and pictures, and no app shows it.)
+  ...(isObject(m) && m.type === 'tool' ? { content: '' } : {}),
+});
 const question = (q: unknown) => pick(q, 'id', 'value');
 
 export function seenState(state: unknown): ChatState {

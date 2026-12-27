@@ -22,6 +22,7 @@ function langsmith(refuses = /^$/) {
       kept.push({ credential_id: 'new', owner_id });
       return Response.json({}, { status: 201 });
     }
+    if (path.includes('/boxes?')) return Response.json({ sandboxes: [] });
     if (method === 'GET')
       return Response.json({ items: kept.filter((k) => k.owner_id === 'made-up') });
     const at = kept.findIndex((k) => path.endsWith(k.credential_id));
@@ -34,7 +35,7 @@ function langsmith(refuses = /^$/) {
 it('tries all that the server needs, and leaves nothing behind', async () => {
   const { ask, kept } = langsmith();
   const steps = await checkKey(env, ask);
-  expect(steps.map((s) => s.got)).toEqual([201, 201, 200, 204, 200, 404]);
+  expect(steps.map((s) => s.got)).toEqual([201, 201, 200, 204, 200, 200, 404]);
   expect(steps.every((s) => s.ok)).toBe(true);
   expect(kept).toEqual([{ credential_id: 'of-someone', owner_id: 'someone' }]);
 });
@@ -44,7 +45,8 @@ it('says which right is missing', async () => {
     [/principals/, 'name a person'],
     [/connections/, 'store a secret for them'],
     [/DELETE .*credentials/, 'delete it'],
-    [/sandboxes/, 'delete a sandbox'],
+    [/GET .*boxes/, 'see the sandboxes'],
+    [/DELETE .*boxes/, 'delete a sandbox'],
   ] as const) {
     const steps = await checkKey(env, langsmith(refuses).ask);
     expect(steps.find((s) => !s.ok)?.what).toBe(what);
@@ -54,7 +56,8 @@ it('says which right is missing', async () => {
 it('isn’t content with answers that say nothing', async () => {
   for (const [at, what] of [
     [/principals/, 'name a person'],
-    [/GET/, 'find it'],
+    [/GET .*credentials/, 'find it'],
+    [/GET .*boxes/, 'see the sandboxes'],
   ] as const) {
     const { ask } = langsmith();
     const empty = async (url: string, init?: RequestInit) =>

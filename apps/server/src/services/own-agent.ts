@@ -7,6 +7,7 @@
  * - Whose a chat is, is said here, with every request and from the session (`ctx`). LangSmith keeps people apart by it.
  *   The secret that goes along shows that Carrel asks. LangSmith may repeat it in what it answers, so nothing of an
  *   answer goes on to an app but what own-agent-answers.ts picks.
+ * - A chat that works with files has a computer of its own there (apps/agent/sandbox), which is deleted with the chat.
  */
 import type {
   Chat,
@@ -18,7 +19,7 @@ import type {
   TokenScope,
 } from '@carrel/shared';
 import type { AgentConfig } from '../config.js';
-import type { AppCtx, PersonCtx } from './context.js';
+import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
 import { seenEvents, seenRuns, seenState } from './own-agent-answers.js';
 import { createAccessToken, newAccessToken } from './tokens.js';
 import { conflict, HttpError, notFound } from '../lib/http.js';
@@ -28,6 +29,7 @@ import { errorKind, log } from '../lib/log.js';
 const AGENT = 'carrel';
 const PATIENCE_MS = 20_000;
 const UUID = '[0-9a-f-]{36}';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function agentOf(app: AppCtx): AgentConfig {
   if (!app.config.agent) throw notFound('Ask Carrel isn’t set up on this server.');
@@ -71,7 +73,8 @@ async function request(url: string, { method, headers, body, gone }: Request): P
   if (res.ok) return res;
   await res.body?.cancel();
   const chat = what.includes('/threads');
-  if (chat && res.status === 404) throw notFound('Chat not found.');
+  if (res.status === 404 && (chat || what.includes('/sandboxes')))
+    throw notFound('Chat not found.');
   log.warn('Ask Carrel refused a request', { what, status: res.status });
   // (409: somebody has a chat with this id. 422: the question isn't open any more.)
   if (chat && (res.status === 409 || res.status === 422)) throw chatChanged();
@@ -93,14 +96,19 @@ export async function getOwnAgent(ctx: PersonCtx): Promise<OwnAgent> {
   return { available, on: !!t, ...(t ? { scope: t.scope } : {}) };
 }
 
+/** One request to LangSmith's own API, with this server's key. */
+async function langsmith<T>(app: AppCtx, method: string, path: string, body?: unknown): Promise<T> {
+  const { api, key, workspace } = agentOf(app);
+  const headers = { 'x-api-key': key, 'x-tenant-id': workspace };
+  const res = await request(api + path, { method, headers, body });
+  return (method === 'DELETE' ? undefined : await res.json()) as T;
+}
+
 /** LangSmith's own list of people and their secrets. */
 async function secretsOf(ctx: PersonCtx) {
-  const { api, key, workspace } = agentOf(ctx);
-  const call = async <T>(method: string, path: string, body?: unknown) => {
-    const headers = { 'x-api-key': key, 'x-tenant-id': workspace };
-    const res = await request(`${api}/v1/agent-auth/${path}`, { method, headers, body });
-    return (method === 'DELETE' ? undefined : await res.json()) as T;
-  };
+  const { workspace } = agentOf(ctx);
+  const call = <T>(method: string, path: string, body?: unknown) =>
+    langsmith<T>(ctx, method, `/v1/agent-auth/${path}`, body);
   const { principal } = await call<{ principal: { id: string } }>('POST', 'principals', {
     provider: 'trusted_backend',
     issuer: workspace,
@@ -166,20 +174,24 @@ export async function setOwnAgent(
 
 // ---------------------------------------------------------------------------- chats
 
+interface More {
+  body?: unknown;
+  gone?: AbortSignal;
+  last?: string | undefined;
+}
 /** One request to the agent itself, for this person. */
-function ask(
-  ctx: PersonCtx,
-  method: string,
-  path: string,
-  { last, ...more }: { body?: unknown; gone?: AbortSignal; last?: string | undefined } = {},
-) {
-  const { url, secret } = agentOf(ctx);
+const ask = (ctx: PersonCtx, method: string, path: string, more?: More) =>
+  askFor(ctx, ctx.viewer.userId, method, path, more);
+
+function askFor(app: AppCtx, userId: string, method: string, path: string, more: More = {}) {
+  const { url, secret } = agentOf(app);
+  const { last, ...rest } = more;
   const headers = {
     'x-mda-ingress-secret': secret,
-    'x-mda-user-id': ctx.viewer.userId,
+    'x-mda-user-id': userId,
     ...(last ? { 'last-event-id': last } : {}),
   };
-  return request(url + path, { method, headers, ...more });
+  return request(url + path, { method, headers, ...rest });
 }
 
 export async function listChats(ctx: PersonCtx): Promise<Chat[]> {
@@ -365,5 +377,64 @@ export async function stopChat(ctx: PersonCtx, id: string, text = ''): Promise<v
 
 export async function deleteChat(ctx: PersonCtx, id: string): Promise<void> {
   await stopChat(ctx, id);
+  const chat = (await (await ask(ctx, 'GET', `/threads/${id}`)).json()) as WithComputer;
+  // (Before the chat: when this fails, they can try again.)
+  for (const name of computersOf(chat)) await deleteComputer(ctx, name);
   await ask(ctx, 'DELETE', `/threads/${id}`);
+}
+
+// ---------------------------------------------------------------------------- their computers
+
+/** Where LangSmith writes down which computers a chat has, by their names. */
+interface WithComputer {
+  metadata?: { ls_mda_sandbox_binding?: { sandboxes?: Record<string, unknown> } };
+}
+const COMPUTERS = '/v2/sandboxes/boxes';
+/** Those of this agent. The workspace may have others, and the key could delete them too. */
+const isOurs = (name: string) => name.startsWith(`${AGENT}--`);
+const computersOf = ({ metadata }: WithComputer): string[] =>
+  Object.keys(metadata?.ls_mda_sandbox_binding?.sandboxes ?? {}).filter(isOurs);
+
+const deleteComputer = (app: AppCtx, name: string) =>
+  langsmith(app, 'DELETE', `${COMPUTERS}/${encodeURIComponent(name)}`).catch((e) => {
+    // (Gone already.)
+    if (!(e instanceof HttpError && e.status === 404)) throw e;
+  });
+
+/** All of a list that comes in pages. */
+async function allPages<T>(page: (limit: number, offset: number) => Promise<T[]>): Promise<T[]> {
+  const all: T[] = [];
+  for (;;) {
+    const some = await page(100, all.length);
+    all.push(...some);
+    if (some.length < 100) return all;
+  }
+}
+
+/**
+ * Deletes the computers that no chat has any more, such as when one was made while its chat was being deleted. Any
+ * request that fails ends it: a chat that isn't known would lose its files.
+ */
+export async function deleteLostComputers(ctx: SystemCtx): Promise<void> {
+  if (!ctx.config.agent) return;
+  const boxes = await allPages(async (limit, offset) => {
+    const path = `${COMPUTERS}?limit=${limit}&offset=${offset}`;
+    type Boxes = { sandboxes: { name: string; created_at: string }[] };
+    return (await langsmith<Boxes>(ctx, 'GET', path)).sandboxes;
+  });
+  // (A new one may not be written down with its chat yet.)
+  const old = boxes.filter((b) => isOurs(b.name) && Date.parse(b.created_at) < Date.now() - DAY_MS);
+  if (!old.length) return;
+  const used = new Set<string>();
+  for (const { id } of await ctx.sql<{ id: string }[]>`select id from users`) {
+    const chats = await allPages(async (limit, offset) => {
+      // (In an order that doesn't change meanwhile, or one could be missed between two pages.)
+      const sort = { sort_by: 'created_at', sort_order: 'asc' };
+      const body = { limit, offset, ...sort, select: ['thread_id', 'metadata'] };
+      const res = await askFor(ctx, id, 'POST', '/threads/search', { body });
+      return (await res.json()) as WithComputer[];
+    });
+    for (const name of chats.flatMap(computersOf)) used.add(name);
+  }
+  for (const { name } of old) if (!used.has(name)) await deleteComputer(ctx, name);
 }

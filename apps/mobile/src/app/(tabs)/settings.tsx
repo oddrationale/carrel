@@ -162,18 +162,14 @@ export default function SettingsScreen() {
         snack.show(`Connected to ${displayHost(url)}`);
         return;
       }
-      Alert.alert(
-        'Sign in again?',
-        `${displayHost(url)} needs you to sign in. Sign out here first?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Sign in',
-            // Remember the new address first, so the connect screen offers it.
-            onPress: () => void setServerUrl(url).then(moveAway),
-          },
-        ],
-      );
+      Alert.alert('Sign in again?', `${displayHost(url)} needs you to sign in.`, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign in',
+          // Remember the new address first, so the connect screen offers it.
+          onPress: () => void setServerUrl(url).then(moveAway),
+        },
+      ]);
     } catch (e) {
       setAddressErr(connectError(e, url));
     } finally {
@@ -202,18 +198,18 @@ export default function SettingsScreen() {
     ] as const;
     const message = [
       books.length
-        ? `Your downloads (${plural(books.length, 'book')}, ${bytes(booksSize)}) will be removed from this phone.`
+        ? `Your downloads (${plural(books.length, 'book')}, ${bytes(booksSize)}) will be removed.`
         : null,
       unsent
-        ? `Your latest place in ${plural(unsent, 'book')} is not saved on the server. You will lose it. To keep it, connect to the internet first.`
+        ? `Your latest place in ${plural(unsent, 'book')} isn’t saved yet and will be lost. Connect to the internet to keep it.`
         : null,
       ...changes.map(([n, what]) =>
         n
-          ? `Your latest changes to ${plural(n, what)} are not saved on the server. You will lose them. To keep them, connect to the internet first.`
+          ? `Your changes to ${plural(n, what)} aren’t saved yet and will be lost. Connect to the internet to keep them.`
           : null,
       ),
       changes.some(([n]) => n === null)
-        ? 'Changes to bookmarks, highlights and cards that are not on the server yet may be lost.'
+        ? 'Bookmarks, highlights and cards that aren’t saved yet may be lost.'
         : null,
     ];
     Alert.alert('Sign out?', message.filter(Boolean).join('\n\n'), [

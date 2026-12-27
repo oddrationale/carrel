@@ -138,7 +138,7 @@ function Chats({
   if (chats.isPending) return <Waiting />;
   const items = chats.data?.items ?? [];
   const askDelete = ({ id }: Chat, title: string) =>
-    Alert.alert('Delete this chat?', `“${title}” is permanently deleted.`, [
+    Alert.alert(`Delete “${title}”?`, undefined, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',

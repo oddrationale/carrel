@@ -96,11 +96,6 @@ export default function ShelvesScreen() {
               <Text variant="heading">
                 {whose === 'shared' ? 'No shared shelves yet' : 'No shelves yet'}
               </Text>
-              <Text muted>
-                {whose === 'shared'
-                  ? 'Everyone can see a shared shelf and add shared books.'
-                  : 'Only you can see your shelves.'}
-              </Text>
               <View className="pt-3">
                 <Button
                   label="New shelf"

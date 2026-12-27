@@ -56,9 +56,7 @@ export default function ReportScreen() {
     },
     onError: (e) =>
       setWrong(
-        e instanceof ApiError
-          ? e.message
-          : 'Can’t reach the server. Check your connection and try again.',
+        e instanceof ApiError ? e.message : 'Can’t reach the server. Check your connection.',
       ),
   });
 

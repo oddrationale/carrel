@@ -61,11 +61,11 @@ export default function NotesScreen() {
     if (!d) return;
     Alert.alert(
       `Delete “${d.title}”?`,
-      `${d.versions > 1 ? `All ${d.versions} versions will be deleted.` : 'It will be deleted.'}${
+      `${d.versions > 1 ? `All ${d.versions} versions are permanently deleted.` : 'It is permanently deleted.'}${
         !sure || (d.shared && (book.data?.shared || book.data?.sharedBy))
           ? ' Others lose it too.'
           : ''
-      } This can’t be undone.`,
+      }`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -105,7 +105,6 @@ export default function NotesScreen() {
       ) : !d ? (
         <View className="gap-1 px-4 pt-6">
           <Text variant="heading">Not found</Text>
-          <Text muted>It may be deleted.</Text>
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
@@ -145,7 +144,6 @@ export default function NotesScreen() {
             {pastYou && !showAnyway ? (
               <View className="gap-3 rounded-md bg-surface-2 px-4 py-4">
                 <Text variant="body-strong">Spoiler warning</Text>
-                <Text muted>This covers parts of the book you haven’t reached.</Text>
                 <View className="flex-row">
                   <Button label="Show anyway" size="sm" onPress={() => setShowAnyway(true)} />
                 </View>

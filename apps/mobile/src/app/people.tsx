@@ -55,7 +55,7 @@ export default function PeopleScreen() {
     const until = day(new Date(Date.now() + 30 * 86_400_000).toISOString());
     Alert.alert(
       `Remove ${p.name}?`,
-      `They will be signed out and their agents disconnected. You can restore them until ${until}.\n\nAfter that, their account, private books, places, notes and cards are permanently deleted. Their shared books become yours. Copies in backups and watched folders stay.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
+      `You can restore them until ${until}.\n\nThen their account, private books, notes and cards are permanently deleted. Their shared books become yours.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -67,7 +67,7 @@ export default function PeopleScreen() {
     );
   };
   const takeBack = (i: Invitation) =>
-    Alert.alert(`Delete invitation for ${i.name}?`, 'The link and code will stop working.', [
+    Alert.alert(`Delete invitation for ${i.name}?`, undefined, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -118,7 +118,7 @@ export default function PeopleScreen() {
                       </Text>
                       {!you && canSend && !p.emailConfirmed ? (
                         <Text variant="caption" tone="warning">
-                          Email not confirmed. They can’t sign in by email.
+                          Email not confirmed
                         </Text>
                       ) : null}
                     </View>
@@ -164,8 +164,8 @@ export default function PeopleScreen() {
                   title={p.name}
                   caption={
                     kept
-                      ? `Their data will be permanently deleted on ${day(p.keptUntil!)}.`
-                      : 'Their data is being permanently deleted.'
+                      ? `Permanently deleted on ${day(p.keptUntil!)}`
+                      : 'Being permanently deleted'
                   }
                   leading={<Icon name="person" size={22} color={colors['text-muted']} />}
                   trailing={
@@ -302,7 +302,7 @@ function InviteSheet({
           <Text>Send {name.trim()} the link or the code. You can’t see them again.</Text>
           <CodeToPassOn made={made} />
           <Text variant="caption" muted>
-            Works once, until {day(made.expiresAt)}. Don’t share it with anyone else.
+            Works once, until {day(made.expiresAt)}.
           </Text>
         </View>
       </Sheet>
@@ -331,10 +331,7 @@ function InviteSheet({
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="gap-4"
       >
-        <Text className="px-6">
-          They get their own library and can open the shared books. They can’t see your other books
-          or notes.
-        </Text>
+        <Text className="px-6">They get their own library and can open shared books.</Text>
         <View className="px-6">
           <TextField
             label="Name"
@@ -377,7 +374,6 @@ function InviteSheet({
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="off"
-            hint="They use this address to sign in."
             returnKeyType="done"
             onSubmitEditing={() => void submit()}
             error={errors.email}
@@ -440,15 +436,12 @@ function HelpSheet({ person: p, onClose }: { person: PersonOnServer; onClose: ()
           <Text>Send {p.name} the link or the code. You can’t see them again.</Text>
           <CodeToPassOn made={made} />
           <Text variant="caption" muted>
-            Works once, for 24 hours. Don’t share it with anyone else.
+            Works once, for 24 hours.
           </Text>
         </View>
       ) : (
         <View className="gap-3 px-6">
-          <Text>
-            Anyone with this link can sign in as {p.name} once and set a new password. Carrel tells{' '}
-            {p.name} about it.
-          </Text>
+          <Text>Anyone with this link can sign in as {p.name} once and set a new password.</Text>
           {error ? (
             <Text variant="caption" tone="danger" accessibilityLiveRegion="polite">
               {error}

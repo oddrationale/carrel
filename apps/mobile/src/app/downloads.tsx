@@ -42,14 +42,13 @@ export default function DownloadsScreen() {
         ) : (
           <View className="gap-1 px-4 pt-6">
             <Text variant="heading">No downloads</Text>
-            <Text muted>To read or listen offline, open a book and tap Download.</Text>
+            <Text muted>To add one, open a book and tap Download.</Text>
           </View>
         )}
         {offline.inBackground ? (
           <View className="pt-4">
             <ListRow
               title="Only on Wi-Fi"
-              caption="Don’t download on mobile data."
               trailing={<SwitchVisual on={offline.wifiOnly} />}
               accessibilityRole="switch"
               accessibilityState={{ checked: offline.wifiOnly }}
@@ -73,7 +72,7 @@ function OthersThings() {
   const ask = () =>
     Alert.alert(
       'Remove another person’s downloads?',
-      `Their books${room} will be removed from this phone. Places that are not saved on the server yet are lost. Their library on the server stays.`,
+      `Reading places that aren’t saved yet will be lost.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -90,7 +89,7 @@ function OthersThings() {
   return (
     <View className="flex-row items-center pr-1 pt-6">
       <Text variant="caption" muted className="flex-1 pl-4">
-        {`Another person’s downloads${room} are kept until they sign in again.`}
+        {`Another person’s downloads${room}`}
       </Text>
       <IconButton icon="trash" size={20} label="Remove another person’s downloads" onPress={ask} />
     </View>

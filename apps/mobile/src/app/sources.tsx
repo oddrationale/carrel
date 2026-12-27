@@ -95,9 +95,12 @@ export default function SourcesScreen() {
         {runsServer ? (
           <>
             <GroupLabel>Watched folders</GroupLabel>
-            <Text variant="caption" muted className="px-4 pb-2">
-              {`New books in these folders are added automatically.${lastScan ? ` Last scan: ${ago(lastScan)}.` : ''}`}
-            </Text>
+            {lastScan ? (
+              <Text variant="caption" muted className="px-4 pb-2">
+                {' '}
+                {`Last scan: ${ago(lastScan)}`}{' '}
+              </Text>
+            ) : null}
             {sources.isLoading ? <ActivityIndicator className="py-4" /> : null}
             {(sources.data ?? []).map((s) => (
               <View key={s.id} className="min-h-18 flex-row items-center gap-4 px-4 py-2">

@@ -37,9 +37,7 @@ export interface AskSharing {
 
 /** Without an answer from the server, what the phone says about it (“fetch failed: …”) helps nobody. */
 export const message = (e: unknown) =>
-  e instanceof ApiError
-    ? e.message
-    : 'Can’t reach the server. Check your connection and try again.';
+  e instanceof ApiError ? e.message : 'Can’t reach the server. Check your connection.';
 
 /**
  * Says what sharing one's books means, or stopping, before it happens; before sharing, it lists what everyone will see.

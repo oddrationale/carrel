@@ -184,7 +184,7 @@ describe('a download', () => {
     phone.download(book, 'moby-e');
     await step('moby-e', 'problem');
     expect(phone.state('moby-e')?.coming?.problem).toBe(
-      'Not enough space on this phone. Free up 50 MB and try again.',
+      'Not enough space on this phone. Free up 50 MB.',
     );
     disk.room = 10 * 1024 ** 3;
     let goOn = () => {};
@@ -490,7 +490,7 @@ describe('an audiobook that got a chapter after its page was opened', () => {
     expect(phone.state('moby-a')?.coming).toMatchObject({
       done: 0,
       total: 25,
-      problem: 'Not enough space on this phone. Free up 1 KB and try again.',
+      problem: 'Not enough space on this phone. Free up 1 KB.',
     });
     disk.room *= 2;
     phone.download(old, 'moby-a');

@@ -123,7 +123,6 @@ export function CardEditor({
         <ListRow
           inset={24}
           title="Suspended"
-          caption="Skip this card in reviews."
           trailing={<SwitchVisual on={suspended} />}
           accessibilityRole="switch"
           accessibilityState={{ checked: suspended }}

@@ -1276,7 +1276,7 @@ describe('links that run out while listening', () => {
     await settle();
     expect(t.renew).toHaveBeenCalledTimes(1);
     expect(t.latest()).toBe(second);
-    expect(t.errors).toEqual(['The audiobook stopped loading. Press Play to try again.']);
+    expect(t.errors).toEqual(['The audiobook stopped loading. Try again.']);
     expect(t.player.getState().playing).toBe(false);
     expect(t.player.getState().waiting).toBe(false);
     // Play is the way to try again, with new links.
@@ -1300,7 +1300,7 @@ describe('links that run out while listening', () => {
     t.first.refuse();
     await settle();
     expect(FakePlaylist.all).toHaveLength(1);
-    expect(t.errors).toEqual(['The audiobook stopped loading. Press Play to try again.']);
+    expect(t.errors).toEqual(['The audiobook stopped loading. Try again.']);
   });
 
   it('keeps the place and the old links when the server can’t be reached, and Play tries again', async () => {
@@ -1606,7 +1606,7 @@ describe('a dropped connection', () => {
     t.first.disconnect();
     await vi.advanceTimersByTimeAsync(6 * MINUTE);
     expect(t.renew).not.toHaveBeenCalled();
-    expect(t.errors).toEqual(['Can’t reach the server. Press Play to try again.']);
+    expect(t.errors).toEqual(['Can’t reach the server. Try again.']);
     connected = true;
     t.player.play();
     await settle();
@@ -1626,7 +1626,7 @@ describe('a dropped connection', () => {
     u.first.disconnect();
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(head).toHaveBeenCalledTimes(2);
-    expect(u.player.getState().error).toBe('Sign in again to keep listening.');
+    expect(u.player.getState().error).toBe('Sign in again.');
   });
 
   it.each([

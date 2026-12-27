@@ -99,7 +99,7 @@ export default function ConnectionsScreen() {
     const app = t.kind === 'app';
     Alert.alert(
       app ? `Disconnect ${t.name}?` : `Revoke “${t.name}”?`,
-      `${app ? 'It loses' : 'Agents that use it lose'} access immediately. Cards and notes stay.`,
+      app ? undefined : 'Agents that use it lose access.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -122,15 +122,11 @@ export default function ConnectionsScreen() {
     <View className="flex-1 bg-bg">
       <TopBar title="Connections" onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
-        <Text muted className="px-4 pt-2">
-          Connect an AI agent to your library.
-        </Text>
-
         {loadError ? (
           <View className="gap-3 px-4 pt-6">
             <Text tone="danger">
               {'status' in loadError && loadError.status === 404
-                ? 'Update your Carrel server to connect agents.'
+                ? 'Update your Carrel server.'
                 : loadError.message}
             </Text>
           </View>
@@ -224,11 +220,7 @@ export default function ConnectionsScreen() {
         visible={open}
         onClose={close}
         title={made ? `“${made.item.name}” created` : 'New access token'}
-        note={
-          made
-            ? 'Copy the token now. You can’t see it again. Use it as a bearer token with the MCP address.'
-            : undefined
-        }
+        note={made ? 'Copy it now. You can’t see it again.' : undefined}
         closeButton={false}
         footer={
           made ? (

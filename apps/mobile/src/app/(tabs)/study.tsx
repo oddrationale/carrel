@@ -236,13 +236,12 @@ export default function StudyScreen() {
         ) : (
           <View className="gap-1 rounded-lg bg-tonal p-5">
             <Text variant="title">No cards due</Text>
-            <Text variant="caption" muted>
-              {s.soon
-                ? `${plural(s.soon.count, `${s.soon.bookTitle} card`)} come${s.soon.count === 1 ? 's' : ''} back in ${s.soon.inLabel}.`
-                : totalCards
-                  ? 'No cards are due. Keep reading; they come back when it’s time.'
-                  : 'No cards yet. Make cards from what you read.'}
-            </Text>
+            {s.soon ? (
+              <Text variant="caption" muted>
+                {' '}
+                {`${plural(s.soon.count, `${s.soon.bookTitle} card`)} in ${s.soon.inLabel}`}{' '}
+              </Text>
+            ) : null}
           </View>
         )}
       </View>
@@ -257,10 +256,7 @@ export default function StudyScreen() {
       ) : decks.isSuccess ? (
         <View className="gap-1 px-4 pt-6">
           <Text variant="heading">No flashcards yet</Text>
-          <Text muted>
-            Each book gets its own deck when you make its first card. Open a book and tap
-            Flashcards.
-          </Text>
+          <Text muted>To add one, open a book and tap Flashcards.</Text>
         </View>
       ) : null}
 

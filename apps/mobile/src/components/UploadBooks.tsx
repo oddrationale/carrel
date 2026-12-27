@@ -26,10 +26,9 @@ export function UploadBooks() {
     <View className="gap-4 pt-2">
       {chosen ? null : (
         <View className="gap-4 px-4">
-          <Text>Choose EPUBs, PDFs or audiobooks.</Text>
+          <Text>EPUBs, PDFs or audiobooks</Text>
           <Text variant="caption" muted>
-            If an audiobook has several files, choose them all together. Add one such book at a
-            time.
+            Add one audiobook at a time, with all its files.
           </Text>
           <Button label="Choose files" variant="primary" icon="file" onPress={choose} />
         </View>
@@ -43,7 +42,7 @@ export function UploadBooks() {
       ) : null}
       {busy ? (
         <Text variant="caption" muted className="px-4">
-          Keep Carrel open. Uploads pause when you leave the app or lock the screen.
+          Keep Carrel open and the screen on.
         </Text>
       ) : null}
       {chosen ? (

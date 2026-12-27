@@ -531,7 +531,7 @@ export default function ReaderScreen() {
       return;
     }
     if (typeof msg.v === 'number' && msg.v > READER_MESSAGES) {
-      setError('Update Carrel on this phone, then open the book again.');
+      setError('Update Carrel to open this book.');
       return;
     }
     if (msg.type === 'readFile') {
@@ -590,7 +590,7 @@ export default function ReaderScreen() {
         reached(msg as unknown as Relocate);
         break;
       case 'matchResult':
-        if (!msg.found) snack.show('Can’t find the passage on this page. It may be nearby.');
+        if (!msg.found) snack.show('Can’t find the passage. It may be nearby.');
         break;
       case 'tap':
         if (!ra.on) setChrome((c) => !c);
@@ -768,7 +768,7 @@ export default function ReaderScreen() {
             containerStyle={{ backgroundColor: pal.bg }}
             onRenderProcessGone={() => {
               // Android ends the page when memory runs out. It would stay blank.
-              setError('The book was closed because the phone ran out of memory.');
+              setError('The phone ran out of memory.');
               setRemedy('again');
             }}
             onError={(ev) => {
@@ -804,9 +804,7 @@ export default function ReaderScreen() {
               <Button label="Open again" onPress={openAgain} />
             ) : remedy === 'download' ? (
               <>
-                <Text tone="none" style={{ color: pal['text-muted'] }}>
-                  Download it to open it in another app.
-                </Text>
+                {' '}
                 <Button label="Download" onPress={download} />
                 <Button label="Back to book" onPress={() => router.back()} />
               </>
@@ -1062,11 +1060,6 @@ export default function ReaderScreen() {
                     );
                   })}
                 </View>
-                <Text variant="caption" muted>
-                  {paged
-                    ? 'Tap the sides or swipe to turn the page. Tap the middle to show the menus.'
-                    : 'Tap the page to show or hide the menus.'}
-                </Text>
               </View>
             </>
           )}
@@ -1164,12 +1157,10 @@ export default function ReaderScreen() {
                 ))}
               </>
             ) : (
-              <View className="gap-1 px-6 py-2">
-                <Text variant="body-strong">{`No results for “${searchQ}”`}</Text>
-                <Text variant="caption" muted>
-                  Check the spelling or use fewer words.
-                </Text>
-              </View>
+              <Text
+                variant="body-strong"
+                className="px-6 py-2"
+              >{`No results for “${searchQ}”`}</Text>
             )
           ) : null}
         </ScrollView>

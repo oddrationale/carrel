@@ -19,12 +19,10 @@ const RELEASES = 'https://github.com/oddrationale/carrel/releases/latest';
 type Phase = 'looking' | 'ready' | 'install' | 'offline';
 
 const TEXT: Record<Phase, string> = {
-  looking: 'Your server needs a newer app. Downloading it now…',
-  ready: 'The update is ready. Restart Carrel to use it.',
-  install:
-    'Your server needs a newer app. Download and install the new version. You stay signed in.',
-  offline:
-    'Your server needs a newer app. The download failed. Check your connection and try again.',
+  looking: 'Downloading the new version…',
+  ready: 'The update is ready.',
+  install: 'Download and install the new version.',
+  offline: 'Can’t download the update. Check your connection.',
 };
 
 /** Full screen, instead of the app, while the server refuses this version of it. */

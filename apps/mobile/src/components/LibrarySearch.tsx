@@ -260,9 +260,6 @@ export function PhoneSearchResults({
       {books.length ? null : (
         <View className="gap-1 px-4 pt-6">
           <Text variant="heading">No results for “{q}”</Text>
-          <Text variant="caption" muted>
-            Check the spelling or use fewer words.
-          </Text>
         </View>
       )}
       <FoundByName
@@ -327,7 +324,7 @@ export function SearchResults({
     return (
       <View className="gap-3 px-4 pt-8">
         <Text variant="heading">Can’t search</Text>
-        <Text muted>Check your connection and try again.</Text>
+        <Text muted>Check your connection.</Text>
         <Button label="Try again" onPress={() => result.refetch()} />
       </View>
     );
@@ -339,9 +336,6 @@ export function SearchResults({
     return (
       <View className="gap-1 px-4 pt-8">
         <Text variant="heading">No results for “{q}”</Text>
-        <Text variant="caption" muted>
-          Check the spelling or use fewer words.
-        </Text>
       </View>
     );
   }

@@ -13,7 +13,7 @@ import { setAppTooOld } from '@/session/appVersion';
 import { clientFor, useSession } from '@/session/SessionProvider';
 import { connectError } from '@/lib/connectError';
 import { loadPendingEmail } from '@/lib/pendingEmail';
-import { displayHost, normalizeServerUrl } from '@/lib/url';
+import { normalizeServerUrl } from '@/lib/url';
 
 type Phase = { kind: 'idle' } | { kind: 'checking' } | { kind: 'setupNeeded'; url: string };
 
@@ -76,9 +76,6 @@ export default function ConnectScreen() {
         <Text variant="display" accessibilityRole="header" className="mt-8">
           Connect to your server
         </Text>
-        <Text muted className="mt-2">
-          Enter the address that you open in the browser.
-        </Text>
 
         <View className="mt-8 gap-6">
           <TextField
@@ -103,11 +100,8 @@ export default function ConnectScreen() {
 
           {phase.kind === 'setupNeeded' ? (
             <View className="gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
-              <Text variant="heading">Finish setup in a browser</Text>
-              <Text muted>
-                This server has no admin account yet. Open {displayHost(phase.url)} in a browser to
-                create one. Then come back here.
-              </Text>
+              <Text variant="heading">This server isn’t set up yet</Text>{' '}
+              <Text muted>Create the admin account in a browser.</Text>
               <View className="mt-3 flex-row flex-wrap gap-3">
                 <Button
                   label="Open in browser"
@@ -130,7 +124,7 @@ export default function ConnectScreen() {
 
         <View className="flex-1" />
         <Text variant="caption" muted className="mt-8">
-          No server yet? Carrel is open source. You can run it on your own computer.
+          No server yet? Carrel is free to run on your own computer.
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>

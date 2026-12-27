@@ -269,10 +269,7 @@ export default function BookScreen() {
         {gone ? (
           <View className="gap-2 px-4 pt-6">
             <Text variant="heading">Book not found</Text>
-            <Text muted>
-              It may be deleted or no longer shared. If you added files, notes or cards, they are in
-              your library.
-            </Text>
+            <Text muted>It may be deleted or no longer shared.</Text>
           </View>
         ) : q.isError ? (
           <View className="gap-3 px-4 pt-6">
@@ -322,44 +319,37 @@ export default function BookScreen() {
 
   const confirmDelete = () => {
     setSheet(null);
-    Alert.alert(
-      'Move to trash?',
-      `“${book.title}” leaves your library. You can restore it from the trash, with its places, cards and shelves.` +
-        (book.shared ? `\n\n${SHARED_IN_TRASH}` : ''),
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Move to trash',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              if (isThis) await stopPlayback();
-              await client.deleteBook(book.id);
-              await invalidate();
-              router.back();
-              snack.show(`Moved “${book.title}” to trash.`, {
-                action: 'Undo',
-                onAction: () => {
-                  void client
-                    .restoreBook(book.id)
-                    .then(() => invalidate())
-                    .then(() => snack.show(`Restored “${book.title}”.`))
-                    .catch((e: unknown) =>
-                      snack.show(
-                        e instanceof Error ? e.message : 'Can’t restore the book. Try again.',
-                      ),
-                    );
-                },
-              });
-            } catch (e) {
-              snack.show(
-                e instanceof Error ? e.message : 'Can’t move the book to trash. Try again.',
-              );
-            }
-          },
+    Alert.alert(`Move “${book.title}” to trash?`, book.shared ? SHARED_IN_TRASH : undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Move to trash',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            if (isThis) await stopPlayback();
+            await client.deleteBook(book.id);
+            await invalidate();
+            router.back();
+            snack.show(`Moved “${book.title}” to trash.`, {
+              action: 'Undo',
+              onAction: () => {
+                void client
+                  .restoreBook(book.id)
+                  .then(() => invalidate())
+                  .then(() => snack.show(`Restored “${book.title}”.`))
+                  .catch((e: unknown) =>
+                    snack.show(
+                      e instanceof Error ? e.message : 'Can’t restore the book. Try again.',
+                    ),
+                  );
+              },
+            });
+          } catch (e) {
+            snack.show(e instanceof Error ? e.message : 'Can’t move the book to trash. Try again.');
+          }
         },
-      ],
-    );
+      },
+    ]);
   };
 
   // The book itself, and what was made from it (excerpts, condensed versions), which goes under Study.

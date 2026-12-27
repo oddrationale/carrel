@@ -12,12 +12,12 @@ import { useOffline } from '@/offline/hooks';
 import type { CopyState, Downloads } from '@/offline/downloads';
 import { useSession } from '@/session/SessionProvider';
 
-const KEEP_OPEN = 'Keep Carrel open. Downloads pause when you leave the app or lock the phone.';
+const KEEP_OPEN = 'Keep Carrel open and the screen on.';
 
 /** While something is on its way. (Before Android 14, and when Android doesn't take it, the app does it itself.) */
 export const comingNote = ({ goesOn, vpnInTheWay }: Downloads) =>
   vpnInTheWay
-    ? 'Your VPN also uses mobile data, so downloads are paused. Turn off the VPN, or turn off “Only on Wi-Fi” in Settings → Downloads.'
+    ? 'Your VPN uses mobile data. Turn it off, or turn off “Only on Wi-Fi”.'
     : goesOn
       ? undefined
       : KEEP_OPEN;
@@ -30,7 +30,7 @@ export function copyLine({ ready, bytes: size, coming }: CopyState, ended?: bool
     coming.step === 'problem'
       ? coming.problem!
       : ended
-        ? `Paused. Sign in again to continue${done}`
+        ? `Paused. Sign in again${done}`
         : coming.step === 'waiting'
           ? `Waiting for ${coming.forWifi ? 'Wi-Fi' : 'connection'}${done}`
           : coming.step === 'queued'
@@ -40,7 +40,7 @@ export function copyLine({ ready, bytes: size, coming }: CopyState, ended?: bool
 }
 
 export function confirmRemoval(title: string, remove: () => void) {
-  Alert.alert('Remove download?', `“${title}” stays in your library, with your place.`, [
+  Alert.alert(`Remove download of “${title}”?`, undefined, [
     { text: 'Cancel', style: 'cancel' },
     { text: 'Remove', style: 'destructive', onPress: remove },
   ]);

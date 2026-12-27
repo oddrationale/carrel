@@ -153,9 +153,6 @@ export function PdfSizeControls({
           );
         })}
       </View>
-      <Text variant="caption" muted>
-        Pinch or double-tap to zoom. Tap the page to show or hide the menus.
-      </Text>
     </View>
   );
 }

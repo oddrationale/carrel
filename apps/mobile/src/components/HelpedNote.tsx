@@ -27,12 +27,10 @@ export function HelpedNote() {
       );
   return (
     <View className="mx-4 mb-4 gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
-      <Text>Your admin made a sign-in link for your account {ago(at)}.</Text>
-      <Text variant="caption">
-        If you didn’t ask for it, tell your admin and check your devices.
-      </Text>
+      <Text>Your admin created a sign-in link for your account {ago(at)}.</Text>
+      <Text variant="caption">Didn’t ask for it?</Text>
       <View className="mt-2 flex-row flex-wrap gap-2">
-        <Button label="Show devices" size="sm" onPress={() => router.push('/devices')} />
+        <Button label="Check devices" size="sm" onPress={() => router.push('/devices')} />
         <Button label="Close" variant="text" size="sm" onPress={() => void close()} />
       </View>
     </View>

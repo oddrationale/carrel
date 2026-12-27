@@ -214,13 +214,6 @@ export default function DeckScreen() {
                   ? 'No cards due'
                   : 'No cards yet'}
             </Text>
-            <Text muted>
-              {filter === 'suspended'
-                ? 'Suspend a card to keep it out of reviews without deleting it.'
-                : filter === 'due'
-                  ? 'Cards come back here when it’s time to review them.'
-                  : 'Tap + to write your first card for this book.'}
-            </Text>
           </View>
         ) : null}
 

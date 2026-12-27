@@ -16,7 +16,7 @@ export async function askToNotify() {
   }
   Alert.alert(
     'Show downloads as a notification?',
-    'You can see progress and cancel downloads while Carrel is closed. Downloads also work without it.',
+    'You can see progress and cancel while Carrel is closed.',
     [
       { text: 'Not now', style: 'cancel' },
       {

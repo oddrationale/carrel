@@ -15,11 +15,20 @@ const AskCarrel = lazy(() => import('@/components/AskCarrel'));
 export default function AskScreen() {
   const { about } = useLocalSearchParams<{ about?: string }>();
   const off = useOwnAgent().data?.on === false;
-  // Signed out from elsewhere: the page is about to close.
-  if (!useSession().session) return null;
+  const { session } = useSession();
+  // Signed out from elsewhere. Without downloads, the page is about to close.
+  if (!session) return null;
   return (
     <View className="flex-1 bg-bg">
-      {off ? (
+      {session.ended ? (
+        <>
+          <TopBar onBack={() => router.back()} />
+          <View className="gap-3 px-4 pt-6">
+            <Text variant="heading">Sign in again to ask</Text>
+            <Button label="Sign in again" onPress={() => router.push('/sign-in')} />
+          </View>
+        </>
+      ) : off ? (
         <>
           <TopBar onBack={() => router.back()} />
           <View className="gap-3 px-4 pt-6">

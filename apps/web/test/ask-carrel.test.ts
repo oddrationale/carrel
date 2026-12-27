@@ -225,6 +225,51 @@ test('what goes wrong is said in one line, and Try again asks once more', async 
   expect(fake.chat.messages.filter((m) => m.type === 'human')).toHaveLength(1);
 });
 
+test('a message that arrived goes out again only after Try again', async ({ onTestFinished }) => {
+  const page = await open('/', onTestFinished);
+  const alert = page.getByRole('alert');
+  const again = page.getByRole('button', { name: 'Try again' });
+  await button(page).click();
+  await ask(page, 'Make ten cards');
+  // The connection is lost for good, and meanwhile the answer ends without a word.
+  fake.down = true;
+  fake.close();
+  await alert.getByText('Can’t reach the server.').waitFor({ timeout: 15_000 });
+  fake.down = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await alert.getByText('Something went wrong. Try again.').waitFor();
+  expect(asked()).toHaveLength(1);
+  await again.click();
+  await expect.poll(() => fake.chat.run!.open.size).toBe(1);
+  expect(asked()).toHaveLength(2);
+  fake.write('Done.');
+  fake.end();
+  await reads(page, 'Done.');
+  expect(await alert.count()).toBe(0);
+  expect(await messages(page).getByText('Make ten cards').count()).toBe(1);
+});
+
+test('after a No, the request isn’t made anew in a chat that was opened again', async ({
+  onTestFinished,
+}) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page, 'Delete it');
+  fake.lookUp();
+  fake.ask(WORDS);
+  await no(page).click();
+  await expect.poll(() => asked().length).toBe(2);
+  // (As Carrel keeps it: own-agent.ts)
+  fake.chat.messages.push({ id: 'no-t1', type: 'tool', tool_call_id: 't1', content: '' });
+  await page.reload();
+  await expect.poll(() => fake.chat.run!.open.size).toBe(1);
+  fake.fail('agent_failed', 'Something went wrong. Try again.');
+  const again = page.getByRole('button', { name: 'Try again' });
+  await again.click();
+  await again.waitFor({ state: 'detached' });
+  expect(asked()).toHaveLength(2);
+});
+
 test('nothing in an answer runs or loads, and a passage opens here', async ({ onTestFinished }) => {
   const page = await open('/', onTestFinished);
   const elsewhere: string[] = [];

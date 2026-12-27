@@ -18,17 +18,26 @@ const callsOf = (m: BaseMessage | undefined) =>
 /** It runs a program on the chat's own computer (apps/agent/sandbox). */
 const withFiles = (m: BaseMessage | undefined) => callsOf(m).some((c) => c.name === 'execute');
 
+interface Problem {
+  text: string;
+  /** Nobody answered. The answer can still be on its way. */
+  lost?: boolean;
+  /** The agent stopped, so there won't be an answer. */
+  ended?: boolean;
+}
+const FAILED = { name: 'agent_failed', message: 'Something went wrong. Try again.' };
+
 /** What went wrong, in words. Carrel's own answers have them; without one, nobody answered. */
-function problemOf(error: unknown): { text: string; lost?: boolean } | undefined {
+function problemOf(error: unknown): Problem | undefined {
   if (!error) return;
   const { status, text, name, message } = error as Record<string, string | undefined>;
   if (status)
     try {
       return { text: JSON.parse(text!).error.message };
     } catch {
-      return { text: 'Something went wrong. Try again.' };
+      return { text: FAILED.message };
     }
-  if (name === 'agent_limit' || name === 'agent_failed') return { text: message! };
+  if (name === 'agent_limit' || name === 'agent_failed') return { text: message!, ended: true };
   return { text: 'Can’t reach the server. Check your connection and try again.', lost: true };
 }
 
@@ -109,6 +118,8 @@ export function useChat({
   const read = useRef('');
   const stopping = useRef<Promise<unknown>>(Promise.resolve());
   const sent = useRef(true);
+  /** They tapped Try again after the agent had stopped: the message may go out once more, also by itself. */
+  const wanted = useRef(false);
   /** Why the chat couldn't be loaded. LangGraph's client doesn't say. */
   const notLoaded = useRef<unknown>(undefined);
 
@@ -186,17 +197,27 @@ export function useChat({
     void chat.stop();
   };
   /**
-   * What the server has comes first: the message may have arrived, and its answer too. Once Carrel has asked something,
-   * the message isn't sent again: the agent would start anew, and could do what they said no to.
+   * What the server has comes first: the message may have arrived, and its answer too. By itself (`tapped` is false)
+   * it never sends a message again that the server had: with Full access the agent could do the same work twice. Once
+   * Carrel has asked something, the message isn't sent again at all: the agent would start anew, and could do what
+   * they said no to.
    */
-  const again = async () => {
+  const again = async (tapped: boolean) => {
     if (loading.current) return;
+    if (tapped && problem?.ended) wanted.current = true;
     const asked = messages.findLast(isPerson);
     await load(chat.error);
-    const { messages: there, isLoading: goesOn, interrupts } = now.current;
-    if (notLoaded.current || replied.current || interrupts.length) return;
+    if (notLoaded.current) return;
+    const maySend = tapped || wanted.current;
+    wanted.current = false;
+    const { messages: there, isLoading: goesOn, interrupts, error } = now.current;
     const at = there.findIndex((m) => m.id === asked?.id);
-    if (!asked || goesOn || (at >= 0 && isAnswer(there.slice(at).at(-1)))) return;
+    const since = at < 0 ? [] : there.slice(at);
+    // (That is how Carrel keeps a No in the chat: own-agent.ts.)
+    const refused = since.some((m) => m.id?.startsWith('no-'));
+    if (!asked || goesOn || interrupts.length || replied.current || refused) return;
+    if (isAnswer(since.at(-1))) return;
+    if (!maySend && (sent.current || since.length)) return setOver({ before: error, now: FAILED });
     sent.current = false;
     setOver(undefined);
     await now.current.submit({
@@ -206,7 +227,11 @@ export function useChat({
   const goOn = useRef({ again, whenBack });
   goOn.current = { again, whenBack };
   useEffect(() => {
-    if (problem?.lost) return goOn.current.whenBack(() => void goOn.current.again(), sent.current);
+    if (problem?.lost)
+      return goOn.current.whenBack(
+        () => void goOn.current.again(false),
+        sent.current && !wanted.current,
+      );
   }, [problem?.lost]);
 
   return {
@@ -239,7 +264,7 @@ export function useChat({
     send,
     stop,
     reply,
-    again,
+    again: () => again(true),
   };
 }
 

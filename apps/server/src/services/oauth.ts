@@ -149,7 +149,8 @@ export async function describeRequest(app: AppCtx, request: string): Promise<OAu
       local: isLoopback(r.redirectUri),
       ...(r.client.known ? {} : { unknown: true }),
     },
-    scopes: r.scopes,
+    // The first one is selected: Read only for an app Carrel doesn't know.
+    scopes: r.client.known ? r.scopes : r.scopes.toSorted(),
   };
 }
 

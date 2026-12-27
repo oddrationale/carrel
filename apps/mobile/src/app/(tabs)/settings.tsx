@@ -1,7 +1,7 @@
 import {
   aboutLine,
   ApiError,
-  ASK_WORDS,
+  ASK_NOTE,
   otherTimeZone,
   REPORT_WORDS,
   REPORTS_SINCE,
@@ -336,7 +336,7 @@ export default function SettingsScreen() {
         visible={sheet === 'ask'}
         onClose={() => setSheet(null)}
         title="Ask Carrel"
-        note={`${ASK_WORDS.about}\n${ASK_WORDS.full}`}
+        note={ASK_NOTE}
         options={ASK}
         value={asks}
         onChange={(to) => to !== asks && setAsk.mutate(to)}
@@ -345,11 +345,7 @@ export default function SettingsScreen() {
         visible={sheet === 'newCards'}
         onClose={() => setSheet(null)}
         title="New cards per day"
-        options={NEW_CARDS.map((n) => ({
-          value: n,
-          label: String(n),
-          detail: `About ${n / 2} minutes a day`,
-        }))}
+        options={NEW_CARDS.map((n) => ({ value: n, label: String(n) }))}
         value={s?.newCardsPerDay ?? 20}
         onChange={(n) => update.mutate({ newCardsPerDay: n })}
       />

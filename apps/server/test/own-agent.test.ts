@@ -306,7 +306,7 @@ describe('a chat', () => {
       [
         '402 {"type":"error","error":{"message":"request blocked by gateway policies: A limit"}}',
         'agent_limit',
-        'The spending limit is reached.',
+        'The AI spending limit is reached.',
       ],
       [`500 ${SECRET}`, 'agent_failed', 'Something went wrong. Try again.'],
       [

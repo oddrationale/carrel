@@ -380,15 +380,15 @@ function PasswordsLine({ settings }: { settings: SignInSettings }) {
         }
       >
         <div className="flex flex-col gap-3 text-body">
-          <p>{words.text}</p>
+          <p
+            className={words.leaveOut.length ? 'text-warning' : undefined}
+            data-testid={words.leaveOut.length ? 'left-out' : undefined}
+          >
+            {words.text}
+          </p>
           {people.isError && (
             <p className="text-danger" role="alert">
               {errorMessage(people.error)}
-            </p>
-          )}
-          {words.warning && (
-            <p className="text-warning" data-testid="left-out">
-              {words.warning}
             </p>
           )}
         </div>
@@ -583,7 +583,7 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
           value={next}
           onChange={setNext}
           error={err.next}
-          hint="At least 10 characters. Signs out other devices."
+          hint="Signs out other devices."
         />
         <AgentsToo value={agentsToo} onChange={setAgentsToo} />
       </form>

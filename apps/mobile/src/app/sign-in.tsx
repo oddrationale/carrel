@@ -198,7 +198,7 @@ export default function SignInScreen() {
             autoCorrect={false}
             autoComplete={typesCode ? 'one-time-code' : 'email'}
             textContentType={typesCode ? 'oneTimeCode' : 'username'}
-            hint={mode === 'email' ? (note ?? 'No email? Check your spam folder.') : undefined}
+            hint={(mode === 'email' && note) || undefined}
             returnKeyType={passwordShown ? 'next' : 'go'}
             onSubmitEditing={() => (passwordShown ? pwRef.current?.focus() : void submit())}
             submitBehavior="submit"
@@ -210,9 +210,7 @@ export default function SignInScreen() {
               key={mode === 'code' ? 'new-password' : 'password'}
               ref={pwRef}
               label={mode === 'code' ? 'New password (optional)' : 'Password'}
-              hint={
-                mode === 'code' ? 'At least 10 characters. Signs out other devices.' : undefined
-              }
+              hint={mode === 'code' ? 'Signs out other devices.' : undefined}
               value={password}
               onChangeText={(t) => {
                 setPassword(t);

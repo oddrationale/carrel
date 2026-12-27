@@ -269,7 +269,6 @@ export default function BookScreen() {
         {gone ? (
           <View className="gap-2 px-4 pt-6">
             <Text variant="heading">Book not found</Text>
-            <Text muted>It may be deleted or no longer shared.</Text>
           </View>
         ) : q.isError ? (
           <View className="gap-3 px-4 pt-6">

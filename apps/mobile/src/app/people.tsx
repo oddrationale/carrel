@@ -55,7 +55,7 @@ export default function PeopleScreen() {
     const until = day(new Date(Date.now() + 30 * 86_400_000).toISOString());
     Alert.alert(
       `Remove ${p.name}?`,
-      `They lose access now. On ${until}, their account and private books, places, notes and cards are permanently deleted. Their shared books become yours.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
+      `On ${until}, their account and private books, places, notes and cards are permanently deleted. Their shared books become yours.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -299,11 +299,8 @@ function InviteSheet({
         }
       >
         <View className="gap-4 px-6">
-          <Text>Send {name.trim()} the link or the code. You can’t see them again.</Text>
+          <Text>You can’t see these again. They work once, until {day(made.expiresAt)}.</Text>
           <CodeToPassOn made={made} />
-          <Text variant="caption" muted>
-            Works once, until {day(made.expiresAt)}.
-          </Text>
         </View>
       </Sheet>
     );
@@ -433,11 +430,8 @@ function HelpSheet({ person: p, onClose }: { person: PersonOnServer; onClose: ()
     >
       {made ? (
         <View className="gap-4 px-6">
-          <Text>Send {p.name} the link or the code. You can’t see them again.</Text>
+          <Text>You can’t see these again. They work once, for 24 hours.</Text>
           <CodeToPassOn made={made} />
-          <Text variant="caption" muted>
-            Works once, for 24 hours.
-          </Text>
         </View>
       ) : (
         <View className="gap-3 px-6">

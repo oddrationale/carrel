@@ -71,7 +71,7 @@ test('removing someone says how much goes that only they can open, and never whi
       await page.getByRole('button', { name: `Options for ${name}` }).click();
       await page.getByRole('menuitem', { name: /Remove/ }).click();
       const dialog = page.getByRole('dialog', { name: `Remove ${name}?` });
-      await dialog.getByText('They lose access now').waitFor();
+      await dialog.getByText('are permanently deleted').waitFor();
       if (line) expect(await dialog.getByTestId('only-theirs').innerText()).toBe(line);
       else expect(await dialog.getByTestId('only-theirs').count()).toBe(0);
       await dialog.getByRole('button', { name: 'Cancel' }).click();

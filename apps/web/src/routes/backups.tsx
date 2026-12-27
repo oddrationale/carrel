@@ -65,9 +65,7 @@ export function BackupsPage() {
         </Link>
       </div>
       <h1 className="text-display">Backups</h1>
-      <p className="text-caption text-text-muted">
-        Book files aren’t included. Back them up separately.
-      </p>
+      <p className="text-caption text-text-muted">Book files aren’t included.</p>
 
       <section aria-labelledby="schedule-h">
         <h2 id="schedule-h" className="group-label">

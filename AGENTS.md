@@ -72,6 +72,8 @@ what someone would be stuck without, and first try a better label.
 - Always say, in few words: what is permanently deleted, who will see or lose something, what costs money, what
   isn't saved, and what the person must do next.
 - One short sentence, two at most: 16 words in a sentence, 22 in a text. An error: what happened, what to do.
+- Two sentences at most for a whole sheet or dialog, not for each text.
+- No names of AI companies or services, except agents people connect themselves (Claude, ChatGPT).
 - What can't be undone: the title is "Permanently delete {what}?" and the body says only what else is lost. What can
   be restored: "Move to trash".
 - One thing has one name and one text on the web, Android and the server: the

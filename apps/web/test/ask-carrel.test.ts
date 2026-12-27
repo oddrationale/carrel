@@ -74,13 +74,12 @@ test('Settings turns it on and off, only for whoever runs a server that has it',
 }) => {
   const page = await open('/settings', onTestFinished, { on: false });
   const ai = page.getByRole('region', { name: 'AI' });
-  await ai.getByText('LangSmith and Anthropic receive your question').waitFor();
+  await ai.getByText('Uses a paid AI service that sees your questions and library.').waitFor();
   await ai.getByRole('radio', { name: 'Read only' }).click();
   await expect.poll(() => fake.agent.on).toBe(true);
   await expect
     .poll(() => ai.getByRole('radio', { name: 'Read only' }).getAttribute('aria-checked'))
     .toBe('true');
-  await ai.getByText('It asks before deleting or sharing.').waitFor();
   await ai.getByRole('radio', { name: 'Full access' }).click();
   await expect.poll(() => fake.agent).toMatchObject({ on: true, scope: 'write' });
   await page.reload();
@@ -208,8 +207,8 @@ test('what goes wrong is said in one line, and Try again asks once more', async 
   await again.click();
   await expect.poll(() => fake.chat?.run?.open.size).toBe(1);
   // From the agent.
-  fake.fail('agent_limit', 'The spending limit is reached.');
-  await alert.getByText('The spending limit is reached.').waitFor();
+  fake.fail('agent_limit', 'The AI spending limit is reached.');
+  await alert.getByText('The AI spending limit is reached.').waitFor();
   // Nobody answers at all.
   fake.down = true;
   await again.click();

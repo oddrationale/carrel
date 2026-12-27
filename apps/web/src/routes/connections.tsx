@@ -6,7 +6,7 @@ import {
   connectedBy,
   connectHint,
   detailsLabel,
-  scopeDetail,
+  FULL_ACCESS,
   scopeLabel,
   type AccessToken,
   type CreateAccessTokenResponse,
@@ -19,7 +19,6 @@ import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, Spinner } from '../components/ui';
 import { ago, plural } from '../lib/format';
-import { useRunsServer } from '../lib/me';
 
 const NBSP = ' ';
 
@@ -208,8 +207,6 @@ export function ScopeChoice({
   value: TokenScope;
   onChange: (s: TokenScope) => void;
 }) {
-  // (While it isn't known, say it: too much is better than too little here.)
-  const runsServer = useRunsServer() !== false;
   return (
     <fieldset className="flex flex-col gap-1">
       <legend className="mb-1 text-caption text-text-muted">What it can do</legend>
@@ -224,9 +221,9 @@ export function ScopeChoice({
           />
           <span>
             <span className="block text-body">{scopeLabel(s)}</span>
-            <span className="block text-caption whitespace-pre-line text-text-muted">
-              {scopeDetail(s, runsServer)}
-            </span>
+            {s === 'write' && (
+              <span className="block text-caption text-text-muted">{FULL_ACCESS}</span>
+            )}
           </span>
         </label>
       ))}

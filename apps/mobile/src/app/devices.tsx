@@ -68,15 +68,10 @@ export default function DevicesScreen() {
     const { data, error } = await people.refetch();
     if (error) return snack.show(messageOf(error));
     const words = passwordsOffWords(data?.people ?? []);
-    confirm(
-      words.title,
-      [words.text, words.warning].filter(Boolean).join('\n\n'),
-      ['Cancel', words.button],
-      async () => {
-        await client.turnPasswords(false, words.leaveOut);
-        return 'Passwords turned off.';
-      },
-    );
+    confirm(words.title, words.text, ['Cancel', words.button], async () => {
+      await client.turnPasswords(false, words.leaveOut);
+      return 'Passwords turned off.';
+    });
   };
   const passwordsOn = () =>
     run(async () => {
@@ -231,7 +226,7 @@ function AnotherDevice({ host }: { host: string }) {
           <>
             <Code label="the code">{code}</Code>
             <Text variant="caption" muted>
-              Expires in 15 minutes. Don’t share this code.
+              Don’t share this code.
             </Text>
           </>
         ) : null}
@@ -558,7 +553,7 @@ function PasswordSheet({
           textContentType="newPassword"
           returnKeyType="done"
           onSubmitEditing={() => void save()}
-          hint="At least 10 characters. Signs out other devices."
+          hint="Signs out other devices."
           error={err.next}
         />
       </View>

@@ -99,7 +99,7 @@ export function MergeSheet({
         </Text>
       ) : words && lines ? (
         <View className="gap-4 px-6">
-          <Side book={into} files={lines.slice(0, into.editions.length)} what={words.into} />
+          <Side book={into} files={lines.slice(0, into.editions.length)} />
           <Side book={from} files={lines.slice(into.editions.length)} what={words.from} />
           <View accessibilityRole="radiogroup" className="-mx-6">
             <Text className="px-6">The second book is:</Text>
@@ -153,7 +153,7 @@ export function MergeSheet({
   );
 }
 
-function Side({ book, files, what }: { book: BookDetail; files: string[]; what: string }) {
+function Side({ book, files, what }: { book: BookDetail; files: string[]; what?: string }) {
   const cover = useCoverSource();
   return (
     <View className="flex-row gap-4">
@@ -176,7 +176,7 @@ function Side({ book, files, what }: { book: BookDetail; files: string[]; what: 
             {line}
           </Text>
         ))}
-        <Text className="pt-1">{what}</Text>
+        {what ? <Text className="pt-1">{what}</Text> : null}
       </View>
     </View>
   );

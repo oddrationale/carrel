@@ -291,8 +291,8 @@ function CheckEmail({
     >
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
         <EmailCodeField value={code} onChange={setCode} error={error} />
-        <p className="text-caption text-text-muted" role="status">
-          {note ?? 'No email? Check your spam folder.'}
+        <p className={note ? 'text-caption text-text-muted' : 'sr-only'} role="status">
+          {note}
         </p>
         <button type="submit" className="btn btn-primary btn-block mt-1" disabled={!!busy}>
           {busy === 'code' ? 'Signing in…' : 'Sign in'}
@@ -432,7 +432,7 @@ export function CodePage() {
               id="new-password-note"
               className={errors.password ? 'err' : 'text-caption text-text-muted'}
             >
-              {errors.password ?? 'At least 10 characters. Signs out other devices.'}
+              {errors.password ?? 'Signs out other devices.'}
             </p>
           </div>
         )}

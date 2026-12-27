@@ -1,13 +1,15 @@
 import {
   aboutLine,
   ApiError,
+  ASK_WORDS,
   otherTimeZone,
   REPORT_WORDS,
   REPORTS_SINCE,
+  scopeLabel,
   timeZoneLabel,
   type PeopleResponse,
 } from '@carrel/client';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { router, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -17,6 +19,7 @@ import {
   useAccessTokens,
   useDevices,
   useLibraryHome,
+  useOwnAgent,
   usePeople,
   useRunsServer,
   useServerStatus,
@@ -45,6 +48,11 @@ const APPEARANCE: { value: ThemePreference; label: string; detail?: string }[] =
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
+];
+const ASK: { value: 'off' | 'read' | 'write'; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'read', label: scopeLabel('read') },
+  { value: 'write', label: scopeLabel('write') },
 ];
 const NEW_CARDS = [10, 20, 30] as const;
 
@@ -76,8 +84,21 @@ export default function SettingsScreen() {
   const trashCount = useLibraryHome().data?.trashCount;
   const tokens = useAccessTokens();
   const devices = useDevices();
+  const ask = useOwnAgent().data;
+  const asks = ask?.on ? (ask.scope ?? 'read') : 'off';
+  const setAsk = useMutation({
+    mutationFn: client.setOwnAgent,
+    onError: (e) => snack.show(e.message),
+    // (When it fails, it can be off now.)
+    onSettled: () =>
+      Promise.all(
+        ['own-agent', 'connections'].map((k) =>
+          qc.invalidateQueries({ queryKey: [queryKeyOf(session), k] }),
+        ),
+      ),
+  });
   const snack = useSnackbar();
-  const [sheet, setSheet] = useState<null | 'appearance' | 'newCards' | 'server'>(null);
+  const [sheet, setSheet] = useState<null | 'appearance' | 'ask' | 'newCards' | 'server'>(null);
   const [address, setAddress] = useState('');
   const [addressErr, setAddressErr] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
@@ -266,6 +287,21 @@ export default function SettingsScreen() {
         <GroupLabel>Agents</GroupLabel>
         {link('Connections', '/connections', connectionsCaption)}
 
+        {ask?.available ? (
+          <>
+            <GroupLabel>AI</GroupLabel>
+            <ListRow
+              title="Ask Carrel"
+              value={
+                ASK.find((a) => a.value === (setAsk.isPending ? setAsk.variables : asks))?.label
+              }
+              chevron
+              disabled={setAsk.isPending}
+              onPress={() => setSheet('ask')}
+            />
+          </>
+        ) : null}
+
         <GroupLabel>App</GroupLabel>
         <ListRow
           title="Appearance"
@@ -298,6 +334,15 @@ export default function SettingsScreen() {
         options={APPEARANCE}
         value={preference}
         onChange={pickAppearance}
+      />
+      <ChoiceSheet
+        visible={sheet === 'ask'}
+        onClose={() => setSheet(null)}
+        title="Ask Carrel"
+        note={`${ASK_WORDS.about}\n${ASK_WORDS.full}`}
+        options={ASK}
+        value={asks}
+        onChange={(to) => to !== asks && setAsk.mutate(to)}
       />
       <ChoiceSheet
         visible={sheet === 'newCards'}

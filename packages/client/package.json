@@ -19,6 +19,16 @@
       "types": "./dist/study-here.d.ts",
       "import": "./dist/study-here.js",
       "default": "./dist/study-here.js"
+    },
+    "./chat": {
+      "types": "./dist/chat.d.ts",
+      "import": "./dist/chat.js",
+      "default": "./dist/chat.js"
+    },
+    "./no-langsmith": {
+      "types": "./dist/no-langsmith.d.ts",
+      "import": "./dist/no-langsmith.js",
+      "default": "./dist/no-langsmith.js"
     }
   },
   "scripts": {
@@ -28,11 +38,18 @@
     "test": "vp test run"
   },
   "dependencies": {
-    "@carrel/shared": "workspace:*"
+    "@carrel/shared": "workspace:*",
+    "@langchain/core": "^1.5.4",
+    "@langchain/react": "^2.1.1"
   },
   "devDependencies": {
+    "@types/react": "^19.3.4",
+    "react": "19.3.0",
     "typescript": "^5.9",
     "vite-plus": "catalog:",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.3.0"
   }
 }

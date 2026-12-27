@@ -166,7 +166,7 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
         needs.link &&
         (await checkLink(app, linkKey, needs.link, linkResource(pattern, c.req.path)));
       if (!who)
-        throw new HttpError(401, 'bad_link', 'This link is invalid or expired. Get a new one.');
+        throw new HttpError(401, 'bad_link', 'This link doesn’t work any more. Get a new one.');
       if (who.token) {
         c.set('accessToken', who.token);
         return go(who.user, { kind: 'token', id: who.token.tokenId });
@@ -189,7 +189,7 @@ export function authMiddleware(app: AppCtx, inUse: RecentAddresses): MiddlewareH
       const who = await checkAccessToken(app, token);
       if (!who) {
         if (!badTokens.hit(callerKey(app, c)))
-          throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 1 minute and try again.');
+          throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 1 minute.');
         throw unauthorized('This access token is invalid or revoked.');
       }
       checkToken(needs, who);
@@ -226,7 +226,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
   const tryCode = (c: Context) => {
     const key = callerKey(app, c);
     if (!wrongCodes.hit(key))
-      throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 1 minute and try again.');
+      throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 1 minute.');
     return { right: () => wrongCodes.undo(key) };
   };
   const cookie = (c: Context, name: string, value: string, path: string) =>
@@ -305,11 +305,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       if (!(await setupNeeded())) throw alreadySetUp();
       const body = c.req.valid('json');
       if (!sameCode(body.code, app.setupCode))
-        throw new HttpError(
-          400,
-          'bad_setup_code',
-          'Wrong setup code. Find it in the server’s log. To get a new one, restart the server.',
-        );
+        throw new HttpError(400, 'bad_setup_code', 'Wrong setup code. Find it in the server log.');
       tried.right();
       const hash = await hashPassword(body.password);
       let user: AuthUser | undefined;
@@ -383,7 +379,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       // A family may all have the same network address. A signed browser cookie
       // gives the owner's returning browser its own limit, still five tries a minute.
       if (!loginLimiter.hit(browser && u.role === 'owner' ? `browser:${browser}` : place)) {
-        throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 1 minute and try again.');
+        throw new HttpError(429, 'rate_limited', 'Too many tries. Wait 1 minute.');
       }
       // The same for an email without an account, so the answer doesn't tell which ones have one.
       const counter = browser
@@ -395,7 +391,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
         throw new HttpError(
           429,
           'too_many_failures',
-          'Too many failed sign-ins. Wait 15 minutes, or use a browser where you signed in before.',
+          'Too many tries. Wait 15 minutes, or use a browser where you signed in before.',
         );
       }
       const ok = u
@@ -548,11 +544,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       const session = c.get('sessionId');
       await needPasswords(app);
       if (!wrongPasswords.hit(session))
-        throw new HttpError(
-          429,
-          'too_many_failures',
-          'Too many wrong passwords. Wait 15 minutes and try again.',
-        );
+        throw new HttpError(429, 'too_many_failures', 'Too many tries. Wait 15 minutes.');
       await changePassword(ctxOf(c), session, c.req.valid('json'));
       wrongPasswords.undo(session);
       log.info('password changed', { address: clientAddress(c, app.config.trustedProxies) });

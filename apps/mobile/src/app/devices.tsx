@@ -113,14 +113,9 @@ export default function DevicesScreen() {
               />
             ))}
             {items.length > 1 ? (
-              <>
-                <Text variant="caption" muted className="px-4 pt-2">
-                  Devices are signed out after 90 days without use.
-                </Text>
-                <View className="flex-row px-4 pt-3">
-                  <Button label="Sign out others" size="sm" onPress={() => setLeaving(true)} />
-                </View>
-              </>
+              <View className="flex-row px-4 pt-3">
+                <Button label="Sign out others" size="sm" onPress={() => setLeaving(true)} />
+              </View>
             ) : null}
 
             {session ? <AnotherDevice host={displayHost(session.serverUrl)} /> : null}
@@ -131,7 +126,7 @@ export default function DevicesScreen() {
 
             {settings ? <GroupLabel>Password</GroupLabel> : null}
             {settings?.passwords ? (
-              <Note text="Signs out your other devices.">
+              <Note>
                 <Button label="Change password" size="sm" onPress={() => setChanging(true)} />
               </Note>
             ) : null}
@@ -165,6 +160,7 @@ export default function DevicesScreen() {
       {settings && emailing ? (
         <EmailSheet
           own={settings.email}
+          confirmed={settings.emailConfirmed}
           change={emailing === 'change'}
           onClose={() => {
             setEmailing(null);
@@ -194,12 +190,14 @@ const messageOf = (e: unknown) =>
   e instanceof Error ? e.message : 'Something went wrong. Try again.';
 
 /** Something to know, and buttons. */
-function Note({ text, children }: { text: string; children?: ReactNode }) {
+function Note({ text, children }: { text?: string; children?: ReactNode }) {
   return (
     <View className="gap-3 px-4 pb-4">
-      <Text variant="caption" muted>
-        {text}
-      </Text>
+      {text ? (
+        <Text variant="caption" muted>
+          {text}
+        </Text>
+      ) : null}
       {children ? <View className="flex-row flex-wrap gap-3">{children}</View> : null}
     </View>
   );
@@ -224,16 +222,16 @@ function AnotherDevice({ host }: { host: string }) {
   };
   return (
     <>
-      <GroupLabel>Sign in another device</GroupLabel>
+      <GroupLabel>Sign in on another device</GroupLabel>
       <View className="gap-3 px-4 pb-4">
         <Text variant="caption" muted>
-          On the other device, open {host}, choose “Use a one-time code” and enter the code.
+          On the other device, open {host}, choose “Use a one-time code” and enter it.
         </Text>
         {code ? (
           <>
             <Code label="the code">{code}</Code>
             <Text variant="caption" muted>
-              Works once, for 15 minutes. Don’t share it.
+              Expires in 15 minutes. Don’t share this code.
             </Text>
           </>
         ) : null}
@@ -271,14 +269,12 @@ function EmailGroup({
       {s.canSend ? (
         <>
           <Text className="px-4 pb-1">{s.email}</Text>
-          <Note
-            text={
-              s.emailConfirmed
-                ? 'Confirmed. You can sign in with a code by email.'
-                : 'Not confirmed. Send a test email to sign in by email.'
-            }
-          >
-            <Button label="Send test email" size="sm" onPress={() => onSend('test')} />
+          <Note text={s.emailConfirmed ? 'Confirmed' : 'Not confirmed'}>
+            <Button
+              label={s.emailConfirmed ? 'Send test email' : 'Confirm email'}
+              size="sm"
+              onPress={() => onSend('test')}
+            />
             <Button label="Change address" size="sm" onPress={() => onSend('change')} />
           </Note>
         </>
@@ -344,11 +340,13 @@ function SignOutSheet({
 /** Sends a code to one's own address as a test, or to a new one, and takes it. */
 function EmailSheet({
   own,
+  confirmed,
   change,
   onClose,
   onConfirmed,
 }: {
   own: string;
+  confirmed: boolean;
   change: boolean;
   onClose: () => void;
   onConfirmed: (done: string) => void;
@@ -385,7 +383,15 @@ function EmailSheet({
     <Sheet
       visible
       onClose={onClose}
-      title={sent ? 'Check your email' : change ? 'Change address' : 'Send test email'}
+      title={
+        sent
+          ? 'Check your email'
+          : change
+            ? 'Change address'
+            : confirmed
+              ? 'Send test email'
+              : 'Confirm email'
+      }
       closeButton={false}
       footer={
         <>
@@ -401,13 +407,11 @@ function EmailSheet({
       }
     >
       <View className="gap-5 px-6">
-        <Text>
-          {sent
-            ? `Enter the code sent to ${sent.to}. It works for 15 minutes.`
-            : change
-              ? 'We’ll send a code to the new address.'
-              : `We’ll send a code to ${own}.`}
-        </Text>
+        {sent || !change ? (
+          <Text>
+            {sent ? `Enter the code sent to ${sent.to}.` : `We’ll send a code to ${own}.`}
+          </Text>
+        ) : null}
         {sent ? (
           <TextField
             key="code"
@@ -554,7 +558,7 @@ function PasswordSheet({
           textContentType="newPassword"
           returnKeyType="done"
           onSubmitEditing={() => void save()}
-          hint="At least 10 characters."
+          hint="At least 10 characters. Signs out other devices."
           error={err.next}
         />
       </View>

@@ -21,17 +21,15 @@ export function HelpedNote() {
   return (
     <aside
       className="tonal-card mb-6 flex items-start gap-3 py-3 pr-1 pl-4"
-      aria-label="A sign-in link was made for your account"
+      aria-label="Sign-in link"
       data-testid="helped-note"
     >
       <KeyRound size={22} strokeWidth={1.75} className="mt-0.5 flex-none" aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="text-body">
-          Your admin made a sign-in link for your account {ago(me.data.helpedAt)}.
+          Your admin created a sign-in link for your account {ago(me.data.helpedAt)}.
         </p>
-        <p className="mt-1 text-caption">
-          If you didn’t ask for it, tell your admin and check your devices.
-        </p>
+        <p className="mt-1 text-caption">Didn’t ask for it? Tell your admin.</p>
         <Link to="/settings/devices" className="btn btn-sm btn-text -ml-3">
           Check devices
         </Link>

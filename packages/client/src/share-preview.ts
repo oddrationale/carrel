@@ -58,8 +58,8 @@ export async function lookAtSharing(
 export class ChangedSince extends Error {}
 export const changedSince = (e: unknown) =>
   e instanceof ChangedSince || (wasRefused(e) && e.code === 'changed');
-export const CHANGED_SINCE = 'This changed while it was open, so sharing stopped. Check it again.';
-export const LOOK_AGAIN = 'This changed while it was open. Check it again.';
+export const CHANGED_SINCE = 'This has changed, so sharing stopped. Check it again.';
+export const LOOK_AGAIN = 'This has changed. Check it again.';
 
 /**
  * Whether two readings say the same of a book. Its fingerprint is another one when anything changed, also what the
@@ -144,7 +144,4 @@ export async function changeWhoSees(
 
 /** The refusal to take the only file that others can open out of a shared book. */
 export const isLastShared = (e: unknown) => wasRefused(e) && e.code === 'last_shared';
-export const LAST_SHARED =
-  'This is the only file others can open in this book. To hide it, stop sharing the book.';
-export const LAST_SHARED_LEAVES =
-  'This is the only file others can open in this book. To move it, stop sharing the book first.';
+export const LAST_SHARED = 'This is the only file others can open. Stop sharing the book first.';

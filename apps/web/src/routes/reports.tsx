@@ -101,7 +101,7 @@ export function ReportsPage() {
       <Dialog
         open={!!deleting}
         onClose={() => setDeleting(null)}
-        title="Delete this report?"
+        title={`Permanently delete this report${deleting?.screenshot ? ' and its screenshot' : ''}?`}
         footer={
           <>
             <span className="flex-1" />
@@ -123,13 +123,7 @@ export function ReportsPage() {
             </button>
           </>
         }
-      >
-        <p className="text-body">
-          {deleting?.screenshot
-            ? 'The report and its screenshot are permanently deleted.'
-            : 'The report is permanently deleted.'}
-        </p>
-      </Dialog>
+      />
     </div>
   );
 }

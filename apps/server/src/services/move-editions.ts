@@ -336,10 +336,7 @@ export async function separateEdition(
     if (!book || (await changeEdition(now, editionId)).book_id !== book_id)
       throw conflict('This file was just moved. Try again.', 'moved');
     if (await isOnlyEdition(now, editionId))
-      throw conflict(
-        'This book has no other ebook or audiobook, so you can’t move this one to a new book.',
-        'last_edition',
-      );
+      throw conflict('You can’t move a book’s only ebook or audiobook.', 'last_edition');
     await assertStaysOpenToOthers(now, editionId);
     await assertNoActiveJob(now, book_id);
     await check?.(now);

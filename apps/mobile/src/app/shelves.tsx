@@ -78,7 +78,7 @@ export default function ShelvesScreen() {
               title={item.name}
               caption={[
                 plural(item.bookCount, 'book'),
-                item.madeBy && `Made by ${item.madeBy.name}`,
+                item.madeBy && `Created by ${item.madeBy.name}`,
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -95,11 +95,6 @@ export default function ShelvesScreen() {
             <View className="gap-1 px-4 pt-6">
               <Text variant="heading">
                 {whose === 'shared' ? 'No shared shelves yet' : 'No shelves yet'}
-              </Text>
-              <Text muted>
-                {whose === 'shared'
-                  ? 'Everyone can see a shared shelf and add shared books.'
-                  : 'Only you can see your shelves.'}
               </Text>
               <View className="pt-3">
                 <Button

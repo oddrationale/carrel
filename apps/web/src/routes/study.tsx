@@ -58,7 +58,7 @@ export function StudyPage() {
               <h2 className="text-title">No cards due</h2>
               {s.soon && (
                 <p className="mt-1 text-caption text-text-muted">
-                  {`Next: ${plural(s.soon.count, `${s.soon.bookTitle} card`)} in ${s.soon.inLabel}.`}
+                  {`${plural(s.soon.count, 'card')} due in ${s.soon.inLabel} · ${s.soon.bookTitle}`}
                 </p>
               )}
             </section>
@@ -66,7 +66,7 @@ export function StudyPage() {
             <section className="tonal-card p-6" data-testid="study-summary">
               <h2 className="text-title">No flashcards yet</h2>
               <p className="mt-1 max-w-[60ch] text-caption text-text-muted">
-                To add one, open a book and select Flashcards.
+                Open a book and select Flashcards.
               </p>
               <Link to="/" search={{}} className="btn btn-primary mt-5">
                 Go to Library

@@ -74,13 +74,13 @@ test('Settings turns it on and off, only for whoever runs a server that has it',
 }) => {
   const page = await open('/settings', onTestFinished, { on: false });
   const ai = page.getByRole('region', { name: 'AI' });
-  await ai.getByText('LangSmith and Anthropic get what you ask').waitFor();
+  await ai.getByText('LangSmith and Anthropic receive your question').waitFor();
   await ai.getByRole('radio', { name: 'Read only' }).click();
   await expect.poll(() => fake.agent.on).toBe(true);
   await expect
     .poll(() => ai.getByRole('radio', { name: 'Read only' }).getAttribute('aria-checked'))
     .toBe('true');
-  await ai.getByText('It asks you before it deletes or shares.').waitFor();
+  await ai.getByText('It asks before deleting or sharing.').waitFor();
   await ai.getByRole('radio', { name: 'Full access' }).click();
   await expect.poll(() => fake.agent).toMatchObject({ on: true, scope: 'write' });
   await page.reload();
@@ -213,7 +213,7 @@ test('what goes wrong is said in one line, and Try again asks once more', async 
   // Nobody answers at all.
   fake.down = true;
   await again.click();
-  await alert.getByText('Can’t reach the server. Check your connection and try again.').waitFor();
+  await alert.getByText('Can’t reach the server. Check your connection.').waitFor();
   fake.down = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect.poll(() => fake.chat.run!.open.size).toBe(1);
@@ -325,8 +325,7 @@ test('chats are listed, opened, and deleted after a question', async ({ onTestFi
 
   await page.getByRole('button', { name: 'Chats' }).click();
   await page.getByRole('button', { name: 'Delete “First question”' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Delete this chat?' });
-  await dialog.getByText('“First question” is permanently deleted.').waitFor();
+  const dialog = page.getByRole('dialog', { name: 'Permanently delete chat “First question”?' });
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   expect(fake.chats.size).toBe(2);
   await page.getByRole('button', { name: 'Delete “First question”' }).click();
@@ -360,8 +359,11 @@ test('on a narrow window it is a page, and from a book it starts with the book',
 });
 
 const WORDS = '“A Made-up Voyage” leaves your library.\nYou can restore it for 30 days.';
-const yes = (page: Page) => messages(page).getByRole('button', { name: 'Yes' });
-const no = (page: Page) => messages(page).getByRole('button', { name: 'No' });
+const yes = (page: Page) =>
+  messages(page).getByRole('button', {
+    name: /^(Delete|Move to trash|Restore|Share|Stop sharing|Move|Continue)$/,
+  });
+const no = (page: Page) => messages(page).getByRole('button', { name: 'Cancel' });
 
 test('Carrel’s question has Yes and No, also after a reload, and the answer goes on', async ({
   onTestFinished,
@@ -375,6 +377,7 @@ test('Carrel’s question has Yes and No, also after a reload, and the answer go
   await page.reload();
   await yes(page).waitFor();
   expect(await messages(page).getByRole('alert').innerText()).toBe(WORDS);
+  expect(await yes(page).innerText()).toBe('Move to trash');
   expect(await yes(page).getAttribute('aria-describedby')).toBe('agree_0');
   expect(await messages(page).innerText()).not.toContain('move_to_trash');
 
@@ -411,6 +414,7 @@ test('two questions come one after the other', async ({ onTestFinished }) => {
   fake.stopped();
   await expect.poll(words).toEqual(['The second one goes.']);
   // (This one brings something back.)
+  expect(await yes(page).innerText()).toBe('Restore');
   expect(await red()).toBe(false);
   await no(page).click();
   await expect.poll(() => asked().length).toBe(3);

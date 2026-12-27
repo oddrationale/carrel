@@ -60,9 +60,8 @@ export async function makeEmailCode(
   return made;
 }
 
-const over = () =>
-  badRequest('This code is used, expired or was tried too often. Get a new one.', 'code_over');
-const wrong = () => badRequest('Wrong code. Check it and try again.', 'wrong_code');
+const over = () => badRequest('Code no longer valid. Request a new one.', 'code_over');
+const wrong = () => badRequest('Wrong code. Try again.', 'wrong_code');
 
 /**
  * Try a 6-digit code. Counted before it's compared, so many tries at once don't get more of them. The count is

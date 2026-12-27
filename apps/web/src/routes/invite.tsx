@@ -77,7 +77,7 @@ export function InvitePage() {
 
   if (draft) return <Accept draft={draft} onDraft={keep} onUseless={refused} />;
   return (
-    <AuthFrame title="You’re invited to Carrel" sub="Your ebooks and audiobooks, on any device.">
+    <AuthFrame title="You’re invited to Carrel">
       <form className="flex flex-col gap-5" onSubmit={look} noValidate>
         {!(fromLink && !error) && (
           <div className="field">
@@ -260,7 +260,7 @@ function Accept({
         >
           <EmailCodeField value={digits} onChange={setDigits} error={errors.digits} />
           <p className="text-caption text-text-muted" role="status">
-            {note ?? 'The code works for 15 minutes. If it doesn’t arrive, check your spam folder.'}
+            {note ?? 'No email? Check your spam folder.'}
           </p>
           {errors.form && <FormError>{errors.form}</FormError>}
           <button type="submit" className="btn btn-primary btn-block" disabled={!!busy}>
@@ -327,11 +327,13 @@ function Accept({
             // (Without email from this server, only the address in the invitation works.)
             readOnly={!details.canSend && details.emailNeedsNoCode}
             aria-invalid={!!errors.email}
-            aria-describedby="email-note"
+            aria-describedby={errors.email ? 'email-err' : undefined}
           />
-          <p id="email-note" className={errors.email ? 'err' : 'text-caption text-text-muted'}>
-            {errors.email ?? 'You use this address to sign in.'}
-          </p>
+          {errors.email && (
+            <p className="err" id="email-err">
+              {errors.email}
+            </p>
+          )}
         </div>
         {details.password && (
           <div className="field">
@@ -356,14 +358,13 @@ function Accept({
         )}
         <div className="rounded-[12px] bg-surface-2 px-4 py-3 text-caption" data-testid="who-sees">
           <p>
-            Other people can’t see your books or notes until you share them. The admin of this
-            server can access all files and backups, including yours.
+            Others can’t see your books or notes until you share them. The admin can access all
+            files.
           </p>
         </div>
         {noWay && (
           <FormError>
-            This server can’t send email now, so it can’t confirm your address. Ask for an
-            invitation with your address in it.
+            This server can’t send email. Ask your admin for an invitation with your address.
           </FormError>
         )}
         {errors.form && <FormError>{errors.form}</FormError>}
@@ -386,43 +387,39 @@ export function WelcomePage() {
         {isIOS && !isStandalone ? (
           <>
             <section className="flex flex-col gap-3">
-              <h2 className="text-heading">Add Carrel to your home screen</h2>
+              <h2 className="text-heading">Add to Home Screen</h2>
 
               <InstallSteps />
             </section>
             <section className="flex flex-col gap-3">
               <h2 className="text-heading">Sign in</h2>
-              <p className="text-body">
-                Create a code here and copy it. Open Carrel from the new icon, choose “Use a
-                one-time code” and paste it.
-              </p>
               <DeviceCode />
+              <p className="text-body">
+                Open Carrel from the new icon. Choose “Use a one-time code” and paste the code.
+              </p>
             </section>
           </>
         ) : android ? (
           <>
             <section className="flex flex-col items-start gap-3">
               <h2 className="text-heading">Get the Android app</h2>
-              <p className="text-body">
-                On the download page, open Assets and tap the file that ends in .apk. Then open the
-                file from your Downloads.
-              </p>
               <a className="btn btn-sm" href={APP} target="_blank" rel="noreferrer">
                 <ExternalLink size={18} /> Download page
               </a>
-              <p className="text-body">
-                If Android blocks the install, tap Settings, turn on Allow from this source, then go
-                back and tap Install.
-              </p>
+              <ol className="flex list-decimal flex-col gap-3 pl-5 text-body">
+                <li>Under Assets, tap the file that ends in .apk.</li>
+                <li>Open the downloaded file.</li>
+                <li>If asked, turn on Allow from this source, then go back.</li>
+                <li>Tap Install.</li>
+              </ol>
             </section>
             <section className="flex flex-col gap-3">
               <h2 className="text-heading">Sign in</h2>
-              <p className="text-body">Open the app and enter this server address.</p>
+              <ol className="flex list-decimal flex-col gap-3 pl-5 text-body">
+                <li>Open the app and enter the server address.</li>
+                <li>Choose “Use a one-time code” and enter the code.</li>
+              </ol>
               <Address />
-              <p className="text-body">
-                Tap Continue. Create a code here. In the app, choose “Use a one-time code” and enter
-                it.
-              </p>
               <DeviceCode />
             </section>
           </>
@@ -437,15 +434,12 @@ export function WelcomePage() {
               .
             </p>
             <Address />
-            <p className="text-body">
-              To sign in, choose “Use a one-time code” and enter a code from here.
-            </p>
             <DeviceCode />
+            <p className="text-body">
+              To sign in, choose “Use a one-time code” and enter the code.
+            </p>
           </section>
         )}
-        <p className="text-caption text-text-muted">
-          You can do this later in Settings → Devices and password.
-        </p>
         <Link to="/" search={{}} className="btn btn-primary btn-block">
           Open library
         </Link>

@@ -50,7 +50,7 @@ export const overHttp: Wire<Blob> = {
           new ApiError(
             x.status,
             code ?? `http_${x.status}`,
-            message ?? (x.status === 413 ? 'This file is too large for this server.' : ''),
+            message ?? (x.status === 413 ? 'This file is too large.' : ''),
           ),
         );
       };

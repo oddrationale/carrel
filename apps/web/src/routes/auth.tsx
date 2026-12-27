@@ -284,15 +284,15 @@ function CheckEmail({
       title="Check your email"
       sub={
         <>
-          If <span className="break-words text-text">{pending.email}</span> has an account, we sent
-          a code to it.
+          If there’s an account for <span className="break-words text-text">{pending.email}</span>,
+          we sent a code.
         </>
       }
     >
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
         <EmailCodeField value={code} onChange={setCode} error={error} />
         <p className="text-caption text-text-muted" role="status">
-          {note ?? 'The code works for 15 minutes. If it doesn’t arrive, check your spam folder.'}
+          {note ?? 'No email? Check your spam folder.'}
         </p>
         <button type="submit" className="btn btn-primary btn-block mt-1" disabled={!!busy}>
           {busy === 'code' ? 'Signing in…' : 'Sign in'}
@@ -393,8 +393,8 @@ export function CodePage() {
       title={fromLink ? 'Sign in to Carrel' : 'Use a one-time code'}
       sub={
         fromLink
-          ? 'This code works once. To use it in the app instead, choose “Use a one-time code” there.'
-          : 'Create a code on a device where you’re signed in, or ask your admin for one.'
+          ? undefined
+          : 'On a signed-in device, open Settings → Devices and password. Or ask your admin.'
       }
     >
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
@@ -432,7 +432,7 @@ export function CodePage() {
               id="new-password-note"
               className={errors.password ? 'err' : 'text-caption text-text-muted'}
             >
-              {errors.password ?? 'At least 10 characters. Signs out your other devices.'}
+              {errors.password ?? 'At least 10 characters. Signs out other devices.'}
             </p>
           </div>
         )}
@@ -521,7 +521,7 @@ export function SetupPage() {
   );
 
   return (
-    <AuthFrame title="Set up Carrel" sub="Create the admin account for this server.">
+    <AuthFrame title="Set up Carrel" sub="Create the admin account.">
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
         {field(
           'code',
@@ -535,7 +535,7 @@ export function SetupPage() {
             aria-describedby={errors.code ? 'code-err' : 'code-hint'}
             autoFocus
           />,
-          'You can find it in the server log.',
+          'It’s in the server log.',
         )}
         {field(
           'name',

@@ -130,7 +130,9 @@ function DeleteChat({
     <Dialog
       open
       onClose={onClose}
-      title="Delete this chat?"
+      title={
+        chat.title ? `Permanently delete chat “${chat.title}”?` : 'Permanently delete this chat?'
+      }
       width={440}
       footer={
         <>
@@ -148,9 +150,8 @@ function DeleteChat({
         </>
       }
     >
-      <p className="break-words">“{chat.title || 'Chat'}” is permanently deleted.</p>
       {del.isError && (
-        <p className="mt-3 text-danger" role="alert">
+        <p className="text-danger" role="alert">
           {errorMessage(del.error)}
         </p>
       )}
@@ -243,7 +244,7 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
                   aria-describedby={question.key}
                   onClick={() => reply(question, 'decline')}
                 >
-                  No
+                  Cancel
                 </button>
                 <button
                   type="button"
@@ -251,7 +252,7 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
                   aria-describedby={question.key}
                   onClick={() => reply(question, 'accept')}
                 >
-                  Yes
+                  {question.action}
                 </button>
               </div>
             </div>

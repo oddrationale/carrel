@@ -109,7 +109,7 @@ describe('the owner’s files on a shared book', () => {
     // Neither a file that only they see, nor one that someone else added, stands in for it.
     const theirs = await addTo(asOther, library.book, 'c.epub', 'Pip’s copy');
     await shareEdition(other.ctx, theirs, true);
-    await refused(hide(library.audiobook), /^409 .*only file that others can open/);
+    await refused(hide(library.audiobook), /^409 .*only file others can open/);
     await refused(asOwner('DELETE', `/editions/${library.audiobook}`), /^409 .*only file/);
     await refused(asOwner('POST', `/editions/${library.audiobook}/separate`), /^409 .*only file/);
     expect(await files(asOther)).toContain(library.audiobook);
@@ -122,14 +122,14 @@ describe('the owner’s files on a shared book', () => {
   it('don’t take something under Study for the book', async () => {
     await ctx.sql`update editions set extent = 'companion' where id = ${library.extra}::uuid`;
     await hide(library.ebook);
-    await refused(hide(library.audiobook), /^409 .*only file that others can open/);
+    await refused(hide(library.audiobook), /^409 .*only file others can open/);
   });
 
   it('can’t be shared while all of them are hidden', async () => {
     await stopSharingBook(owner.ctx, library.book);
     await ctx.sql`update editions set hidden_at = now() where book_id = ${library.book}::uuid`;
     await expect(shareBook(owner.ctx, library.book)).rejects.toThrow(
-      'The files others can open are hidden',
+      'Its ebooks and audiobooks are hidden',
     );
     await ctx.sql`update editions set hidden_at = null where id = ${library.ebook}::uuid`;
     await shareBook(owner.ctx, library.book);
@@ -266,7 +266,9 @@ describe('what others have of a shared book', () => {
     // Nor can a book with nothing to open become shared.
     await stopSharingBook(owner.ctx, library.other);
     await ctx.sql`update editions set format = 'other' where id = ${original!}::uuid`;
-    await expect(shareBook(owner.ctx, library.other)).rejects.toThrow('can’t open its files');
+    await expect(shareBook(owner.ctx, library.other)).rejects.toThrow(
+      'Add an EPUB, PDF or audiobook',
+    );
     await ctx.sql`delete from editions where book_id = ${library.other}::uuid`;
     await expect(shareBook(owner.ctx, library.other)).rejects.toThrow('no files');
   });

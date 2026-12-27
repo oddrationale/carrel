@@ -209,7 +209,7 @@ function RemoveCopyDialog({
   return (
     <RemoveEditionDialog
       editionId={editionId}
-      title="Delete this copy?"
+      title="Permanently delete this copy?"
       unavailable={
         gone
           ? 'This copy is no longer in this book.'

@@ -44,7 +44,7 @@ import {
   useSeriesList,
   useShelfLists,
 } from '@/api/library';
-import { useQueryKey } from '@/api/queries';
+import { useQueryKey, useUpdateServer } from '@/api/queries';
 import { renewLibrary } from '@/api/renew';
 import { AskButton } from '@/components/AskButton';
 import { FilterChips, FilterSheet, NoneMatch } from '@/components/BookFilters';
@@ -73,6 +73,7 @@ import { Segmented } from '@/components/Segmented';
 import { addBooksTo, ShelfMenu, ShelfSeenBy } from '@/components/ShelfMenu';
 import { Text } from '@/components/Text';
 import { useLibraryView, useOffline, useViewKeeper } from '@/offline/hooks';
+import { plural } from '@/lib/format';
 import { hasPlaces, isTop, type Left } from '@/offline/library-view';
 import { useSession } from '@/session/SessionProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -115,13 +116,11 @@ function OnlyThePhone({
       <SectionHeader title="Downloads" />
       <PhoneBooks />
       <View className="gap-3 px-4 pt-5">
-        <Text variant="caption" muted>
-          {ended
-            ? 'Sign in again to see your whole library.'
-            : looking
-              ? 'Loading your library…'
-              : 'Offline. Only downloaded books are shown.'}
-        </Text>
+        {ended ? null : (
+          <Text variant="caption" muted>
+            {looking ? 'Loading your library…' : 'Offline.'}
+          </Text>
+        )}
         {ended ? (
           <Button label="Sign in again" onPress={() => router.push('/sign-in')} />
         ) : (
@@ -136,11 +135,7 @@ function EmptyLibrary({ trash }: { trash: number | undefined }) {
   return (
     <View className="gap-1 px-4 pt-8">
       <Text variant="heading">Your library is empty</Text>
-      <Text muted>
-        {trash
-          ? `${trash === 1 ? '1 book is' : `${trash} books are`} in the trash.`
-          : 'Upload EPUBs, PDFs or audiobooks.'}
-      </Text>
+      {trash ? <Text muted>{plural(trash, 'book')} in the trash.</Text> : null}
       <View className="pt-3">
         {trash ? (
           <Button label="Open trash" onPress={() => router.push('/trash')} />
@@ -216,6 +211,7 @@ export default function LibraryScreen() {
 /** `phone.view` says where in it one is, or, where books are chosen for a shelf, the view beside it. */
 export function Library() {
   const insets = useSafeAreaInsets();
+  const updateServer = useUpdateServer();
   const { client, session, phone } = useSession();
   const qc = useQueryClient();
   const key = useQueryKey();
@@ -418,9 +414,7 @@ export function Library() {
       >
         {target ? null : (
           <>
-            {onPhone ? (
-              <Chip label="On this phone" onPress={() => router.push('/downloads')} />
-            ) : null}
+            {onPhone ? <Chip label="Downloads" onPress={() => router.push('/downloads')} /> : null}
             <Chip label="Shelves" onPress={() => router.push('/shelves')} />
           </>
         )}
@@ -505,9 +499,7 @@ export function Library() {
         ) : home.isError ? (
           <View className="gap-3 px-4 pt-8">
             <Text variant="heading">Can’t load your library</Text>
-            <Text muted>
-              {state.tooOld ? 'Update your Carrel server.' : 'Check your connection and try again.'}
-            </Text>
+            <Text muted>{state.tooOld ? `${updateServer}.` : 'Check your connection.'}</Text>
             <Button label="Try again" onPress={() => home.refetch()} />
           </View>
         ) : (
@@ -538,7 +530,6 @@ export function Library() {
     header = (
       <View className="gap-1 px-4 pt-4">
         <Text variant="heading">Shelf not found</Text>
-        <Text muted>It may be deleted.</Text>
         <View className="pt-3">
           <Button label={LIBRARY_NAMES.all} onPress={() => goTo({})} />
         </View>
@@ -554,7 +545,7 @@ export function Library() {
         {chips}
         {home.isError && !lists && onPhone ? (
           <Text variant="caption" muted className="px-4 pt-2" accessibilityLiveRegion="polite">
-            Offline. You can open your downloads.
+            Offline. Only downloads are available.
           </Text>
         ) : null}
         {front && !filtered && !target ? (
@@ -570,11 +561,6 @@ export function Library() {
                 <SectionHeader title="Recently added" />
                 <Shelf books={data.recentlyAdded} />
               </>
-            ) : null}
-            {data.ownCount === 0 ? (
-              <Text variant="caption" muted className="px-4 pt-6">
-                To add your own books, go to Settings → Upload books.
-              </Text>
             ) : null}
             <View className="h-4" />
           </>
@@ -653,13 +639,11 @@ export function Library() {
             ) : (
               <View className="gap-4 px-4 pt-4">
                 <Text muted>
-                  {whose === 'mine'
-                    ? 'No books yet. Only you can see books you upload, until you share them.'
-                    : whose === 'shared'
-                      ? 'No shared books yet.'
-                      : thisShelf
-                        ? 'No books on this shelf yet.'
-                        : 'No books yet.'}
+                  {whose === 'shared'
+                    ? 'No shared books yet.'
+                    : thisShelf
+                      ? 'No books on this shelf yet.'
+                      : 'No books yet.'}
                 </Text>
                 {(thisShelf || whose === 'mine') && !target ? (
                   <Button

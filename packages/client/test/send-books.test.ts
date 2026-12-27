@@ -156,7 +156,7 @@ test('says what the person can do about a book that is there already', async () 
   await later();
   expect(said()).toEqual([
     'a.epub: This book is already in your library.',
-    'b.epub: Connection lost. Check if the book is in your library before you try again.',
+    'b.epub: Connection lost. Check your library before you try again.',
   ]);
   // (Sending it once more could add it twice.)
   expect(sender.list().some((s) => s.again)).toBe(false);

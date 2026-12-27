@@ -214,7 +214,7 @@ export function registerBookTools(env: ToolEnv) {
       mustAgree(env, 'delete_for_good', code, {
         about: [id, was.books.map((b) => b.id)],
         words: [
-          `${what.replace(/^t/, 'T')} is deleted. ${deleteShelfText(was)}`,
+          `${what.replace(/^t/, 'T')} is permanently deleted. ${deleteShelfText(was)}`,
           `You can create it again with the same books${was.shared ? ', if they are still shared' : ''}.`,
         ],
       });

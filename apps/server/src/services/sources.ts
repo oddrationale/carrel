@@ -162,7 +162,7 @@ export async function addSource(ctx: PersonCtx, req: CreateSourceRequest): Promi
     const other = await overlapping({ ...ctx, sql: tx as unknown as postgres.Sql }, abs, person);
     if (other)
       throw conflict(
-        `This folder overlaps with “${other.label}”, whose books go to ${other.person}. Choose another folder, or stop watching that one first.`,
+        `Already watching “${other.label}” for ${other.person}. Choose a separate folder.`,
         'overlaps',
       );
     const [s] = await tx<{ id: string }[]>`

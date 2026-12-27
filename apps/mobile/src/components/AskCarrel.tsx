@@ -137,19 +137,23 @@ function Chats({
   });
   if (chats.isPending) return <Waiting />;
   const items = chats.data?.items ?? [];
-  const askDelete = ({ id }: Chat, title: string) =>
-    Alert.alert('Delete this chat?', `“${title}” is permanently deleted.`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () =>
-          void client.deleteChat(id).then(
-            () => (onDeleted(id), chats.refetch()),
-            (e: Error) => snack.show(e.message),
-          ),
-      },
-    ]);
+  const askDelete = ({ id, title: name }: Chat) =>
+    Alert.alert(
+      name ? `Permanently delete chat “${name}”?` : 'Permanently delete this chat?',
+      undefined,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () =>
+            void client.deleteChat(id).then(
+              () => (onDeleted(id), chats.refetch()),
+              (e: Error) => snack.show(e.message),
+            ),
+        },
+      ],
+    );
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}>
       {items.length ? null : (
@@ -168,11 +172,7 @@ function Chats({
                 onPress={() => onShow(c.id)}
               />
             </View>
-            <IconButton
-              icon="trash"
-              label={`Delete “${title}”`}
-              onPress={() => askDelete(c, title)}
-            />
+            <IconButton icon="trash" label={`Delete “${title}”`} onPress={() => askDelete(c)} />
           </View>
         );
       })}
@@ -290,12 +290,12 @@ function OneChat({
             <Text accessibilityLiveRegion="assertive">{question.words}</Text>
             <View className="flex-row gap-3">
               <Button
-                label="No"
+                label="Cancel"
                 accessibilityHint={question.words}
                 onPress={() => reply('decline')}
               />
               <Button
-                label="Yes"
+                label={question.action}
                 variant={question.deletes ? 'danger-outline' : 'primary'}
                 accessibilityHint={question.words}
                 onPress={() => reply('accept')}

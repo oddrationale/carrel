@@ -777,10 +777,7 @@ describe('a dropped stream', () => {
     expect(probes()).toHaveLength(1);
     expect(audio.getSnapshot()).toMatchObject({
       waiting: false,
-      error:
-        status === 401
-          ? 'Sign in again to keep listening.'
-          : 'Can’t play this part of the audiobook.',
+      error: status === 401 ? 'Sign in again.' : 'Can’t play this audiobook.',
     });
   });
 

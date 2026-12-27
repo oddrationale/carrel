@@ -15,7 +15,8 @@ import { useSnackbar } from '@/ui/Snackbar';
 function daysLeft(iso: string | undefined): string {
   if (!iso) return '';
   const days = Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
-  return days <= 1 ? 'Permanently deleted in 1 day' : `Permanently deleted in ${days} days`;
+  if (days <= 0) return 'Pending permanent deletion';
+  return days === 1 ? 'Permanently deleted in 1 day' : `Permanently deleted in ${days} days`;
 }
 
 export default function TrashScreen() {
@@ -25,8 +26,6 @@ export default function TrashScreen() {
   const invalidate = useInvalidateLibrary();
   const snack = useSnackbar();
   const items = trash.data?.items ?? [];
-  const shared = items.filter((b) => b.shared).length;
-  const days = trash.data?.days ?? 0;
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
     try {
@@ -46,8 +45,8 @@ export default function TrashScreen() {
         style: 'destructive',
         onPress: () =>
           Alert.alert(
-            'Delete permanently?',
-            `“${b.title}” and its files, places, notes and cards are deleted. This can’t be undone.${b.shared ? `\n\nYou shared it. ${OTHERS_KEEP}` : ''}`,
+            `Permanently delete “${b.title}”?`,
+            `Its files, places, notes and cards are deleted too.${b.shared ? `\n\n${OTHERS_KEEP}` : ''}`,
             [
               { text: 'Cancel', style: 'cancel' },
               {
@@ -60,19 +59,15 @@ export default function TrashScreen() {
           ),
       },
       {
-        text: 'Restore',
+        text: b.shared ? 'Restore and share' : 'Restore',
         onPress: () => void act(() => client.restoreBook(b.id), `Restored “${b.title}”.`),
       },
     ]);
 
   const emptyAll = () =>
     Alert.alert(
-      'Empty trash?',
-      `${plural(items.length, 'book')} and their files, places, notes and cards are permanently deleted. This can’t be undone.${
-        shared
-          ? `\n\n${shared === items.length ? 'You shared' : `You shared ${shared} of`} them. ${OTHERS_KEEP}`
-          : ''
-      }`,
+      `Permanently delete ${plural(items.length, 'book')}?`,
+      `${items.length === 1 ? 'Its' : 'Their'} files, places, notes and cards are deleted too.${items.some((b) => b.shared) ? `\n\n${OTHERS_KEEP}` : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -93,19 +88,10 @@ export default function TrashScreen() {
           data={items}
           keyExtractor={(b) => b.id}
           contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
-          ListHeaderComponent={
-            items.length > 0 ? (
-              <Text variant="caption" muted className="px-4 pt-2 pb-3">
-                {days > 0
-                  ? `Books are permanently deleted after ${days} days in the trash. Tap a book to restore it.`
-                  : 'Tap a book to restore it.'}
-              </Text>
-            ) : undefined
-          }
           renderItem={({ item }) => (
             <BookRow
               book={item}
-              caption={[authorLine(item.authors), daysLeft(item.deleteAfter)]
+              caption={[daysLeft(item.deleteAfter), authorLine(item.authors)]
                 .filter(Boolean)
                 .join(' · ')}
               onPress={() => open(item)}
@@ -116,7 +102,7 @@ export default function TrashScreen() {
               {trash.data ? (
                 <Text variant="heading">Trash is empty</Text>
               ) : (
-                <Text>Can’t load the trash. Check your connection and try again.</Text>
+                <Text>Can’t load the trash. Check your connection.</Text>
               )}
             </View>
           }

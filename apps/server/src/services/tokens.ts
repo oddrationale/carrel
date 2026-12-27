@@ -73,7 +73,7 @@ export async function createAccessToken(
   const [n] = await ctx.sql<{ n: number }[]>`
     select count(*)::int as n from access_tokens where user_id = ${ctx.viewer.userId}::uuid`;
   if ((n?.n ?? 0) >= MAX_TOKENS)
-    throw conflict('You have too many connections. Revoke one you don’t use first.', 'too_many');
+    throw conflict('Too many connections. Revoke one first.', 'too_many');
   const [row] = await ctx.sql<TokenRow[]>`
     insert into access_tokens (user_id, name, token_hash, hint, scope, own_agent)
     select id, ${req.name}, ${hashToken(token)}, ${token.slice(-4)}, ${req.scope}, ${ownAgent} from users u

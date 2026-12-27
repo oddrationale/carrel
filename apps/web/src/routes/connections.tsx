@@ -26,13 +26,13 @@ const NBSP = ' ';
 /** One line for Settings: "2 connections · used 3 hours ago". */
 export function connectionsLine(tokens: AccessToken[] | undefined): string {
   if (!tokens) return NBSP;
-  if (!tokens.length) return 'Use your library from Claude, ChatGPT or Gemini';
+  if (!tokens.length) return 'Connect an AI agent';
   const last = tokens
     .map((t) => t.lastUsedAt)
     .filter((t): t is string => !!t)
     .sort()
     .at(-1);
-  return `${plural(tokens.length, 'connection')} · ${last ? `used ${ago(last)}` : 'not used yet'}`;
+  return `${plural(tokens.length, 'connection')} · ${last ? `used ${ago(last)}` : 'never used'}`;
 }
 
 /** Settings → Connections: the MCP address, signed-in apps, access tokens, and what agents changed. */
@@ -60,7 +60,6 @@ export function ConnectionsPage() {
         </Link>
       </div>
       <h1 className="text-display">Connections</h1>
-      <p className="max-w-[60ch] text-body text-text-muted">Connect an AI agent to your library.</p>
 
       <section aria-labelledby="mcp-h">
         <h2 id="mcp-h" className="group-label">
@@ -93,10 +92,7 @@ export function ConnectionsPage() {
           {items.map((t) => (
             <ConnectionRow key={t.id} item={t} onRevoke={() => setRevoking(t)} />
           ))}
-          <div className="flex min-h-[72px] items-center gap-4 py-3 pr-3 pl-4">
-            <p className="min-w-0 flex-1 text-caption text-text-muted">
-              For scripts and agents that can’t sign in.
-            </p>
+          <div className="py-3 pl-4">
             <button
               type="button"
               className="btn btn-sm flex-none"
@@ -159,7 +155,7 @@ function ConnectionRow({ item: t, onRevoke }: { item: AccessToken; onRevoke: () 
 }
 
 function usedLine(t: AccessToken): string {
-  if (!t.lastUsedAt) return 'not used yet';
+  if (!t.lastUsedAt) return 'never used';
   const by = t.kind !== 'app' && t.lastClient ? ` by ${t.lastClient}` : '';
   return `used ${ago(t.lastUsedAt)}${by}`;
 }
@@ -282,13 +278,10 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
         }
       >
         <div className="flex flex-col gap-3">
-          <p className="text-body">Copy the token now. You can’t see it again.</p>
+          <p className="text-body">Copy it now. You can’t see it again.</p>
           <div data-testid="token-secret">
             <CodeBox code={made.token} label="the token" />
           </div>
-          <p className="text-caption text-text-muted">
-            Use it as a bearer token with the MCP address.
-          </p>
         </div>
       </Dialog>
     );
@@ -312,8 +305,7 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
             disabled={create.isPending}
             data-testid="token-create"
           >
-            {create.isPending && <Spinner className="!h-4 !w-4" label="Making the token" />} Make
-            token
+            {create.isPending && <Spinner className="!h-4 !w-4" label="Creating" />} Create token
           </button>
         </>
       }
@@ -364,7 +356,7 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
     <Dialog
       open={!!token}
       onClose={onClose}
-      title={app ? `Disconnect ${token.name}?` : `Revoke “${token?.name ?? ''}”?`}
+      title={app ? `Disconnect ${token.name}?` : `Revoke token “${token?.name ?? ''}”?`}
       footer={
         <>
           <span className="flex-1" />
@@ -382,10 +374,6 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
           </button>
         </>
       }
-    >
-      <p className="text-body">
-        {app ? 'It loses' : 'Agents that use it lose'} access immediately. Cards and notes stay.
-      </p>
-    </Dialog>
+    ></Dialog>
   );
 }

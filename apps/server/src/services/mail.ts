@@ -111,7 +111,7 @@ function whatToLookAt(e: NodemailerError): string {
     return 'The mail server has no encryption or a wrong certificate. Check SMTP_HOST and SMTP_PORT (465 or 587).';
   if (e.command === 'RCPT TO') return `The mail server refused the recipient’s address${status}.`;
   if (e.responseCode && ['MAIL FROM', 'DATA'].includes(e.command ?? ''))
-    return `The mail server refused the email${status}. Check that your provider allows the address in MAIL_FROM, and check its sending limits.`;
+    return `The mail server refused the email${status}. Check MAIL_FROM and your provider’s sending limits.`;
   if (e.code === 'EDNS') return 'Can’t find the mail server. Check SMTP_HOST.';
   if (['ECONNECTION', 'ESOCKET'].includes(e.code ?? '')) return silent;
   return `The mail server refused the email${status}.`;

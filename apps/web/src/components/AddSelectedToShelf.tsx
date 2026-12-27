@@ -105,10 +105,7 @@ export function TakeOffShelfDialog({
         </>
       }
     >
-      <p>
-        The books stay in {shelf.shared ? 'the' : 'your'} library.
-        {shelf.shared && ' This changes the shelf for everyone.'}
-      </p>
+      {shelf.shared && <p>This changes the shelf for everyone.</p>}
       {error && (
         <p role="alert" className="mt-2 text-danger">
           {error}

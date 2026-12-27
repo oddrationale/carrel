@@ -265,7 +265,7 @@ describe('the 6-digit code', () => {
     expect((await enter('made-up', mine.code)).code).toBe('code_over');
     const typed = await useCode(mine.code);
     expect(typed.code).toBe('bad_code');
-    expect(typed.message).toContain('6-digit code on the screen');
+    expect(typed.message).toContain('where you asked for it');
     expect((await enter(mine.request, mine.code)).status).toBe(200);
   });
 
@@ -493,7 +493,7 @@ describe('asking again and again', () => {
     expect(await many(20, stranger)).toBe(3);
     const refused = await askFor(owner.email, stranger(50));
     expect(refused).toMatchObject({ status: 429, code: 'too_many_emails' });
-    expect(refused.message).toContain('Use the newest one');
+    expect(refused.message).toContain('Use the latest code');
     expect((await askFor(owner.email, { ...stranger(51), cookie })).status).toBe(200);
     await call('GET', 'me', undefined, { ...as(), from: '192.0.2.1' });
     expect((await askFor(owner.email, { from: '192.0.2.1' })).status).toBe(200);

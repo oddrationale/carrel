@@ -247,6 +247,7 @@ export {
   othersProvenanceLine,
   separateWords,
   derivedSharing,
+  deleteItemTitle,
   EDITION_SHARING,
   effectWords,
   NOTHING_TO_SHARE,
@@ -389,19 +390,14 @@ export function createClient(opts: ClientOptions) {
       // (The connection can also go while the answer comes in.)
       text = await res.text();
     } catch (e) {
-      throw new ApiError(
-        0,
-        'network_error',
-        'Can’t reach the server. Check your connection and try again.',
-        e,
-      );
+      throw new ApiError(0, 'network_error', 'Can’t reach the server. Check your connection.', e);
     }
     if (serverLevel !== undefined) {
       heardLevel = serverLevel;
       opts.onServerLevel?.(serverLevel);
       // (No status: whatever was asked, nobody can say whether it was done, so nothing on the device is given up.)
       if (serverLevel < MIN_SERVER_API_LEVEL)
-        throw new ApiError(0, 'server_too_old', 'Update your Carrel server.');
+        throw new ApiError(0, 'server_too_old', 'Update the server.');
     }
     let data: unknown = undefined;
     if (text) {
@@ -422,13 +418,13 @@ export function createClient(opts: ClientOptions) {
     const missing =
       res.status === 404 && err?.message === 'No such endpoint.' && serverLevel! < API_LEVEL;
     const apiErr = missing
-      ? new ApiError(404, 'server_too_old', 'Update your Carrel server to use this.', data)
+      ? new ApiError(404, 'server_too_old', 'Update the server to use this.', data)
       : new ApiError(
           res.status,
           err?.code ?? `http_${res.status}`,
           err?.message ??
             (res.status === 413
-              ? 'This file is too large for this server.'
+              ? 'This file is too large.'
               : res.statusText || `Request failed (${res.status})`),
           data,
         );

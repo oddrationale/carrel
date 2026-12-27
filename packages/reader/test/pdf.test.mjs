@@ -411,7 +411,7 @@ try {
     await t.drawn();
     const note = t.page.locator('.page[data-page="1"] .left-out');
     await note.waitFor();
-    assert.match(await note.innerText(), /This picture is too large to show on this device/);
+    assert.match(await note.innerText(), /This picture is too large to show/);
     assert.deepEqual(await t.colour(1, 0.5, 0.7), [222, 222, 222]);
     assert.deepEqual(await t.colour(1, 0.05, 0.7), [255, 255, 255]);
     const { bottom } = await note

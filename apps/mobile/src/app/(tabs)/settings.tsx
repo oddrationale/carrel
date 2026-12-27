@@ -22,6 +22,7 @@ import {
   useOwnAgent,
   usePeople,
   useRunsServer,
+  useUpdateServer,
   useServerStatus,
   useSettings,
   useSources,
@@ -63,6 +64,10 @@ function peopleLine(d: PeopleResponse) {
   return `${here === 1 ? 'Just you' : `${here} people`}${invited}`;
 }
 
+/** "your place in 2 books, 3 bookmarks and 1 card" */
+const listed = (all: string[]) =>
+  [all.slice(0, -1).join(', '), ...all.slice(-1)].filter(Boolean).join(' and ');
+
 /** A row that opens another screen. */
 function link(title: string, to: Href, caption?: string) {
   return <ListRow title={title} caption={caption} chevron onPress={() => router.push(to)} />;
@@ -79,6 +84,7 @@ export default function SettingsScreen() {
   const settings = useSettings();
   const update = useUpdateSettings();
   const runsServer = useRunsServer();
+  const updateServer = useUpdateServer();
   const sources = useSources();
   const people = usePeople();
   const trashCount = useLibraryHome().data?.trashCount;
@@ -111,7 +117,7 @@ export default function SettingsScreen() {
   const connection = status.isSuccess
     ? 'Connected'
     : tooOld
-      ? 'Update your Carrel server'
+      ? updateServer
       : status.isError
         ? 'Can’t reach'
         : 'Connecting';
@@ -162,18 +168,13 @@ export default function SettingsScreen() {
         snack.show(`Connected to ${displayHost(url)}`);
         return;
       }
-      Alert.alert(
-        'Sign in again?',
-        `${displayHost(url)} needs you to sign in. Sign out here first?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Sign in',
-            // Remember the new address first, so the connect screen offers it.
-            onPress: () => void setServerUrl(url).then(moveAway),
-          },
-        ],
-      );
+      Alert.alert('Switch servers?', 'You’ll be signed out here.', [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: `Switch to ${displayHost(url)}`, // Remember the new address first, so the connect screen offers it.
+          onPress: () => void setServerUrl(url).then(moveAway),
+        },
+      ]);
     } catch (e) {
       setAddressErr(connectError(e, url));
     } finally {
@@ -194,27 +195,23 @@ export default function SettingsScreen() {
   }
 
   function confirmSignOut() {
-    const unsent = phone.unsent;
+    const unsent = phone.unsentBooks;
     const changes = [
       [phone.bookmarks.unsent, 'bookmark'],
       [phone.highlights.unsent, 'highlight'],
       [phone.study.unsent, 'card'],
     ] as const;
+    const lost = [
+      ...(unsent ? [`your place in ${plural(unsent, 'book')}`] : []),
+      ...changes.flatMap(([n, what]) => (n ? [plural(n, what)] : [])),
+    ];
+    const unknown = changes.flatMap(([n, what]) => (n === null ? [`${what}s`] : []));
     const message = [
-      books.length
-        ? `Your downloads (${plural(books.length, 'book')}, ${bytes(booksSize)}) will be removed from this phone.`
-        : null,
-      unsent
-        ? `Your latest place in ${plural(unsent, 'book')} is not saved on the server. You will lose it. To keep it, connect to the internet first.`
-        : null,
-      ...changes.map(([n, what]) =>
-        n
-          ? `Your latest changes to ${plural(n, what)} are not saved on the server. You will lose them. To keep them, connect to the internet first.`
-          : null,
-      ),
-      changes.some(([n]) => n === null)
-        ? 'Changes to bookmarks, highlights and cards that are not on the server yet may be lost.'
-        : null,
+      books.length &&
+        `Your downloads (${plural(books.length, 'book')}, ${bytes(booksSize)}) will be removed.`,
+      lost.length &&
+        `You’ll lose unsaved changes to ${listed(lost)}. Connect to the internet to save them.`,
+      unknown.length && `Unsaved changes to ${listed(unknown)} may be lost.`,
     ];
     Alert.alert('Sign out?', message.filter(Boolean).join('\n\n'), [
       { text: 'Cancel', style: 'cancel' },

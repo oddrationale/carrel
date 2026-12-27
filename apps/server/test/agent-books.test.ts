@@ -105,7 +105,7 @@ describe('the trash', () => {
     expect(words).toContain(`2 books leave your library:\n${DAYS}\n${NIGHTS}`.split('\n')[0]);
     expect(words).toContain(`${NIGHTS} · you share it\n`);
     expect(words).toContain(`${DAYS}\n`);
-    expect(words).toContain('You share 1 of them. Others can’t see books in the trash.');
+    expect(words).toContain('You share 1 of them. Others can’t open books in the trash.');
     expect(words).toContain(SHARED_IN_TRASH);
     await agreed('move_to_trash', both);
     expect(await titles(asOther)).toEqual([]);
@@ -205,8 +205,9 @@ describe('the trash', () => {
       what: 'books',
       book_ids: [library.trashed],
     });
-    expect(words).toContain(`${LOST} and its files, places, notes and cards are deleted`);
-    expect(words).toContain('This can’t be undone.');
+    expect(words).toContain(
+      `${LOST} and its files, places, notes and cards are permanently deleted`,
+    );
 
     // A book in the library is never deleted like this, nor anything else along with it.
     const before = await rows();
@@ -245,9 +246,9 @@ describe('editions', () => {
     });
     expect(words).toContain(`“${MARK} Nights” (EPUB, `);
     expect(words).toContain(
-      `your reading place in it; its read-along with “${MARK} Nights by ear”; your study material for its chapters, in all versions: “The first chapter” (Summary)`,
+      `your place; its read-along with “${MARK} Nights by ear”; your study material for its chapters: “The first chapter” (Summary)`,
     );
-    expect(words).toContain('This can’t be undone.');
+    expect(words).toContain('Permanently delete this ebook?');
     expect(words).not.toContain('Everyone else');
 
     const said = await agreed('delete_for_good', { what: 'edition', edition_id: library.ebook });
@@ -262,7 +263,7 @@ describe('editions', () => {
     await shareBook(owner.ctx, library.book);
     expect(
       await asksFirst('delete_for_good', { what: 'edition', edition_id: library.extra }),
-    ).toContain('Everyone else loses it, their place in it and any read-along they made with it.');
+    ).toContain('Everyone else loses it, with their place and read-alongs.');
   });
 
   it('that are the whole book stay: the book can go to the trash', async () => {

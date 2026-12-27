@@ -97,9 +97,7 @@ export function BookPage() {
           </Link>
         }
       >
-        {nf
-          ? 'It may be deleted or no longer shared. If you added files, notes or cards, they are in your library.'
-          : errorMessage(book.error)}
+        {nf ? null : errorMessage(book.error)}
       </EmptyState>
     );
   }
@@ -382,7 +380,7 @@ function Actions({
     setStarting(false);
   };
   if (!ebook && !audiobook) {
-    return <p className="text-caption text-text-muted">Carrel can’t open this book’s files.</p>;
+    return <p className="text-caption text-text-muted">Carrel can’t open these files.</p>;
   }
   return (
     <div className="flex flex-wrap gap-3">
@@ -867,7 +865,7 @@ function DeleteDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Move to trash?"
+      title={`Move “${book.title}” to trash?`}
       footer={
         <>
           <span className="flex-1" />
@@ -885,11 +883,7 @@ function DeleteDialog({
         </>
       }
     >
-      <p className="text-body">
-        “{book.title}” leaves your library. You can restore it from the trash, with its places,
-        cards and shelves.
-      </p>
-      {book.shared && <p className="mt-3 text-body">{SHARED_IN_TRASH}</p>}
+      {book.shared && <p className="text-body">{SHARED_IN_TRASH}</p>}
     </Dialog>
   );
 }

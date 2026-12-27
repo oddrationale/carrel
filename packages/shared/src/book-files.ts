@@ -51,7 +51,7 @@ export function fileGroups(editions: Edition[]) {
       choice: g.title !== 'Study' && g.files.filter(openable).length > 1,
     }));
 }
-export const CHOOSE_FILE = 'Choose which file Read or Listen opens.';
+export const CHOOSE_FILE = 'Choose what Read or Listen opens.';
 
 /** The file's name in the app, with the name it was uploaded with when two would be called the same. */
 export function fileLabel(e: Edition, all: Edition[]): string {
@@ -99,18 +99,15 @@ export const fileDetails = (book: BookDetail, e: Edition, sure: boolean): string
 export interface FileMove {
   to: 'study' | 'book' | 'new';
   label: string;
-  hint: string;
 }
 /** Where one of the files can go, for whoever may change it. */
 export function fileMoves(book: BookDetail, e: Edition): FileMove[] {
   if (!canChangeEdition(book, e) || book.editions.length < 2) return [];
   const { book: own, companions } = splitEditions(book.editions);
   const moves: FileMove[] = [];
-  if (companions.some((c) => c.id === e.id))
-    moves.push({ to: 'book', label: KIND[e.kind], hint: 'It’s the book itself.' });
-  else if (own.length > 1)
-    moves.push({ to: 'study', label: 'Study', hint: 'It’s a workbook or guide.' });
-  moves.push({ to: 'new', label: 'New book', hint: 'It’s a different book.' });
+  if (companions.some((c) => c.id === e.id)) moves.push({ to: 'book', label: KIND[e.kind] });
+  else if (own.length > 1) moves.push({ to: 'study', label: 'Study' });
+  moves.push({ to: 'new', label: 'New book' });
   return moves;
 }
 
@@ -148,12 +145,16 @@ export function copyWords(
   return stays.length
     ? { lines: [`Delete: ${copyLine(copy)}.`, ...stays.map((e) => `Keep: ${copyLine(e)}.`)] }
     : {
-        unavailable: 'The other copy is no longer in this book. There is nothing to delete.',
+        unavailable: 'The other copy is no longer in this book.',
       };
 }
 
+/** What it says before a summary, notes or a transcript is deleted. */
+export const deleteItemTitle = (item: { title: string; versions: number }) =>
+  `Permanently delete ${item.versions > 1 ? `all ${item.versions} versions of ` : ''}“${item.title}”?`;
+
 /** The server's own words for `changed` are for agents. */
-export const NOT_DELETED = 'This changed while it was open. Nothing was deleted. Check it again.';
+export const NOT_DELETED = 'The book has changed. Nothing was deleted.';
 
 /** The older audio that a newer version of the audiobook replaced, and deleting it. Nothing when there is none. */
 export function olderAudio(e: Edition) {
@@ -162,7 +163,7 @@ export function olderAudio(e: Edition) {
   const files = count(old.length, 'file');
   return {
     label: `Delete older audio (${files}, ${fileSize(old.reduce((n, f) => n + f.sizeBytes, 0))})…`,
-    title: 'Delete the older audio?',
+    title: 'Permanently delete the older audio?',
     done: 'Deleted the older audio.',
   };
 }

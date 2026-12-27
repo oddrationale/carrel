@@ -302,7 +302,7 @@ test('a view is saved, a taken name asks first, and it can be renamed and delete
     await page.getByRole('button', { name: 'More for this view' }).click();
     await page.getByRole('menuitem', { name: 'Delete view' }).click();
     await page
-      .getByRole('dialog', { name: 'Delete this view?' })
+      .getByRole('dialog', { name: /^Permanently delete view “/ })
       .getByRole('button', { name: 'Delete', exact: true })
       .click();
     await page.getByText('Deleted “Listening”.').waitFor();
@@ -332,7 +332,7 @@ test('a view opens from under the libraries, and one of a shelf that is gone say
     expect(where(page).get('saved')).toBe(gone.id);
     await page.getByRole('button', { name: 'Delete view', exact: true }).click();
     await page
-      .getByRole('dialog', { name: 'Delete this view?' })
+      .getByRole('dialog', { name: /^Permanently delete view “/ })
       .getByRole('button', { name: 'Delete', exact: true })
       .click();
     await page.getByText('Deleted “Old shelf”.').waitFor();

@@ -403,7 +403,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     const error =
       cause instanceof PdfError
         ? cause
-        : new PdfError('failed', 'Something went wrong while opening the PDF.', { cause });
+        : new PdfError('failed', 'Something went wrong.', { cause });
     fail(error);
     throw error;
   });

@@ -186,7 +186,7 @@ test('a shelf says which library it is in and who sees it', async () => {
 
     await page.goto(`${url}/?shelf=${id(32)}`);
     await crumb.getByRole('link', { name: 'Shared library' }).waitFor();
-    expect(await main.getByTestId('shelf-sharing').innerText()).toBe('Shared · Made by Sam');
+    expect(await main.getByTestId('shelf-sharing').innerText()).toBe('Shared · Created by Sam');
   } finally {
     await close();
   }

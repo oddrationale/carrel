@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAway, useLibraryLists } from '@/api/library';
+import { useUpdateServer } from '@/api/queries';
 import { onPhone } from '@/offline';
 import { useOffline } from '@/offline/hooks';
 import { asOf } from '@/offline/library';
@@ -16,7 +17,8 @@ export const NEEDS_CONNECTION = 'Offline. Connect to make changes.';
 export function useAwayLine(): string | null {
   const { at, library, tooOld } = useLibraryLists().state;
   const away = useAway();
-  const why = tooOld ? 'Update your Carrel server.' : 'Offline.';
+  const updateServer = useUpdateServer();
+  const why = tooOld ? `${updateServer}.` : 'Offline.';
   if (away && library && at !== null) return `${why} Last updated ${asOf(at)}.`;
   return tooOld ? why : null;
 }

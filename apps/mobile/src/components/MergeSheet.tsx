@@ -59,7 +59,7 @@ export function MergeSheet({
     gcTime: 0,
   });
   const [into, from] = both.data ?? [];
-  const words = into && from && mergeWords(from, into, as);
+  const words = into && from && mergeWords(from, into);
   const lines = into && from && fileLines([...into.editions, ...from.editions]);
 
   const merge = async (into: BookDetail, from: BookDetail) => {
@@ -95,7 +95,7 @@ export function MergeSheet({
     >
       {both.isError ? (
         <Text className="px-6" accessibilityRole="alert">
-          Can’t load the books. Check your connection and try again.
+          Can’t load the books. Check your connection.
         </Text>
       ) : words && lines ? (
         <View className="gap-4 px-6">
@@ -108,11 +108,6 @@ export function MergeSheet({
                 key={m.as}
                 inset={24}
                 title={m.label}
-                caption={
-                  <Text variant="caption" muted>
-                    {m.hint}
-                  </Text>
-                }
                 trailing={
                   as === m.as ? <Icon name="check" size={22} color={colors.primary} /> : undefined
                 }

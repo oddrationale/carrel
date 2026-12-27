@@ -153,9 +153,6 @@ export function PdfSizeControls({
           );
         })}
       </View>
-      <Text variant="caption" muted>
-        Pinch or double-tap to zoom. Tap the page to show or hide the menus.
-      </Text>
     </View>
   );
 }
@@ -168,12 +165,9 @@ export function DarkenPictures({ on, onChange }: { on: boolean; onChange: (on: b
       onPress={() => onChange(!on)}
       className="min-h-14 flex-row items-center gap-4"
     >
-      <View className="flex-1">
-        <Text variant="body-strong">Invert images</Text>
-        <Text variant="caption" muted>
-          For scanned pages.
-        </Text>
-      </View>
+      <Text variant="body-strong" className="flex-1">
+        Invert images
+      </Text>
       <SwitchVisual on={on} />
     </Pressable>
   );

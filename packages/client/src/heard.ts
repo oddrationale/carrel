@@ -31,8 +31,7 @@ export const inWords = (label: string, sure: Sure): string =>
       : 'Can’t check who sees this';
 
 /** After a change to one file of a book, or to one thing about it, that got no answer from Carrel. */
-export const NOT_KNOWN =
-  'The server didn’t answer. Check the book’s page to see if your change was saved.';
+export const NOT_KNOWN = 'The server didn’t answer. Your change may not be saved.';
 
 export type HowSure = ReturnType<typeof createHowSure>;
 

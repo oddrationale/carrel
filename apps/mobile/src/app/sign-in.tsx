@@ -20,9 +20,9 @@ type Mode = 'login' | 'code' | 'email';
 function signInError(e: unknown, host: string, withPassword: boolean): string {
   if (e instanceof ApiError) {
     if (withPassword && (e.status === 401 || e.status === 400)) return 'Wrong email or password.';
-    if (e.status === 429) return e.message || 'Too many tries. Wait 1 minute and try again.';
+    if (e.status === 429) return e.message || 'Too many tries. Wait 1 minute.';
     if (e.code === 'server_too_old') return e.message;
-    if (e.status === 0) return `Can’t reach ${host}. Check your connection and try again.`;
+    if (e.status === 0) return `Can’t reach ${host}. Check your connection.`;
     return e.message || 'Can’t sign in. Try again.';
   }
   return 'Can’t sign in. Try again.';
@@ -169,12 +169,11 @@ export default function SignInScreen() {
 
         {mode === 'code' ? (
           <Text muted className="mt-4">
-            Create a code on a device where you’re signed in, or ask your admin for one.
-            {byEmail ? ' You can also paste the link from an email.' : ''}
+            On a signed-in device, open Settings → Devices and password. Or ask your admin.
           </Text>
         ) : mode === 'email' ? (
           <Text muted className="mt-4">
-            If {pending?.email} has an account, we sent a code to it.
+            If there’s an account for {pending?.email}, we sent a code.
           </Text>
         ) : null}
 
@@ -199,12 +198,7 @@ export default function SignInScreen() {
             autoCorrect={false}
             autoComplete={typesCode ? 'one-time-code' : 'email'}
             textContentType={typesCode ? 'oneTimeCode' : 'username'}
-            hint={
-              mode === 'email'
-                ? (note ??
-                  'The code works for 15 minutes. If it doesn’t arrive, check your spam folder.')
-                : undefined
-            }
+            hint={mode === 'email' ? (note ?? 'No email? Check your spam folder.') : undefined}
             returnKeyType={passwordShown ? 'next' : 'go'}
             onSubmitEditing={() => (passwordShown ? pwRef.current?.focus() : void submit())}
             submitBehavior="submit"
@@ -217,9 +211,7 @@ export default function SignInScreen() {
               ref={pwRef}
               label={mode === 'code' ? 'New password (optional)' : 'Password'}
               hint={
-                mode === 'code'
-                  ? 'At least 10 characters. Signs out your other devices.'
-                  : undefined
+                mode === 'code' ? 'At least 10 characters. Signs out other devices.' : undefined
               }
               value={password}
               onChangeText={(t) => {
@@ -241,10 +233,7 @@ export default function SignInScreen() {
           {invitation ? (
             <View className="gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
               <Text variant="heading">This is an invitation</Text>
-              <Text muted>
-                Open it in a browser to create your account. Then sign in here with the code from
-                that page.
-              </Text>
+              <Text muted>Open it in a browser to create your account.</Text>
               <View className="mt-3 flex-row">
                 <Button
                   label="Open in browser"

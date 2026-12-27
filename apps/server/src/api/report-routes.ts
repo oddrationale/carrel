@@ -58,7 +58,7 @@ export function reportRoutes() {
       const ctx = ctxOf(c);
       const report = c.req.valid('json');
       if (!sent.hit(ctx.viewer.userId))
-        throw new HttpError(429, 'too_many_reports', 'You sent too many reports. Try again later.');
+        throw new HttpError(429, 'too_many_reports', 'Too many reports. Try again later.');
       await createReport(ctx, report);
       const { mailer, config } = ctx;
       const { name } = c.get('user');

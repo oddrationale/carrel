@@ -139,7 +139,7 @@ export async function bringBack(ctx: PersonCtx, id: string): Promise<void> {
       and removed_at > clock_timestamp() - ${retention(tx)}`;
     if (!kept)
       throw conflict(
-        `This person was removed more than ${KEPT_DAYS} days ago and can’t be restored.`,
+        `They were removed more than ${KEPT_DAYS} days ago and can’t be restored.`,
         'too_late',
       );
     // (Nothing can have been added since. If something was, it doesn't come to life now.)

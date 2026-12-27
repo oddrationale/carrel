@@ -1,4 +1,5 @@
 import {
+  deleteItemTitle,
   derivedKindLabel,
   derivedSeenBy,
   derivedSharing,
@@ -23,6 +24,7 @@ import { Text } from '@/components/Text';
 import { WhoSees } from '@/components/WhoSees';
 import { useWhoSees } from '@/components/WhoSeesSheet';
 import { dayAndYear } from '@/lib/format';
+
 import { useHowSure } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -60,12 +62,10 @@ export default function NotesScreen() {
     setMenuOpen(false);
     if (!d) return;
     Alert.alert(
-      `Delete “${d.title}”?`,
-      `${d.versions > 1 ? `All ${d.versions} versions will be deleted.` : 'It will be deleted.'}${
-        !sure || (d.shared && (book.data?.shared || book.data?.sharedBy))
-          ? ' Others lose it too.'
-          : ''
-      } This can’t be undone.`,
+      deleteItemTitle(d),
+      !sure || (d.shared && (book.data?.shared || book.data?.sharedBy))
+        ? 'Others lose it too.'
+        : undefined,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -105,7 +105,6 @@ export default function NotesScreen() {
       ) : !d ? (
         <View className="gap-1 px-4 pt-6">
           <Text variant="heading">Not found</Text>
-          <Text muted>It may be deleted.</Text>
         </View>
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
@@ -145,7 +144,6 @@ export default function NotesScreen() {
             {pastYou && !showAnyway ? (
               <View className="gap-3 rounded-md bg-surface-2 px-4 py-4">
                 <Text variant="body-strong">Spoiler warning</Text>
-                <Text muted>This covers parts of the book you haven’t reached.</Text>
                 <View className="flex-row">
                   <Button label="Show anyway" size="sm" onPress={() => setShowAnyway(true)} />
                 </View>

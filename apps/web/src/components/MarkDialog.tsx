@@ -8,7 +8,7 @@ export type MarkKind = 'bookmark' | 'highlight';
 
 export const failed = (verb: 'save' | 'delete', kind: MarkKind, err: unknown) =>
   err instanceof ApiError && err.status === 0
-    ? `Can’t ${verb} the ${kind}. Check your connection and try again.`
+    ? `Can’t ${verb} the ${kind}. Check your connection.`
     : errorMessage(err);
 
 export const updateList = async <T,>(queryKey: readonly string[], change: (list: T[]) => T[]) => {

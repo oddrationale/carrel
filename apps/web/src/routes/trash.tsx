@@ -9,13 +9,14 @@ import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
 import { useSnack } from '../components/Snackbar';
 import { EmptyState, PageLoading } from '../components/ui';
-import { ago, authorLine, plural } from '../lib/format';
+import { authorLine, plural } from '../lib/format';
 
 /** "Permanently deleted in 12 days" */
 export function deleteAfterLabel(iso: string | undefined, now = Date.now()): string {
   if (!iso) return '';
   const days = Math.ceil((new Date(iso).getTime() - now) / 86_400_000);
-  if (days <= 1) return 'Permanently deleted in 1 day';
+  if (days <= 0) return 'Pending permanent deletion';
+  if (days === 1) return 'Permanently deleted in 1 day';
   return `Permanently deleted in ${days} days`;
 }
 
@@ -59,8 +60,6 @@ export function TrashPage() {
 
   if (trash.isPending) return <PageLoading />;
   const items = trash.data?.items ?? [];
-  const days = trash.data?.days ?? 0;
-  const shared = items.filter((b) => b.shared).length;
 
   return (
     <div className="mx-auto flex max-w-[880px] flex-col gap-2">
@@ -70,11 +69,6 @@ export function TrashPage() {
         </Link>
       </div>
       <h1 className="text-display">Trash</h1>
-      {days > 0 && (
-        <p className="mb-2 text-caption text-text-muted">
-          Books are permanently deleted after {days} days in the trash.
-        </p>
-      )}
 
       {items.length === 0 ? (
         <EmptyState icon={<Trash2 size={28} />} title="The trash is empty" />
@@ -91,11 +85,7 @@ export function TrashPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body">{b.title}</p>
                   <p className="truncate text-caption text-text-muted">
-                    {[
-                      authorLine(b.authors),
-                      `Deleted ${ago(b.trashedAt)}`,
-                      b.deleteAfter && deleteAfterLabel(b.deleteAfter),
-                    ]
+                    {[b.deleteAfter && deleteAfterLabel(b.deleteAfter), authorLine(b.authors)]
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
@@ -106,7 +96,7 @@ export function TrashPage() {
                   onClick={() => restore.mutate(b)}
                   disabled={restore.isPending}
                 >
-                  <RotateCcw size={18} /> Restore
+                  <RotateCcw size={18} /> {b.shared ? 'Restore and share' : 'Restore'}
                 </button>
                 <MenuButton label={`Options for ${b.title}`} icon={<Ellipsis size={22} />}>
                   {(close) => (
@@ -139,7 +129,7 @@ export function TrashPage() {
       <Dialog
         open={!!forGood}
         onClose={() => setForGood(null)}
-        title="Delete permanently?"
+        title={`Permanently delete “${forGood?.title ?? ''}”?`}
         footer={
           <>
             <span className="flex-1" />
@@ -162,17 +152,14 @@ export function TrashPage() {
           </>
         }
       >
-        <p className="text-body">
-          “{forGood?.title}” and its files, places, notes and cards are deleted. This can’t be
-          undone.
-        </p>
-        {forGood?.shared && <p className="mt-3 text-body">You shared it. {OTHERS_KEEP}</p>}
+        <p className="text-body">Its files, places, notes and cards are deleted too.</p>
+        {forGood?.shared && <p className="mt-3 text-body">{OTHERS_KEEP}</p>}
       </Dialog>
 
       <Dialog
         open={emptying}
         onClose={() => setEmptying(false)}
-        title="Empty trash?"
+        title={`Permanently delete ${plural(items.length, 'book')}?`}
         footer={
           <>
             <span className="flex-1" />
@@ -196,14 +183,9 @@ export function TrashPage() {
         }
       >
         <p className="text-body">
-          {plural(items.length, 'book')} and their files, places, notes and cards are permanently
-          deleted. This can’t be undone.
+          {items.length === 1 ? 'Its' : 'Their'} files, places, notes and cards are deleted too.
         </p>
-        {shared > 0 && (
-          <p className="mt-3 text-body">
-            {shared === items.length ? 'You shared' : `You shared ${shared} of`} them. {OTHERS_KEEP}
-          </p>
-        )}
+        {items.some((b) => b.shared) && <p className="mt-3 text-body">{OTHERS_KEEP}</p>}
       </Dialog>
     </div>
   );

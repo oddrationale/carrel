@@ -126,7 +126,7 @@ async function queueJob(
         throw new HttpError(
           429,
           'too_many_jobs',
-          `${MOST_WAITING} of your files are still being added. Wait until some are done.`,
+          `${MOST_WAITING} files are still being added. Wait until some are done.`,
         );
     }
     const [job] = await tx<{ id: string }[]>`
@@ -201,8 +201,7 @@ export async function runLibraryJob(ctx: SystemCtx, jobId: string): Promise<void
         jobId,
         error: e instanceof Error ? (e.stack ?? e.message) : String(e),
       });
-    const message =
-      e instanceof HttpError ? e.message : 'Something went wrong on the server. Try again.';
+    const message = e instanceof HttpError ? e.message : 'Something went wrong. Try again.';
     await sql`update jobs set status = 'failed', error = ${message}, finished_at = now() where id = ${jobId}::uuid`;
   }
   await announceJob(ctx, jobId);

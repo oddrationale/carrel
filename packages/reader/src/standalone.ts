@@ -238,7 +238,7 @@ if (srcParam && !src) {
     onSelect: (e) => post({ type: 'selection', ...(e ?? { text: null }) }),
     onReadAlongSeek: (e) => post({ type: 'readAlongSeek', spanIndex: e.spanIndex }),
     onError: (err) => {
-      showStatus("Couldn't open this book.");
+      showStatus('Can’t open this book.');
       post({ type: 'error', message: err.message });
     },
   });

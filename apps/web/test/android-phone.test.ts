@@ -449,6 +449,8 @@ describe('with trouble at every step of the storage', () => {
         expect(w.textOf('moby-e')).toBe(OLD);
         expect(w.textOf('moby-a')).toBe('one|two');
         expect([w.at('moby-e'), w.at('moby-a'), w.phone.unsent]).toEqual([0.1, 0.2, 2]);
+        // Both are in one book.
+        expect(w.phone.unsentBooks).toBe(1);
         w.start('ahab', false);
         expect([w.at('whale-e'), w.phone.unsent]).toEqual([undefined, 0]);
         expect(w.phone.downloads.books()).toEqual([]);

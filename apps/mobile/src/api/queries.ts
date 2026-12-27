@@ -162,6 +162,10 @@ export function useRunsServer(): boolean {
   return (session?.user.role ?? 'owner') === 'owner';
 }
 
+/** What to do about a server that is too old for the app. */
+export const useUpdateServer = () =>
+  useRunsServer() ? 'Update the server' : 'Ask your admin to update the server';
+
 /** The watched folders, for whoever runs the server. */
 export function useSources() {
   const { client } = useSession();

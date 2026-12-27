@@ -7,7 +7,7 @@
  *   that no longer needs it, after an app with that level has been published. Apps below it are told
  *   to update instead of failing in odd ways.
  *
- * - Raise MIN_SERVER_API_LEVEL to drop what the apps still do for older servers. An app says "Update your Carrel
+ * - Raise MIN_SERVER_API_LEVEL to drop what the apps still do for older servers. An app says "Update the
  *   server" to anything below it, and goes on with what is on the phone.
  *
  * A request without a level is never stopped: scripts and agents send none, nor do the web's own links and pictures.

@@ -415,7 +415,7 @@ export const hideEdition = changeOf<SetEditionHiddenEffects>({
     const needed = await takesFromOthers(now, id, on ? 'hidden' : 'hidden_again');
     if (on && needed)
       throw conflict(
-        'This is the only file that others can open. Stop sharing the book first, or share another file.',
+        'This is the only file others can open. Stop sharing the book first.',
         'last_shared',
       );
     const { book, e, names } = await editionIn(now, bookId, id, !on);

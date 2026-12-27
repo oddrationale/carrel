@@ -39,12 +39,9 @@ export function SendBooks() {
   }, []);
   return (
     <section aria-label="From this device" className="mt-4 flex flex-col gap-4">
-      <p className="text-body">
-        Choose EPUBs, PDFs or audiobooks
-        <span className="hidden pointer-fine:inline">, or drop them on this page</span>.
-      </p>
+      <p className="text-body">EPUBs, PDFs or audiobooks</p>
       <p className="text-caption text-text-muted">
-        If an audiobook has several files, choose them all together. Add one such book at a time.
+        Upload one audiobook at a time. Select all its files.
       </p>
       <input
         ref={input}
@@ -87,9 +84,7 @@ export function SendBooks() {
           </div>
           {busy && (
             <p className="text-caption text-text-muted">
-              {isIOS
-                ? 'Keep Carrel open. Uploads pause when you leave the app or lock the screen.'
-                : 'Keep this tab open until the upload is done.'}
+              {isIOS ? 'Keep Carrel open and the screen on.' : 'Keep this tab open.'}
             </p>
           )}
         </>

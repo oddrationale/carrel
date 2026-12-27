@@ -39,7 +39,7 @@ describe('createClient', () => {
       expect(e).toMatchObject({
         status: 0,
         code: 'network_error',
-        message: 'Can’t reach the server. Check your connection and try again.',
+        message: 'Can’t reach the server. Check your connection.',
       });
     }
   });
@@ -59,7 +59,7 @@ describe('createClient', () => {
     });
     await expect(proxy.uploadPiece('u1', 5, piece)).rejects.toMatchObject({
       code: 'http_413',
-      message: 'This file is too large for this server.',
+      message: 'This file is too large.',
     });
   });
 
@@ -114,7 +114,7 @@ describe('createClient', () => {
       await expect(ask(MIN_SERVER_API_LEVEL - 1)).rejects.toMatchObject({
         status: 0,
         code: 'server_too_old',
-        message: 'Update your Carrel server.',
+        message: 'Update the server.',
       });
       expect(heard).toEqual([]);
       const now = await ask(MIN_SERVER_API_LEVEL).catch((e: ApiError) => e.status);

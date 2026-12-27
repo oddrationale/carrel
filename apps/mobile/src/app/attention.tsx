@@ -45,7 +45,7 @@ export default function AttentionScreen() {
     if (!bookId || !editionId) return;
     setBusy(id);
     await removeFile(editionId, {
-      title: 'Delete this copy?',
+      title: 'Permanently delete this copy?',
       done: 'Deleted the copy.',
       more: async () => {
         const copies = copyWords(await client.book(bookId), editionId);
@@ -126,9 +126,7 @@ export default function AttentionScreen() {
           <ActivityIndicator className="py-6" />
         ) : (
           <Text className="px-4 pt-4">
-            {needs.isError
-              ? 'Can’t load this. Check your connection and try again.'
-              : 'Nothing needs attention.'}
+            {needs.isError ? 'Can’t load this. Check your connection.' : 'Nothing needs attention.'}
           </Text>
         )}
       </ScrollView>

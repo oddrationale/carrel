@@ -179,7 +179,7 @@ export async function decideRequest(
   const [n] = await ctx.sql<{ n: number }[]>`
     select count(*)::int as n from access_tokens where user_id = ${ctx.viewer.userId}::uuid`;
   if ((n?.n ?? 0) >= MAX_TOKENS)
-    throw conflict('You have too many connections. Revoke one you don’t use first.', 'too_many');
+    throw conflict('Too many connections. Revoke one first.', 'too_many');
   const code = newSecret(`${TOKEN_PREFIX}oac_`);
   await ctx.sql`
     insert into oauth_codes (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge, scope, expires_at)

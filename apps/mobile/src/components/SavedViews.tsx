@@ -170,8 +170,6 @@ function ViewNameSheet({
             setTaken(false);
           }}
           maxLength={VIEW_NAME_MAX}
-
-          hint="Only you see your views."
           autoFocus
           returnKeyType="done"
           // (Taking a name over is only for the button that says so.)
@@ -201,7 +199,7 @@ export function useDeleteView(onDeleted: (view: SavedView) => void) {
     snack.show(`Deleted “${view.name}”.`);
   };
   return (view: SavedView) =>
-    Alert.alert('Delete this view?', 'The books stay in your library. This can’t be undone.', [
+    Alert.alert(`Permanently delete view “${view.name}”?`, undefined, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => void remove(view) },
     ]);
@@ -222,7 +220,7 @@ export function ViewMenu({ view, onDelete }: { view: SavedView; onDelete: () => 
         visible={open === 'menu'}
         onClose={() => setOpen(null)}
         title={view.name}
-        note={away ? NEEDS_CONNECTION : 'Only you see your views.'}
+        note={away ? NEEDS_CONNECTION : undefined}
       >
         <SheetAction
           icon="pencil"

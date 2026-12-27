@@ -44,10 +44,7 @@ export function saveView(ctx: PersonCtx, req: SaveViewRequest): Promise<SavedVie
     const before = items.find((v) => sameName(v.name, req.name));
     if (before && !req.replace) throw nameTaken(before.name);
     if (!before && items.length >= VIEWS_MAX)
-      throw conflict(
-        `You have ${VIEWS_MAX} views, the maximum. Delete one first.`,
-        'too_many_views',
-      );
+      throw conflict(`You have ${VIEWS_MAX} views. Delete one first.`, 'too_many_views');
     const view: SavedView = {
       id: before?.id ?? randomUUID(),
       name: req.name,

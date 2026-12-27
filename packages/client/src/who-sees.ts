@@ -54,12 +54,10 @@ export interface WhoSeesOptions {
   onSettled: () => void;
 }
 
-export const STILL_BUSY = 'Your last change is still being saved. Try again.';
+export const STILL_BUSY = 'Still saving your last change. Try again.';
 
 export const messageOf = (e: unknown) =>
-  e instanceof ApiError
-    ? e.message
-    : 'Can’t reach the server. Check your connection and try again.';
+  e instanceof ApiError ? e.message : 'Can’t reach the server. Check your connection.';
 
 const showsFile = (a: PreviewResponse): SetEditionHiddenEffects[] =>
   a.effects.operation === 'setEditionHidden' ? [a.effects] : [];

@@ -38,7 +38,7 @@ function problemOf(error: unknown): Problem | undefined {
       return { text: FAILED.message };
     }
   if (name === 'agent_limit' || name === 'agent_failed') return { text: message!, ended: true };
-  return { text: 'Can’t reach the server. Check your connection and try again.', lost: true };
+  return { text: 'Can’t reach the server. Check your connection.', lost: true };
 }
 
 /** Carrel's own question before it does something, in Carrel's words. A yes counts for just this one. */
@@ -47,7 +47,14 @@ export interface ChatQuestion {
   id: string;
   key: string;
   words: string;
+  /** What the button for yes says */
+  action: string;
   deletes: boolean;
+}
+interface ToolArguments {
+  restore?: boolean;
+  shared?: boolean;
+  book_ids?: string[];
 }
 function questionOf({ id, value }: { id?: string; value?: unknown }): ChatQuestion[] {
   const {
@@ -58,12 +65,23 @@ function questionOf({ id, value }: { id?: string; value?: unknown }): ChatQuesti
   } = (value ?? {}) as {
     type?: string;
     tool?: string;
-    arguments?: { restore?: boolean };
+    arguments?: ToolArguments;
     requests?: Record<string, { message: string }>;
   };
   const [first] = type === 'mcp_elicitation' ? Object.entries(requests ?? {}) : [];
   const deletes = tool === 'delete_for_good' || (tool === 'move_to_trash' && !args?.restore);
-  return id && first ? [{ id, key: first[0], words: first[1].message, deletes }] : [];
+  return id && first
+    ? [{ id, key: first[0], words: first[1].message, action: actionOf(tool, args), deletes }]
+    : [];
+}
+/** What the button for yes says. "Continue" where the call doesn't tell, as for one file: that is shared or shown. */
+export function actionOf(tool: string | undefined, args: ToolArguments | undefined): string {
+  if (tool === 'delete_for_good') return 'Delete';
+  if (tool === 'move_files') return 'Move';
+  if (tool === 'move_to_trash' && args) return args.restore ? 'Restore' : 'Move to trash';
+  if (tool === 'set_sharing' && args?.book_ids && args.shared !== undefined)
+    return args.shared ? 'Share' : 'Stop sharing';
+  return 'Continue';
 }
 /** LangSmith has no access to the library for this person. */
 const cantOpen = ({ value }: { value?: unknown }) =>

@@ -290,7 +290,6 @@ export default function PdfReaderView({
               <p className="text-heading">Can’t open this book</p>
               <p className="text-caption" style={{ color: pal.muted }}>
                 {problem.message}
-                {canDownload(problem.kind) && ' Download it to open it in another app.'}
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-3">
@@ -518,15 +517,9 @@ function ViewPanel({
       <ThemeChoice pal={pal} theme={theme} label="Page colour" className="mt-5" onTheme={onTheme} />
       {theme === 'dark' && (
         <div className="mt-4 flex min-h-12 items-center justify-between gap-4">
-          <div>
-            <p className="text-body">Invert images</p>
-            <p id="darken-note" className="text-caption" style={{ color: pal.muted }}>
-              For scanned pages.
-            </p>
-          </div>
+          <p className="text-body">Invert images</p>
           <Switch
             label="Invert images"
-            describedBy="darken-note"
             checked={pictures === 'invert'}
             onChange={(on) => onPictures(on ? 'invert' : 'keep')}
           />

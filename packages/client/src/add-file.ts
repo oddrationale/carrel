@@ -10,7 +10,7 @@ import { booksOf } from './send-books.js';
 import type { Sent } from './send-file.js';
 import { changeWhoSees, wasRefused } from './share-preview.js';
 
-const NO_ANSWER = 'Can’t reach the server. Check your connection and try again.';
+const NO_ANSWER = 'Can’t reach the server. Check your connection.';
 const MAYBE_ADDED = 'The server didn’t answer. The file may have been added.';
 const FAILED = 'Something went wrong. Try again.';
 const why = (e: unknown) =>
@@ -111,14 +111,13 @@ export function createFileAdder<F extends { name: string; size: number }>(
         () => true,
       ));
     changed();
-    if (signal.aborted)
-      return left && say('The file was already added. You can delete it under Files.');
+    if (signal.aborted) return left && say('The file was already added.');
     close();
     say(
       notShared === 'refused'
-        ? 'Added, but not shared. Only you can see it.'
+        ? 'Added, but not shared.'
         : notShared
-          ? 'Added. Check the book’s page to see if it is shared.'
+          ? 'Added. Check who can see it on the book page.'
           : !theirs && !book.shared
             ? 'Added.'
             : share

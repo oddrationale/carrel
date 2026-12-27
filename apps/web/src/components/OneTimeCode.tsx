@@ -31,7 +31,7 @@ export function DeviceCode() {
             <CodeBox code={made.code} label="the code" />
           </div>
           <p className="text-caption text-text-muted">
-            Works once, for 15 minutes. Don’t share it.
+            Expires in 15 minutes. Don’t share this code.
           </p>
         </>
       )}

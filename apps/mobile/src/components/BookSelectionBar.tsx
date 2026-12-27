@@ -84,7 +84,7 @@ function ActiveBar({
       const books = await all(current);
       if (current()) dispatch({ type: 'add', books: [...books] });
     } catch {
-      if (current()) snack.show('Can’t select these books. Check your connection and try again.');
+      if (current()) snack.show('Can’t select these books. Check your connection.');
     } finally {
       loadingRef.current = false;
       setLoading(false);

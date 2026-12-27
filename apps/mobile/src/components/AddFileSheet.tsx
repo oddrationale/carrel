@@ -70,7 +70,7 @@ export function AddFileSheet({ book, onClose }: { book: BookDetail; onClose: () 
       }
     >
       <View className="gap-4 px-6">
-        <Text>Choose an EPUB, PDF or audiobook of “{book.title}”.</Text>
+        <Text>EPUB, PDF or audiobook</Text>
         {files[0] ? (
           <View className="flex-row items-center gap-3 rounded-[12px] bg-surface-2 px-4 py-3">
             <View className="min-w-0 flex-1">
@@ -102,11 +102,7 @@ export function AddFileSheet({ book, onClose }: { book: BookDetail; onClose: () 
           <View className="gap-2">
             <ProgressBar value={fraction} />
             <Text variant="caption" muted accessibilityLiveRegion="polite">
-              {offline
-                ? 'Waiting for connection…'
-                : fraction < 1
-                  ? 'Uploading. Keep Carrel open.'
-                  : 'Adding…'}
+              {offline ? 'Waiting for connection…' : fraction < 1 ? 'Keep Carrel open.' : 'Adding…'}
             </Text>
           </View>
         ) : null}

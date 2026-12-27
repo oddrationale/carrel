@@ -4,7 +4,7 @@
  * agent. A mark goes with them. It stands for exactly these facts, and an agent's change only goes through with it.
  */
 import { z } from 'zod';
-import { derivedKindLabel, fileSize } from './format.js';
+import { derivedKindLabel, fileSize, plural } from './format.js';
 import {
   HideEditionRequest,
   PatchDerivedRequest,
@@ -319,7 +319,7 @@ export type PreviewRequest = z.infer<typeof PreviewRequest>;
 export type PreviewResponse = z.infer<typeof PreviewResponse>;
 export type NotAgreedBody = z.infer<typeof NotAgreedBody>;
 
-export const STAYS_WITH_THEM = 'What people downloaded stays with them.';
+export const STAYS_WITH_THEM = 'Downloaded copies stay.';
 
 export interface EffectWords {
   title: string;
@@ -375,27 +375,26 @@ function editionWords(e: DeleteEditionEffects): Draft {
   const { edition, lost, highlightsMove: move } = e;
   const name = `“${edition.title}” (${edition.label}, ${fileSize(edition.sizeBytes)})`;
   const goes = [
-    lost.place && `your ${edition.kind === 'audiobook' ? 'listening' : 'reading'} place in it`,
-    lost.bookmarks && `your bookmarks in it (${lost.bookmarks})`,
-    lost.highlights && `your highlights in it (${lost.highlights}), with their notes`,
+    lost.place && 'your place',
+    lost.bookmarks && plural(lost.bookmarks, 'bookmark'),
+    lost.highlights && plural(lost.highlights, 'highlight'),
     lost.readAlongWith.length > 0 && `its read-along with ${quoted(lost.readAlongWith)}`,
     lost.transcript && 'its transcript',
     lost.notes.length > 0 &&
-      `your study material for its chapters, in all versions: ${lost.notes.map((n) => `“${n.title}” (${derivedKindLabel(n.kind)})`).join(', ')}`,
+      `your study material for its chapters: ${lost.notes.map((n) => `“${n.title}” (${derivedKindLabel(n.kind)})`).join(', ')}`,
   ].filter(Boolean);
   const who = e.seenBy === 'sharer' ? `“${e.sharer}”` : 'Everyone else';
   return {
-    title: `Delete this ${edition.kind}?`,
+    title: `Permanently delete this ${edition.kind}?`,
     paragraphs: [
-      `${name} is deleted from ${bookName(e.book)}${goes.length ? `, with ${goes.join('; ')}` : ''}.`,
+      `${name} in ${bookName(e.book)}.`,
+      goes.length > 0 && `Also deleted: ${goes.join('; ')}.`,
       !!move &&
-        `Your highlights in it (${move.count}), with their notes, move to “${move.to.title}” (${move.to.label}).`,
-      e.seenBy !== 'you' &&
-        `${who} loses it, their place in it and any read-along they made with it. ${STAYS_WITH_THEM}`,
+        `Your ${plural(move.count, 'highlight')} in it ${move.count === 1 ? 'moves' : 'move'} to “${move.to.title}” (${move.to.label}).`,
+      e.seenBy !== 'you' && `${who} loses it, with their place and read-alongs.`,
       lost.notes.some((n) => n.shared) &&
-        `Others lose ${quoted(lost.notes.filter((n) => n.shared))} too, which you share.`,
-      'This can’t be undone.',
-      edition.imported && 'The original stays in its watched folder. Carrel won’t import it again.',
+        `Others lose ${quoted(lost.notes.filter((n) => n.shared))} too.`,
+      edition.imported && 'The original stays in its watched folder.',
     ],
     done: `Deleted the ${edition.kind} ${name}`,
   };
@@ -406,13 +405,9 @@ function replacedWords({ book, edition, files }: DeleteReplacedAudioEffects): Dr
   const size = fileSize(files.reduce((n, f) => n + f.sizeBytes, 0));
   const what = `${files.length} older audio ${one ? 'file' : 'files'} of “${edition.title}” in ${bookName(book)} (${size})`;
   return {
-    title: 'Delete the older audio?',
+    title: 'Permanently delete the older audio?',
     paragraphs: files.length
-      ? [
-          `${what} ${one ? 'is' : 'are'} deleted:`,
-          ...files.map((f) => `“${f.name}”`),
-          'The current audio stays. This can’t be undone.',
-        ]
+      ? [`${what}:`, ...files.map((f) => `“${f.name}”`)]
       : [`“${edition.title}” has no older audio.`],
     done: files.length ? `Deleted ${what}` : `“${edition.title}” has no older audio`,
   };
@@ -458,8 +453,8 @@ function itemSharingWords(e: SetDerivedSharingEffects): Draft {
       title: 'Stop sharing this?',
       paragraphs: [
         e.undo.how === 'none'
-          ? `Only you see ${item} now, because the book isn’t shared. If you share the book again, this stays private.`
-          : `Only you will see ${item}. You can share it again at any time.`,
+          ? `Only you see ${item} now. It stays private if you share the book again.`
+          : `Only you will see ${item}.`,
         STAYS_WITH_THEM,
       ],
       done,
@@ -470,11 +465,10 @@ function itemSharingWords(e: SetDerivedSharingEffects): Draft {
       : { title: `Share this with “${e.hiddenBy}”?`, yes: 'Share' }),
     paragraphs: [
       e.hiddenBy === undefined
-        ? `Everyone who sees the book will be able to read ${item}.`
-        : `Only “${e.hiddenBy}”, who owns the book, will be able to read ${item}. They hide it from everyone else, but can show it at any time.`,
-      !!e.item.fromUnseen && `It was ${FROM_UNSEEN}, and may tell them what is in that file.`,
+        ? `Everyone who sees the book can read ${item}.`
+        : `Only “${e.hiddenBy}” can read ${item} for now. They can show it to everyone.`,
+      !!e.item.fromUnseen && `It was ${FROM_UNSEEN}.`,
       'Others always see the newest version.',
-      `You can stop sharing at any time. ${STAYS_WITH_THEM}`,
     ],
     done,
   };
@@ -487,18 +481,12 @@ function itemHiddenWords(e: SetDerivedHiddenEffects): Draft {
   return e.hidden
     ? {
         title: 'Hide this from others?',
-        paragraphs: [
-          `Only you and “${e.madeBy}” will see ${item}. You can show it again at any time.`,
-          STAYS_WITH_THEM,
-        ],
+        paragraphs: [`Only you and “${e.madeBy}” will see ${item}.`, STAYS_WITH_THEM],
         done,
       }
     : {
         title: 'Show this to everyone?',
-        paragraphs: [
-          `Everyone who sees the book will be able to read ${item}.`,
-          `You can hide it again at any time. ${STAYS_WITH_THEM}`,
-        ],
+        paragraphs: [`Everyone who sees the book can read ${item}.`],
         done,
       };
 }
@@ -579,7 +567,7 @@ function bookSharingWords(e: SetBookSharingEffects): Draft {
   };
 }
 
-const USE = 'be able to read, listen to and download';
+const USE = 'can read, listen to and download';
 
 function editionSharingWords(e: SetEditionSharingEffects): Draft {
   const file = `“${e.edition.title}” in ${bookName(e.book)}`;
@@ -589,10 +577,7 @@ function editionSharingWords(e: SetEditionSharingEffects): Draft {
   if (!e.shared)
     return {
       title: 'Stop sharing this?',
-      paragraphs: [
-        `Only you will see ${file}. You can share it again at any time.`,
-        STAYS_WITH_THEM,
-      ],
+      paragraphs: [`Only you will see ${file}.`, STAYS_WITH_THEM],
       done,
     };
   return {
@@ -601,10 +586,9 @@ function editionSharingWords(e: SetEditionSharingEffects): Draft {
       : { title: `Share this with “${e.hiddenBy}”?`, yes: 'Share' }),
     paragraphs: [
       e.hiddenBy === undefined
-        ? `Everyone who sees the book will ${USE} ${file}.`
-        : `Only “${e.hiddenBy}”, who owns the book, will ${USE} ${file}. They hide it from everyone else, but can show it at any time.`,
+        ? `Everyone who sees the book ${USE} ${file}.`
+        : `Only “${e.hiddenBy}” ${USE} ${file} for now. They can show it to everyone.`,
       getsAlong(e),
-      `You can stop sharing at any time. ${STAYS_WITH_THEM}`,
     ],
     done,
   };
@@ -624,7 +608,7 @@ function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
     return {
       title: 'Hide this from others?',
       paragraphs: [
-        `Only you${e.yours ? '' : ' and the person who added it'} will see ${file}. You can show it again at any time.`,
+        `Only you${e.yours ? '' : ' and the person who added it'} will see ${file}.`,
         STAYS_WITH_THEM,
       ],
       done,
@@ -633,16 +617,10 @@ function editionHiddenWords(e: SetEditionHiddenEffects): Draft {
     title: 'Show this to everyone?',
     paragraphs: [
       seen
-        ? `Everyone who sees the book will ${USE} ${file}.`
-        : `Only you see ${bookName(e.book)} now. When you share it, everyone will also ${USE} “${e.edition.title}”.`,
+        ? `Everyone who sees the book ${USE} ${file}.`
+        : `Only you see ${bookName(e.book)} now. When you share it, everyone gets “${e.edition.title}” too.`,
       seen && getsAlong(e),
-      `${
-        seen && e.undo.how === 'none'
-          ? 'You can’t hide it again while you share the book, because others need a file to open. You can stop sharing the book instead.'
-          : seen || !e.yours
-            ? 'You can hide it again at any time.'
-            : 'You can hide it again when you share the book.'
-      } ${STAYS_WITH_THEM}`,
+      seen && e.undo.how === 'none' && 'You can’t hide it again while you share the book.',
     ],
     done,
   };
@@ -655,10 +633,9 @@ export const showFilesWords = (
 ): Pick<EffectWords, 'title' | 'paragraphs' | 'yes'> => ({
   title: `Show ${all.length} files to everyone?`,
   paragraphs: [
-    `Everyone who sees “${all[0]!.book.title}” will ${USE}:\n${lines.join('\n')}`,
+    `Everyone who sees “${all[0]!.book.title}” ${USE}:\n${lines.join('\n')}`,
     // (One of them may bring what only comes along with another one, so it isn't asked of each.)
-    'Any transcripts and read-alongs of these files will be shared too.',
-    `You can hide them again at any time. ${STAYS_WITH_THEM}`,
+    'Their transcripts and read-alongs are shared too.',
   ],
 });
 
@@ -744,7 +721,7 @@ function booksWords(books: OfBooks[]): Draft {
   return {
     title: `Permanently delete ${named(all)}?`,
     paragraphs: [
-      `${named(all)} and ${its} files, places, notes and cards are deleted. This can’t be undone.`,
+      `${named(all)} and ${its} files, places, notes and cards are permanently deleted.`,
       ...list(all, 'you shared it'),
       shared.length > 0 && `You shared ${share}. ${OTHERS_KEEP}`,
       'Original files in watched folders stay.',

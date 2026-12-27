@@ -21,6 +21,7 @@ import {
   useMe,
   useQueryKey,
   useTokenActivity,
+  useUpdateServer,
 } from '@/api/queries';
 import { Button } from '@/components/Button';
 import { Code } from '@/components/Code';
@@ -46,6 +47,7 @@ function usedLine(t: AccessToken): string {
 /** Settings → Connections: the MCP address, signed-in apps, access tokens, and what agents changed. */
 export default function ConnectionsScreen() {
   const insets = useSafeAreaInsets();
+  const updateServer = useUpdateServer();
   const { colors } = useTheme();
   const { client } = useSession();
   const snack = useSnackbar();
@@ -97,23 +99,19 @@ export default function ConnectionsScreen() {
   };
   const revoke = (t: AccessToken) => {
     const app = t.kind === 'app';
-    Alert.alert(
-      app ? `Disconnect ${t.name}?` : `Revoke “${t.name}”?`,
-      `${app ? 'It loses' : 'Agents that use it lose'} access immediately. Cards and notes stay.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: app ? 'Disconnect' : 'Revoke',
-          style: 'destructive',
-          onPress: () =>
-            void client
-              .revokeAccessToken(t.id)
-              .then(refresh)
-              .then(() => snack.show(app ? `Disconnected ${t.name}.` : `Revoked “${t.name}”.`))
-              .catch(failed),
-        },
-      ],
-    );
+    Alert.alert(app ? `Disconnect ${t.name}?` : `Revoke token “${t.name}”?`, undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: app ? 'Disconnect' : 'Revoke',
+        style: 'destructive',
+        onPress: () =>
+          void client
+            .revokeAccessToken(t.id)
+            .then(refresh)
+            .then(() => snack.show(app ? `Disconnected ${t.name}.` : `Revoked “${t.name}”.`))
+            .catch(failed),
+      },
+    ]);
   };
   const loadError = info.error ?? tokens.error;
   const signIn = !!info.data?.signIn;
@@ -122,15 +120,11 @@ export default function ConnectionsScreen() {
     <View className="flex-1 bg-bg">
       <TopBar title="Connections" onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
-        <Text muted className="px-4 pt-2">
-          Connect an AI agent to your library.
-        </Text>
-
         {loadError ? (
           <View className="gap-3 px-4 pt-6">
             <Text tone="danger">
               {'status' in loadError && loadError.status === 404
-                ? 'Update your Carrel server to connect agents.'
+                ? `${updateServer}.`
                 : loadError.message}
             </Text>
           </View>
@@ -163,9 +157,7 @@ export default function ConnectionsScreen() {
             ))}
 
             <GroupLabel>Access tokens</GroupLabel>
-            <Text variant="caption" muted className="px-4 pb-1">
-              For scripts and agents that can’t sign in.
-            </Text>
+
             {items.map((t) => (
               <ListRow
                 key={t.id}
@@ -224,11 +216,7 @@ export default function ConnectionsScreen() {
         visible={open}
         onClose={close}
         title={made ? `“${made.item.name}” created` : 'New access token'}
-        note={
-          made
-            ? 'Copy the token now. You can’t see it again. Use it as a bearer token with the MCP address.'
-            : undefined
-        }
+        note={made ? 'Copy it now. You can’t see it again.' : undefined}
         closeButton={false}
         footer={
           made ? (

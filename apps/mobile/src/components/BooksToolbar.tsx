@@ -128,7 +128,7 @@ export function BooksNotLoaded({ onAgain }: { onAgain: () => void }) {
   return (
     <View className="gap-3 px-4 pt-6">
       <Text variant="heading">Can’t load your books</Text>
-      <Text muted>Check your connection and try again.</Text>
+      <Text muted>Check your connection.</Text>
       <Button label="Try again" onPress={onAgain} />
     </View>
   );

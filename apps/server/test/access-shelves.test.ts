@@ -143,7 +143,7 @@ describe('changing a shared shelf', () => {
         const rows = await everyRow();
         expect(await status(ask()), `${name}: ${key}`).toBe(r.answers[i]);
         if (r.answers[i] === 403) {
-          await expect(ask()).rejects.toThrow('or the admin can rename or delete it');
+          await expect(ask()).rejects.toThrow('or the admin can rename or delete this shelf');
           expect(await everyRow()).toEqual(rows);
         } else expect(await everyRow(), `${name}: ${key}`).not.toEqual(rows);
         await restore();
@@ -158,7 +158,7 @@ describe('changing a shared shelf', () => {
         const a = await useAgreed(client, tool, { shelf_id: shelf, ...args() });
         expect(a.isError, `${name}, ${tool}: ${a.text}`).toBe(!may[i]);
         if (a.isError) expect(await everyRow()).toEqual(rows);
-        if (a.isError) expect(a.text).toContain('Only the person who created this shelf');
+        if (a.isError) expect(a.text).toContain('Only its creator or the admin');
         else expect(a.text).toContain('the shared shelf “For everyone”');
         await restore();
       }
@@ -290,7 +290,7 @@ it('never shows or counts a private book, whatever is in the table', async () =>
   const client = await connectAs(owner.writeToken);
   const asked = await use(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf });
   expect(asked.text).toMatch(
-    /^Nothing was changed.*“For everyone” with 1 book is deleted. Everyone loses this shelf/s,
+    /^Nothing was changed.*“For everyone” with 1 book is permanently deleted. Everyone loses this shelf/s,
   );
   expect(await shows('other')).toEqual([library.book]);
   const said = await useAgreed(client, 'delete_for_good', { what: 'shelf', shelf_id: shelf });

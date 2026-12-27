@@ -73,11 +73,11 @@ describe('adding a file to a book', () => {
     });
     // It's there, only not shared.
     expect((await adding(undefined, { failing: ['share e'] })).said).toEqual([
-      'Added. Check the book’s page to see if it is shared.',
+      'Added. Check who can see it on the book page.',
     ]);
     const error = new ApiError(403, 'forbidden', 'No.');
     expect((await adding(undefined, { failing: ['share e'], error })).said).toEqual([
-      'Added, but not shared. Only you can see it.',
+      'Added, but not shared.',
     ]);
   });
 
@@ -107,7 +107,7 @@ describe('adding a file to a book', () => {
       said: [],
     });
     expect((await adding(ADD, { failing: ['remove e'] })).said).toEqual([
-      'The file was already added. You can delete it under Files.',
+      'The file was already added.',
     ]);
   });
 
@@ -115,7 +115,7 @@ describe('adding a file to a book', () => {
     const lost = new ApiError(0, 'network_error', '');
     expect(await adding(undefined, { failing: [ADD], error: lost })).toMatchObject({
       said: [],
-      problem: 'Can’t reach the server. Check your connection and try again.',
+      problem: 'Can’t reach the server. Check your connection.',
     });
     const error = new ApiError(409, 'duplicate', '');
     expect(await adding(undefined, { failing: [ADD], error })).toMatchObject({

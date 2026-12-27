@@ -58,7 +58,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
       }
     >
       <div className="flex flex-col gap-4">
-        <p className="text-body">Choose an EPUB, PDF or audiobook of “{book.title}”.</p>
+        <p className="text-body">EPUB, PDF or audiobook</p>
         <input
           ref={input}
           type="file"
@@ -120,7 +120,7 @@ export function AddFileDialog({ book, onClose }: { book: BookDetail; onClose: ()
               {offline
                 ? 'Waiting for connection…'
                 : fraction < 1
-                  ? 'Uploading. Keep this tab open.'
+                  ? 'Keep this tab open.'
                   : 'Adding…'}
             </p>
           </div>

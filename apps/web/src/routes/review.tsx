@@ -223,9 +223,7 @@ export function ReviewPage() {
                 </div>
               )}
               <p className="mt-3 hidden text-center text-[12px] leading-4 text-text-muted sm:block">
-                {revealed
-                  ? 'Keys: 1 Again · 2 Hard · 3 Good · 4 Easy · U Undo'
-                  : 'Space shows the answer · E edits the card'}
+                Space Answer · 1–4 Rate · U Undo · E Edit
               </p>
             </div>
           </>

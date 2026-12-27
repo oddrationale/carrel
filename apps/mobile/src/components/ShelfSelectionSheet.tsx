@@ -110,7 +110,7 @@ export function TakeOffShelfSheet({
       }
     >
       <View className="gap-2 px-6">
-        <Text>{`The books stay in ${shelf.shared ? 'the library. This changes the shelf for everyone.' : 'your library.'}`}</Text>
+        {shelf.shared ? <Text>This changes the shelf for everyone.</Text> : null}
         {error ? (
           <Text tone="danger" accessibilityRole="alert">
             {error}

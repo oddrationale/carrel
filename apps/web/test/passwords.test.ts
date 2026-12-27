@@ -17,7 +17,7 @@ it('offers to turn passwords off only to who runs the server and has signed in w
   expect(passwordsLine(settings)?.turn).toBe('off');
   for (const over of [{ emailUsed: false }, { emailConfirmed: false }]) {
     const line = passwordsLine({ ...settings, ...over });
-    expect(line?.text).toMatch(/sign in with a code by email once/);
+    expect(line?.text).toMatch(/first sign in with a code by email/);
     expect(line?.turn).toBeUndefined();
   }
   expect(passwordsLine({ ...settings, owner: false })).toBeUndefined();
@@ -28,7 +28,9 @@ it('says that they are off, and lets only who runs the server turn them on', () 
   const off = { ...settings, passwords: false, passwordsOff: true };
   expect(passwordsLine(off)?.turn).toBe('on');
   expect(passwordsLine({ ...off, owner: false })).toMatchObject({ turn: undefined });
-  expect(passwordsLine({ ...off, passwords: true, canSend: false })?.text).toMatch(/work until/);
+  expect(passwordsLine({ ...off, passwords: true, canSend: false })?.text).toMatch(
+    /Passwords still work/,
+  );
 });
 
 it('names everyone who couldn’t sign in any more, before the button', () => {

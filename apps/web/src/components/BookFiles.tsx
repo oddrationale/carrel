@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { isLastShared, LAST_SHARED_LEAVES } from '@carrel/client';
+import { isLastShared, LAST_SHARED } from '@carrel/client';
 import {
   canChangeEdition,
   CHOOSE_FILE,
@@ -103,7 +103,7 @@ export function BookFiles({
     onSuccess: (done) => (onClose(), say(...done)),
     onError: (e) => {
       onClose();
-      if (isLastShared(e)) onLastShared(LAST_SHARED_LEAVES);
+      if (isLastShared(e)) onLastShared(LAST_SHARED);
       else say(errorMessage(e));
     },
     onSettled: () => void refresh(),
@@ -197,15 +197,13 @@ export function BookFiles({
       <RemoveEditionDialog
         editionId={e.id}
         olderAudio={!!only}
-        title={only?.title ?? `Delete this ${e.kind}?`}
+        title={only?.title ?? `Permanently delete this ${e.kind}?`}
         busy={remove.isPending}
         problem={remove.error ? removalError(remove.error) : undefined}
         onRemove={(mark) => remove.mutate({ e, mark, older: only?.done })}
         onStopSharing={() => {
           onClose();
-          onLastShared(
-            'This is the only file others can open in this book. To delete it, stop sharing the book first.',
-          );
+          onLastShared(LAST_SHARED);
         }}
         onClose={onClose}
       />
@@ -256,7 +254,6 @@ export function BookFiles({
             <Action
               key={m.to}
               icon={{ study: Layers, book: BookOpen, new: Plus }[m.to]}
-              hint={m.hint}
               disabled={act.isPending || (m.to === 'new' && !sure)}
               onClick={() => move(m)}
             >
@@ -350,7 +347,6 @@ export function BookFiles({
 
 function Action({
   icon: Icon,
-  hint,
   danger,
   disabled,
   testId,
@@ -358,8 +354,6 @@ function Action({
   children,
 }: {
   icon: LucideIcon;
-  /** What it says of the file, when the label isn't plain */
-  hint?: string;
   danger?: boolean;
   disabled?: boolean;
   testId?: string;
@@ -375,10 +369,7 @@ function Action({
       data-testid={testId}
     >
       <Icon size={22} strokeWidth={1.75} className="flex-none" />
-      <span className="grow">
-        {children}
-        {hint && <span className="text-caption text-text-muted">{hint}</span>}
-      </span>
+      <span className="grow">{children}</span>
     </button>
   );
 }

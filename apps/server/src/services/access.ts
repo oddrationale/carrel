@@ -525,7 +525,7 @@ export const holdShelf = (ctx: PersonCtx, id: string): Promise<ShelfRef> =>
 export async function changeShelf(ctx: PersonCtx, id: string): Promise<ShelfRef> {
   const s = await shelfRef(ctx, id, ctx.sql`for update`);
   if (!s.changeable)
-    throw forbidden('Only the person who created this shelf or the admin can rename or delete it.');
+    throw forbidden('Only its creator or the admin can rename or delete this shelf.');
   return s;
 }
 

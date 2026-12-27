@@ -1181,7 +1181,7 @@ describe('two at once', () => {
     // Each of the two was not the last when it was asked for. The second one is when its turn comes.
     const [first, last] = await inTurn(split(a), split(b));
     expect(first).toMatchObject({ id: expect.any(String) });
-    expect(String(last)).toMatch(/409 .*no other ebook or audiobook/);
+    expect(String(last)).toMatch(/409 .*only ebook or audiobook/);
     expect(await own()).toEqual([b]);
     await inOnePiece();
   });

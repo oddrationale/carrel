@@ -68,7 +68,7 @@ export function MergeDialog({
     gcTime: 0,
   });
   const [into, from] = both.data ?? [];
-  const words = into && from && mergeWords(from, into, as);
+  const words = into && from && mergeWords(from, into);
   const lines = into && from && fileLines([...into.editions, ...from.editions]);
   return (
     <Dialog
@@ -90,19 +90,16 @@ export function MergeDialog({
             <fieldset>
               <legend>The second book is:</legend>
               {MERGE_AS.map((m) => (
-                <label key={m.as} className="flex min-h-14 cursor-pointer items-start gap-3 py-2">
+                <label key={m.as} className="flex min-h-12 cursor-pointer items-center gap-3">
                   <input
                     type="radio"
                     name="merge-as"
-                    className="mt-1 h-5 w-5 flex-none accent-[var(--color-primary)]"
+                    className="h-5 w-5 flex-none accent-[var(--color-primary)]"
                     checked={as === m.as}
                     disabled={merge.isPending}
                     onChange={() => setAs(m.as)}
                   />
-                  <span>
-                    <span className="block">{m.label}</span>
-                    <span className="block text-caption text-text-muted">{m.hint}</span>
-                  </span>
+                  <span>{m.label}</span>
                 </label>
               ))}
             </fieldset>

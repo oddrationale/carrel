@@ -21,6 +21,7 @@ import {
   type BookDetail,
   type DerivedItemDetail,
   dayAndYear,
+  deleteItemTitle,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { useHowSure } from '../lib/how-sure';
@@ -69,7 +70,7 @@ export function NotesPage() {
           </Link>
         }
       >
-        {nf ? 'It may be deleted.' : errorMessage(item.error)}
+        {!nf && errorMessage(item.error)}
       </EmptyState>
     );
   }
@@ -224,9 +225,6 @@ function NotesView({
           <p className="flex items-center gap-2 text-body-strong">
             <EyeOff size={20} strokeWidth={1.75} /> Spoiler warning
           </p>
-          <p className="text-caption text-text-muted">
-            This covers parts of the book you haven’t reached.
-          </p>
           <button type="button" className="btn" onClick={() => setShown(true)}>
             Show anyway
           </button>
@@ -235,7 +233,7 @@ function NotesView({
       <Dialog
         open={confirm}
         onClose={() => setConfirm(false)}
-        title="Delete this?"
+        title={deleteItemTitle(item)}
         footer={
           <>
             <span className="flex-1" />
@@ -258,10 +256,7 @@ function NotesView({
           </>
         }
       >
-        <p className="text-body">
-          “{item.title}”{item.versions > 1 ? ` and its ${item.versions} versions` : ''} will be
-          deleted. {readByOthers && 'Others lose it too. '}This can’t be undone.
-        </p>
+        {readByOthers && <p className="text-body">Others lose it too.</p>}
       </Dialog>
     </article>
   );

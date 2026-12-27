@@ -37,6 +37,8 @@ function agentOf(app: AppCtx): AgentConfig {
 const unavailable = () =>
   new HttpError(502, 'agent_unavailable', 'Ask Carrel isn’t available. Try again later.');
 
+const chatChanged = () => conflict('This chat has changed. Open it again.', 'chat_changed');
+
 interface Request {
   method: string;
   headers: Record<string, string>;
@@ -72,8 +74,7 @@ async function request(url: string, { method, headers, body, gone }: Request): P
   if (chat && res.status === 404) throw notFound('Chat not found.');
   log.warn('Ask Carrel refused a request', { what, status: res.status });
   // (409: somebody has a chat with this id. 422: the question isn't open any more.)
-  if (chat && (res.status === 409 || res.status === 422))
-    throw conflict('This chat has changed. Open it again.', 'chat_changed');
+  if (chat && (res.status === 409 || res.status === 422)) throw chatChanged();
   throw unavailable();
 }
 
@@ -215,6 +216,58 @@ export async function chatRuns(
   return seenRuns(await (await ask(ctx, 'GET', `/threads/${id}/runs?status=${status}`)).json());
 }
 
+interface Messages {
+  messages?: { type: string; tool_calls?: { id: string; name: string }[]; tool_call_id?: string }[];
+}
+interface Waiting {
+  values?: Messages;
+  tasks: {
+    interrupts?: { id: string; value?: { requests?: Record<string, { message: string }> } }[];
+    /** When it's done, and the others of the same step aren't. Then its questions are over. */
+    result?: Messages | null;
+  }[];
+}
+
+/**
+ * Ends the calls that wait for an answer, and none of them is made: after a No, or a message instead of an answer. A No
+ * can't go to the agent as an answer. Its MCP client would first send the call once more without it, and if Carrel had
+ * nothing to ask any more by then, it would make the change. What had a Yes before is done, and its result stays.
+ */
+async function leaveWaiting(ctx: PersonCtx, id: string, no: string[] = []): Promise<void> {
+  const state = (await (await ask(ctx, 'GET', `/threads/${id}/state`)).json()) as Waiting;
+  const questions = state.tasks.flatMap((t) => (t.result ? [] : (t.interrupts ?? [])));
+  const refused = questions.filter((q) => no.includes(q.id));
+  if (refused.length < no.length) throw chatChanged();
+  const messages = state.values?.messages ?? [];
+  const results = state.tasks.flatMap((t) => t.result?.messages ?? []);
+  const done = [...messages, ...results].map((m) => m.tool_call_id);
+  const calls = messages.findLast((m) => m.type === 'ai')?.tool_calls ?? [];
+  const waiting = calls.filter((c) => !done.includes(c.id));
+  if (!questions.length || !waiting.length) return;
+  const words = refused.flatMap((q) =>
+    Object.values(q.value?.requests ?? {}).map((r) => r.message),
+  );
+  const content = [
+    'Nothing was changed.',
+    words.length
+      ? `Carrel asked the user this, and they said no:\n\n${words.join('\n\n')}\n\n`
+      : 'Carrel asked the user, and they wrote the next message instead of an answer.',
+    waiting.length > 1 &&
+      'No other call that waited was made either. If one of them is something else that the user still wants, make that call again.',
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  await ask(ctx, 'POST', `/threads/${id}/state`, {
+    body: {
+      values: {
+        messages: waiting.map((c) => ({ type: 'tool', name: c.name, tool_call_id: c.id, content })),
+      },
+      as_node: 'tools',
+    },
+  });
+}
+
 /** How an answer comes: whole messages after each step, and the words as they are written. */
 const STREAM_MODES = ['values', 'updates', 'messages-tuple'];
 
@@ -223,7 +276,7 @@ export interface ChatStream {
   run?: string;
 }
 
-/** Sends a message, or answers to questions. The agent goes on when the app closes, and `joinChat` finds it again. */
+/** Sends a message, or a Yes or No to a question. The agent goes on when the app closes, and `joinChat` finds it again. */
 export async function sendToChat(
   ctx: PersonCtx,
   id: string,
@@ -233,17 +286,24 @@ export async function sendToChat(
   agentOf(ctx);
   if (!(await tokenRow(ctx))) throw conflict('Turn on Ask Carrel in Settings first.', 'agent_off');
   const message = input?.messages[0];
+  const no = Object.entries(command?.resume ?? {})
+    .filter(([, { responses }]) => Object.values(responses).some((r) => r.action === 'decline'))
+    .map(([question]) => question);
   if (message) {
     const title = message.content.replace(/\s+/g, ' ').slice(0, 80);
     const body = { thread_id: id, if_exists: 'do_nothing', metadata: { title } };
-    await ask(ctx, 'POST', '/threads', { body });
-  }
+    const made = await ask(ctx, 'POST', '/threads', { body });
+    const { status } = (await made.json()) as { status?: string };
+    if (status === 'interrupted') await leaveWaiting(ctx, id);
+  } else if (no.length) await leaveWaiting(ctx, id, no);
   const res = await ask(ctx, 'POST', `/threads/${id}/runs/stream`, {
     body: {
       assistant_id: AGENT,
       ...(message
         ? { input: { messages: [{ type: 'human', ...message }] } }
-        : { command: { resume: answersOf(command!.resume) }, strict_resume: true }),
+        : no.length
+          ? { input: null }
+          : { command: { resume: yesTo(command!.resume) }, strict_resume: true }),
       stream_mode: STREAM_MODES,
       stream_resumable: true,
       on_disconnect: 'continue',
@@ -254,12 +314,10 @@ export async function sendToChat(
   return { body: seenEvents(res.body!), ...(run ? { run } : {}) };
 }
 
-/** As MCP has them: a yes comes with what was filled in, and Carrel's questions have nothing to fill in. */
-const answersOf = (resume: NonNullable<SendToChatRequest['command']>['resume']) =>
+/** As MCP has it: a yes comes with what was filled in, and Carrel's questions have nothing to fill in. */
+const yesTo = (resume: NonNullable<SendToChatRequest['command']>['resume']) =>
   mapValues(resume, ({ responses }) => ({
-    responses: mapValues(responses, ({ action }) =>
-      action === 'accept' ? { action, content: {} } : { action },
-    ),
+    responses: mapValues(responses, () => ({ action: 'accept', content: {} })),
   }));
 const mapValues = <A, B>(from: Record<string, A>, to: (a: A) => B): Record<string, B> =>
   Object.fromEntries(Object.entries(from).map(([k, v]) => [k, to(v)]));

@@ -44,8 +44,10 @@ export function whoSees(book: BookSummary | undefined, e: Edition): string {
     : 'The user shares this book, so everyone on this server sees the new file.';
 }
 
-/** So that a narration the user agreed to doesn't ask again at its next chapters. */
+/** So that a narration the user agreed to doesn't ask again at its next chapters. (Carrel's own agent gets no code.) */
 export async function laterChapters(ctx: PersonCtx, r: LibraryResult, e: Edition): Promise<string> {
+  const { by } = ctx.viewer;
+  if (by.kind === 'token' && by.token.ownAgent) return '';
   const code = r.agreed && e.kind === 'audiobook' && (await chaptersCode(ctx, e.id));
   return code
     ? `The user’s yes also covers chapters added later: send code ${code} with add_chapter_audio for this edition.`

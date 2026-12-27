@@ -91,16 +91,18 @@ it('asks in Carrel’s words, does it after a yes, and Recent changes says who i
   expect(await titles()).toEqual([DAYS, NIGHTS]);
 });
 
-it('does nothing after a no, or an answer to something else', async () => {
+it('does nothing without a yes to just this', async () => {
   const q = await call('move_to_trash', trash());
-  for (const action of ['decline', 'cancel']) {
-    const said = await call('move_to_trash', trash(), { [q.name!]: action });
-    expect(said).toMatchObject({ isError: true });
-    expect(said.text).toBe('Carrel asked the user, and they said no. Nothing was changed.');
-  }
   const other = await call('move_to_trash', { book_ids: [library.other] });
   expect(other.name).not.toBe(q.name);
-  for (const answers of [{ [other.name!]: 'accept' }, { agree_000000000000: 'accept' }, {}])
+  // (What a No in the chat does: own-agent-no.test.ts.)
+  for (const answers of [
+    { [q.name!]: 'decline' },
+    { [q.name!]: 'cancel' },
+    { [other.name!]: 'accept' },
+    { agree_000000000000: 'accept' },
+    {},
+  ])
     expect(await call('move_to_trash', trash(), answers)).toMatchObject({ name: q.name });
   expect(await titles()).toEqual([DAYS, NIGHTS]);
 });
@@ -149,6 +151,16 @@ it('never tells the model about codes, and takes none from it', async () => {
   expect(takeCode(mine)).toEqual([]);
   expect(JSON.stringify(mine) + agent.getInstructions()).not.toMatch(/\bcodes?\b/);
   expect(theirs.getInstructions()).toContain('without a code');
+
+  // Nor when a yes counts for later chapters too.
+  await shareBook(owner.ctx, library.book);
+  const chapters = [{ upload_id: library.audio }];
+  const add = { edition_id: library.audiobook, chapters };
+  const q = await call('add_chapter_audio', add);
+  const added = await call('add_chapter_audio', add, { [q.name!]: 'accept' });
+  expect(added.text).toMatch(/^Added audio for 1 chapter/);
+  expect(added.text).not.toMatch(/\bcodes?\b/);
+  await stopSharingBook(owner.ctx, library.book);
 
   // One that another agent got is no use either.
   const { text } = await use(theirs, 'move_to_trash', trash());

@@ -331,8 +331,7 @@ export const asOwner = requestsOf(() => owner);
 export const asOther = requestsOf(() => other);
 export const asThird = requestsOf(() => third);
 
-/** Someone's agent, with this token. */
-/** `capabilities`: what the agent's app can do, of the newest protocol */
+/** Someone's agent, with this token. `capabilities`: what its app can do, in the newest protocol. */
 export async function connectAs(token: string, capabilities?: object): Promise<Client> {
   const client = new Client(
     { name: 'test-agent', version: '1.0.0' },

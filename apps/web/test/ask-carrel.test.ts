@@ -345,31 +345,35 @@ test('Carrel’s question has Yes and No, also after a reload, and the answer go
   expect(await yes(page).count()).toBe(0);
 });
 
-test('two questions are answered one by one', async ({ onTestFinished }) => {
+test('two questions come one after the other', async ({ onTestFinished }) => {
   const page = await open('/', onTestFinished);
   await button(page).click();
   await ask(page, 'Delete both');
   fake.lookUp();
   fake.ask('The first one goes.', 'The second one goes.');
-  await expect.poll(() => yes(page).count()).toBe(2);
-  // (The second one brings something back.)
-  const red = await yes(page).evaluateAll((all) =>
-    all.map((b) => b.classList.contains('btn-danger-outline')),
-  );
-  expect(red).toEqual([true, false]);
-  await no(page).first().click();
+  const words = () => messages(page).getByRole('alert').allInnerTexts();
+  await expect.poll(words).toEqual(['The first one goes.']);
+  const red = () => yes(page).evaluate((b) => b.classList.contains('btn-danger-outline'));
+  expect(await red()).toBe(true);
+  await yes(page).click();
   await expect.poll(() => asked().length).toBe(2);
   expect(asked()[1]!.body.command.resume).toEqual({
-    stop0: { responses: { agree_0: { action: 'decline' } } },
+    stop0: { responses: { agree_0: { action: 'accept' } } },
   });
   fake.stopped();
-  await expect
-    .poll(() => messages(page).getByRole('alert').allInnerTexts())
-    .toEqual(['The second one goes.']);
-  await yes(page).click();
+  await expect.poll(words).toEqual(['The second one goes.']);
+  // (This one brings something back.)
+  expect(await red()).toBe(false);
+  await no(page).click();
   await expect.poll(() => asked().length).toBe(3);
-  expect(Object.keys(asked()[2]!.body.command.resume)).toEqual(['stop1']);
+  expect(asked()[2]!.body.command.resume).toEqual({
+    stop1: { responses: { agree_1: { action: 'decline' } } },
+  });
+  fake.found();
+  fake.write('Then I leave the second one.');
   fake.end();
+  await reads(page, 'Then I leave the second one.');
+  expect(await yes(page).count()).toBe(0);
 });
 
 test('a message instead of an answer is no yes', async ({ onTestFinished }) => {

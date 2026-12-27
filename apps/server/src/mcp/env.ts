@@ -97,7 +97,7 @@ export const toolNeeds = new Map<string, Needs>();
  * With Carrel's own agent, Carrel asks the person itself: its words show in the chat with Yes and No, and the answer
  * comes back here past the model, which never sees a code. The question's name is its mark, made from who asks, the
  * words and all they depend on. So a yes counts for just this question: when anything is different by now, it has
- * another name, and it is asked again.
+ * another name, and it is asked again. A no never comes here (`leaveWaiting` in services/own-agent.ts).
  */
 async function askedInChat(
   env: ToolEnv,
@@ -116,11 +116,8 @@ async function askedInChat(
     return await run();
   } catch (e) {
     const answers = sctx.mcpReq.inputResponses as Record<string, { action?: string }> | undefined;
-    const answer = e instanceof AskFirst && answers?.[nameOf(e)];
-    if (!answer) return ask(e);
-    if (answer.action !== 'accept')
-      return failed('Carrel asked the user, and they said no. Nothing was changed.');
-    return run(e.mark).catch(ask);
+    const yes = e instanceof AskFirst && answers?.[nameOf(e)]?.action === 'accept';
+    return yes ? run(e.mark).catch(ask) : ask(e);
   }
 }
 const nameOf = (e: AskFirst) => `agree_${e.mark}`;

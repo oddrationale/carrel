@@ -263,7 +263,8 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
   const problem = isLoading ? undefined : problemOf(chat.error);
 
   const open = isLoading || problem ? [] : chat.interrupts;
-  const questions = open.flatMap(questionOf);
+  // (One at a time: a No ends the others too, and the agent calls again what is still wanted.)
+  const questions = open.flatMap(questionOf).slice(0, 1);
   const reply = (q: Question, action: 'accept' | 'decline') => {
     atEnd.current = true;
     const responses = { [q.key]: { action } };

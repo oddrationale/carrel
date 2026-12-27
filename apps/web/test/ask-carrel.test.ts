@@ -135,6 +135,8 @@ test('an answer comes word by word, and says when it looks something up', async 
   fake.found();
   fake.lookUp('execute');
   await says(page, 'Working with files…');
+  fake.event('custom', { audio: { work: 'narrate', percent: 42 } });
+  await says(page, 'Narrating… 42%');
   fake.found();
   fake.write('It begins ');
   await reads(page, 'It begins');

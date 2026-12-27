@@ -91,6 +91,27 @@ async function hasAllowance(app: AppCtx, chat: string): Promise<boolean> {
   return found.length > 0;
 }
 
+/**
+ * How far the paid work in a chat is, in percent, each time that it got further. It goes by the money: what is agreed
+ * to is the estimate and a tenth more (mcp/paid-audio.ts).
+ */
+export function audioProgress(ctx: PersonCtx, chat: string) {
+  let before: string | undefined;
+  return async (): Promise<{ audio: { work: AudioWork; percent: number } } | undefined> => {
+    const [a] = await ctx.sql<{ id: string; work: AudioWork; agreed: number; spent: number }[]>`
+      select a.id, a.work, a.agreed::float8 as agreed, a.spent::float8 as spent
+      from audio_allowances a join access_tokens t on t.id = a.token_id
+      where a.chat_id = ${chat}::uuid and t.user_id = ${ctx.viewer.userId}::uuid and a.opened_at is not null
+      order by a.opened_at desc limit 1`;
+    const now = a ? `${a.id} ${a.spent}` : '';
+    const further = before !== undefined && now !== before && !!a?.spent;
+    before = now;
+    if (!further) return;
+    const percent = Math.min(99, Math.round((a!.spent / a!.agreed) * 110));
+    return { audio: { work: a!.work, percent } };
+  };
+}
+
 // ---------------------------------------------------------------- each request
 
 const AT = 'https://openrouter.ai/api/v1';

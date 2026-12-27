@@ -21,7 +21,7 @@ import type {
 import type { AgentConfig } from '../config.js';
 import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
 import { seenEvents, seenRuns, seenState } from './own-agent-answers.js';
-import { agreedInChat } from './paid-audio.js';
+import { agreedInChat, audioProgress } from './paid-audio.js';
 import { createAccessToken, newAccessToken } from './tokens.js';
 import { conflict, forbidden, HttpError, notFound } from '../lib/http.js';
 import { errorKind, log } from '../lib/log.js';
@@ -317,6 +317,7 @@ const streams = new Map<string, number>();
 
 async function chatStream(
   ctx: PersonCtx,
+  id: string,
   open: () => Promise<Response>,
   joined?: string,
 ): Promise<ChatStream> {
@@ -333,7 +334,10 @@ async function chatStream(
     const res = await open();
     const run =
       joined ?? new RegExp(`/runs/(${UUID})$`).exec(res.headers.get('content-location') ?? '')?.[1];
-    return { body: seenEvents(res.body!, run, release), ...(run ? { run } : {}) };
+    return {
+      body: seenEvents(res.body!, run, release, audioProgress(ctx, id)),
+      ...(run ? { run } : {}),
+    };
   } catch (e) {
     release();
     throw e;
@@ -347,7 +351,7 @@ export async function sendToChat(
   { input, command }: SendToChatRequest,
   gone: AbortSignal,
 ): Promise<ChatStream> {
-  return chatStream(ctx, async () => {
+  return chatStream(ctx, id, async () => {
     agentOf(ctx);
     if (!(await tokenRow(ctx)))
       throw conflict('Turn on Ask Carrel in Settings first.', 'agent_off');
@@ -400,6 +404,7 @@ export async function joinChat(
 ): Promise<ChatStream> {
   return chatStream(
     ctx,
+    id,
     async () => {
       const path = `/threads/${id}/runs/${run}`;
       // A run can finish between losing the connection and coming back for its last words.

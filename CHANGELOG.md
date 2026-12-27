@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.44.0](https://github.com/oddrationale/carrel/compare/v0.43.0...v0.44.0) (2026-12-27)
+
+
+### New
+
+* Ask Carrel can work with files ([#452](https://github.com/oddrationale/carrel/issues/452)) ([d1233b9](https://github.com/oddrationale/carrel/commit/d1233b9fb802f321eb389cd8c0dacaa20a190a7d))
+
+
+### Fixed
+
+* Sandboxes of deleted chats are cleaned up on servers with docker-compose.yml ([#456](https://github.com/oddrationale/carrel/issues/456)) ([6197d67](https://github.com/oddrationale/carrel/commit/6197d67199cf5b46a844d7289e750ea093bb161f))
+
 ## [0.43.0](https://github.com/oddrationale/carrel/compare/v0.42.0...v0.43.0) (2026-12-27)
 
 

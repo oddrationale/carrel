@@ -12,8 +12,8 @@ const LONG = 6;
  * sees it. One that takes some away lowers it.
  */
 export const WORDS: Record<App, number> = {
-  web: 392,
-  android: 562,
+  web: 396,
+  android: 566,
   shared: 950,
   server: 1354,
   questions: 259,
@@ -24,7 +24,7 @@ const SLACK = 25;
 /** Texts that may be longer, and why. */
 const LONGER: Record<string, string> = {
   'Didn’t change it? Someone else': 'someone lost their account: all steps to get it back',
-  'On …, their account': 'someone’s account: what is deleted, when, and what stays',
+  'They lose access now. On …': 'someone’s account: what is deleted, when, and what stays',
   'Call it without a code': 'for the agent',
   'Nothing was changed…': 'for the agent',
   'No other call that waited': 'for the agent',

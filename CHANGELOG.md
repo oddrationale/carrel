@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.47.0](https://github.com/oddrationale/carrel/compare/v0.46.0...v0.47.0) (2026-12-27)
+
+
+### New
+
+* Ask Carrel narrates and transcribes books ([#481](https://github.com/oddrationale/carrel/issues/481)) ([ada43fc](https://github.com/oddrationale/carrel/commit/ada43fc4d5a3d3eca6dc06575b4d99d60b7b26ad))
+* Let admins keep Ask Carrel text out of deployment traces ([#479](https://github.com/oddrationale/carrel/issues/479)) ([fec3f59](https://github.com/oddrationale/carrel/commit/fec3f59cafbbb0e1a668d243a964ed3e8b531c24))
+* Let the admin offer Ask Carrel to each person ([#482](https://github.com/oddrationale/carrel/issues/482)) ([8473cea](https://github.com/oddrationale/carrel/commit/8473cea02e474ff0ed35d536d5e8db0ca82ab4bf))
+* The chat shows how far a narration or transcript is ([#484](https://github.com/oddrationale/carrel/issues/484)) ([1110f16](https://github.com/oddrationale/carrel/commit/1110f16dadfb77f35a3eca4f935fd7cf4c445595))
+
+
+### Fixed
+
+* Give the app update of a release a time limit ([#483](https://github.com/oddrationale/carrel/issues/483)) ([8b13d42](https://github.com/oddrationale/carrel/commit/8b13d423d17f69f134fe7daac1f5a78c31db1d1e))
+
 ## [0.46.0](https://github.com/oddrationale/carrel/compare/v0.45.5...v0.46.0) (2026-12-27)
 
 

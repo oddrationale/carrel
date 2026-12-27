@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { calls } from '../src/agent/deploy.js';
 
 const settings = {
+  ASK_CARREL_PRIVATE: 'off',
   LANGSMITH_API_KEY: 'fake-key',
   LANGSMITH_WORKSPACE_ID: 'fake-workspace',
   MDA_INGRESS_SECRET: 'fake-secret-of-at-least-32-characters',
@@ -18,7 +19,9 @@ describe('agent:deploy', () => {
     const deploy = calls([], env, read, Date.parse('2027-01-08T00:00:00Z'));
     expect(deploy.args.map((a) => a[0])).toEqual(['deploy']);
     expect(deploy.settings).toBe(
-      'MDA_INGRESS_SECRET=fake-secret-of-at-least-32-characters\nCARREL_URL=https://carrel.example.com\n',
+      'MDA_INGRESS_SECRET=fake-secret-of-at-least-32-characters\nCARREL_URL=https://carrel.example.com\n' +
+        'LANGSMITH_TRACING=true\nLANGSMITH_TRACING_V2=false\nLANGCHAIN_TRACING_V2=false\n' +
+        'LANGCHAIN_TRACING=false\nLANGSMITH_HIDE_INPUTS=false\nLANGSMITH_HIDE_OUTPUTS=false\nLANGSMITH_HIDE_METADATA=false\n',
     );
     expect(deploy.env).toMatchObject({
       LANGSMITH_API_KEY: 'fake-key',
@@ -28,6 +31,39 @@ describe('agent:deploy', () => {
     });
     // Other people on the computer can see arguments.
     expect(deploy.args.join(' ')).not.toMatch(/fake/);
+  });
+
+  it('reports the same privacy mode on check and deploy and can explicitly restore tracing', () => {
+    const saved = () => file.replace('ASK_CARREL_PRIVATE=off', 'ASK_CARREL_PRIVATE=on');
+    for (const args of [[], ['--check']]) {
+      const deploy = calls(args, env, saved);
+      expect(deploy.privacy).toBe(true);
+      const previous = {
+        LANGSMITH_TRACING_V2: 'true',
+        LANGCHAIN_TRACING_V2: 'true',
+        LANGCHAIN_TRACING: 'true',
+      };
+      const next = {
+        ...previous,
+        ...Object.fromEntries(
+          deploy.settings
+            .trim()
+            .split('\n')
+            .map((line) => line.split('=')),
+        ),
+      };
+      for (const key of Object.keys(previous)) expect(next).toHaveProperty(key, 'false');
+      expect(() => calls(args, env, () => file.replace('ASK_CARREL_PRIVATE=off', ''))).toThrow(
+        'Add ASK_CARREL_PRIVATE=on or ASK_CARREL_PRIVATE=off to /cfg/agent.env.',
+      );
+      expect(deploy.settings).toContain('LANGSMITH_TRACING=false\n');
+      for (const name of ['INPUTS', 'OUTPUTS', 'METADATA'])
+        expect(deploy.settings).toContain(`LANGSMITH_HIDE_${name}=true\n`);
+      expect(calls(args, { ...env, ASK_CARREL_PRIVATE: 'off' }, saved).settings).toBe(
+        calls(args, env, read).settings,
+      );
+      expect(() => calls(args, { ...env, ASK_CARREL_PRIVATE: 'typo' }, saved)).toThrow(/on or off/);
+    }
   });
 
   it('changes nothing with --check', () => {

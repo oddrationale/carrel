@@ -158,3 +158,16 @@ it('asks once when Anthropic refuses for another reason', async () => {
   await expect(chat()(READ_ONLY, 'Read')).rejects.toThrow('too large');
   expect(asked).toHaveLength(1);
 });
+
+it('logs only the registered tool name when traces are off', async () => {
+  vi.stubEnv('LANGSMITH_TRACING', 'false');
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  try {
+    next = [calls('read_text'), says('One.')];
+    expect(await chat()(READ_ONLY, 'Read')).toBe('One.');
+    expect(info.mock.calls).toEqual([['Ask Carrel tool', 'read_text']]);
+  } finally {
+    info.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});

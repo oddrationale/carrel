@@ -7,6 +7,8 @@
  * The settings come from the environment, or from `agent.env` in the Carrel config folder:
  *
  *   LANGSMITH_API_KEY, LANGSMITH_WORKSPACE_ID   where the agent goes
+ *   ASK_CARREL_PRIVATE                         on disables agent tracing, off (default) restores it
+ *                                             Also clear Store trace content at the Gateway.
  *   MDA_INGRESS_SECRET                          a long random text; the Carrel server has the same one
  *   CARREL_URL                                  the server's address, such as https://carrel.example.com
  *
@@ -27,6 +29,7 @@ const NAMES = [
   'LANGSMITH_WORKSPACE_ID',
   'MDA_INGRESS_SECRET',
   'CARREL_URL',
+  'ASK_CARREL_PRIVATE',
 ] as const;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 
@@ -36,6 +39,7 @@ export interface Calls {
   env: Env;
   /** What the agent finds in its environment where it runs. Without the key: LangSmith gives it its own. */
   settings: string;
+  privacy: boolean;
 }
 
 export function calls(
@@ -46,7 +50,11 @@ export function calls(
 ): Calls {
   const other = argv.find((a) => a !== '--check');
   if (other) throw new ConfigError(`Unknown option ${other}. There is only --check.`);
-  const set = agentSettings(NAMES, env, read);
+  const set = agentSettings(NAMES, env, read, { ASK_CARREL_PRIVATE: 'off' });
+  const mode = set.ASK_CARREL_PRIVATE;
+  if (mode !== 'on' && mode !== 'off')
+    throw new ConfigError('Set ASK_CARREL_PRIVATE to on or off.');
+  const privacy = mode === 'on';
   // LangSmith calls the server from outside, with people's tokens.
   const url = URL.parse(set.CARREL_URL);
   if (url?.protocol !== 'https:') throw new ConfigError('CARREL_URL must start with https://.');
@@ -65,7 +73,17 @@ export function calls(
       // `mda` picks versions with npm, which doesn't know the week in pnpm-workspace.yaml.
       npm_config_before: new Date(now - WEEK).toISOString(),
     },
-    settings: `MDA_INGRESS_SECRET=${set.MDA_INGRESS_SECRET}\nCARREL_URL=${url.origin}\n`,
+    privacy,
+    // Set both directions explicitly. A redeploy can keep old environment variables.
+    settings: [
+      `MDA_INGRESS_SECRET=${set.MDA_INGRESS_SECRET}`,
+      `CARREL_URL=${url.origin}`,
+      `LANGSMITH_TRACING=${!privacy}`,
+      `LANGSMITH_HIDE_INPUTS=${privacy}`,
+      `LANGSMITH_HIDE_OUTPUTS=${privacy}`,
+      `LANGSMITH_HIDE_METADATA=${privacy}`,
+      '',
+    ].join('\n'),
   };
 }
 
@@ -74,7 +92,12 @@ async function main() {
   const folder = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), 'carrel-agent-'));
   const file = join(folder, 'settings');
   try {
-    const { args, env, settings } = calls(process.argv.slice(2), process.env);
+    const { args, env, settings, privacy } = calls(process.argv.slice(2), process.env);
+    console.log(
+      privacy
+        ? 'Agent tracing off. Check that Store trace content is off in Gateway policies.'
+        : 'Agent tracing on. Traces can include chat text.',
+    );
     const image = await findImage(env);
     if (!image)
       throw new ConfigError('The image for files isn’t there. Run mise run agent:image first.');

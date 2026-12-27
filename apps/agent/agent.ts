@@ -1,5 +1,6 @@
 import { ChatAnthropic } from '@langchain/anthropic';
 import { getConfig } from '@langchain/langgraph';
+import { createMiddleware } from 'langchain';
 import { defineDeepAgent } from 'managed-deepagents';
 import { cacheForAnHour } from './cache';
 import { goOnAfterChanges } from './thinking';
@@ -35,7 +36,23 @@ export const model = new ChatAnthropic({
   },
 });
 
-export const middleware = [...cacheForAnHour, goOnAfterChanges];
+// Only the registered tool's name. The model's request, arguments and results can contain book text.
+const toolNames = createMiddleware({
+  name: 'ToolNames',
+  wrapToolCall(request, handler) {
+    const tool = request.tool;
+    if (
+      process.env.LANGSMITH_TRACING === 'false' &&
+      tool &&
+      'name' in tool &&
+      typeof tool.name === 'string'
+    )
+      console.info('Ask Carrel tool', tool.name);
+    return handler(request);
+  },
+});
+
+export const middleware = [...cacheForAnHour, goOnAfterChanges, toolNames];
 
 /** Chats belong to this name: with another one, people's chats are gone. */
 export const agent = defineDeepAgent({ name: 'carrel', model, middleware });

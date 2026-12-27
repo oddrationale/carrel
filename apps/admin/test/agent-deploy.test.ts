@@ -34,7 +34,8 @@ describe('agent:deploy', () => {
   });
 
   it('reports the same privacy mode on check and deploy and can explicitly restore tracing', () => {
-    const saved = () => file.replace('ASK_CARREL_PRIVATE=off', 'ASK_CARREL_PRIVATE=on');
+    const saved = (path: string) =>
+      read(path)?.replace('ASK_CARREL_PRIVATE=off', 'ASK_CARREL_PRIVATE=on') ?? null;
     for (const args of [[], ['--check']]) {
       const deploy = calls(args, env, saved);
       expect(deploy.privacy).toBe(true);
@@ -64,6 +65,18 @@ describe('agent:deploy', () => {
       );
       expect(() => calls(args, { ...env, ASK_CARREL_PRIVATE: 'typo' }, saved)).toThrow(/on or off/);
     }
+  });
+
+  it('gives the agent a key for audio when there is one, and never says it', () => {
+    const key = 'sk-or-fake-0123456789abcdef';
+    const from = (e: object, saved: string | null = null) =>
+      calls([], { ...env, ...settings, ...e }, (p) => (p === '/cfg/openrouter.key' ? saved : null));
+    expect(from({}).settings).not.toContain('AUDIO');
+    for (const got of [from({ OPENROUTER_API_KEY: key }), from({}, `${key}\n`)]) {
+      expect(got.settings.split('\n')).toContain(`CARREL_AUDIO_KEY=${key}`);
+      expect(got.args.join(' ')).not.toContain(key);
+    }
+    expect(() => from({}, `${key}\nMDA_INGRESS_SECRET=x`)).toThrow(/^The key in .* isn’t one\.$/);
   });
 
   it('changes nothing with --check', () => {

@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  statSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -20,10 +21,14 @@ import { strToU8, zipSync } from 'fflate';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import type { AppCtx } from '../src/services/context.js';
 import { ownDatabase } from './database.js';
+import { PaidGate } from './paid-gate.js';
 import { startSkillServer } from './skill-server.js';
 import { signLink } from '../src/services/tokens.js';
 
 const own = ownDatabase('narrate');
+let gate: PaidGate;
+/** How long the service takes */
+let slowMs = 0;
 
 const NARRATE = path.resolve(
   import.meta.dirname,
@@ -156,7 +161,8 @@ beforeAll(async () => {
   speech = createServer((req, res) => {
     const parts: Buffer[] = [];
     req.on('data', (c: Buffer) => parts.push(c));
-    req.on('end', () => {
+    req.on('end', async () => {
+      if (!(await gate.lets(req, Buffer.concat(parts), res))) return;
       const send = (status: number, json: unknown) => {
         res.writeHead(status, {
           'content-type': 'application/json',
@@ -170,6 +176,7 @@ beforeAll(async () => {
       const auth = String(req.headers.authorization ?? req.headers['xi-api-key'] ?? '');
       sent.push({ path: req.url!, body, auth });
       const what = next.shift() ?? 'ok';
+      if (slowMs) await new Promise((r) => setTimeout(r, slowMs));
       if (typeof what === 'number') return send(what, { error: { message: 'not now' } });
       const tokens = wordsOf(body.input ?? body.text);
       const heard =
@@ -206,6 +213,7 @@ beforeAll(async () => {
 
   skill = await startSkillServer(own, root);
   ({ ctx, origin, call } = skill);
+  gate = new PaidGate(ctx);
   bookId = (await call('GET', '/books')).json.items[0].id;
   ebookId = (await call('GET', `/books/${bookId}`)).json.editions[0].id;
   tokenId = (await call('POST', '/access-tokens', { name: 'Agent', scope: 'write' })).json.item.id;
@@ -625,5 +633,64 @@ describe('narrate.py, with what real books do', () => {
     expect(existsSync(path.join(book.dir, 'chapters/001.m4a'))).toBe(true);
     expect(recordings()).toBe(paid);
     expect(sent).toHaveLength(0);
+  });
+
+  it('Ask Carrel spends what was agreed to and no more, and goes on after the next yes', async () => {
+    const dir = path.join(root, 'ask');
+    const record = () =>
+      python(
+        `run ${book()} --work ${dir} --ask-carrel --base-url ${speechUrl} --voice Laura --max-cost 5`.split(
+          ' ',
+        ),
+        { OPENROUTER_API_KEY: '' },
+      );
+    const none = await record();
+    expect(none.code).toBe(1);
+    expect(none.out).toContain('the user hasn');
+    expect(sent).toHaveLength(0);
+
+    await gate.agree('narrate', 0.003);
+    const some = await record();
+    expect(some.code).toBe(1);
+    expect(some.out).toContain('Call ask_about_cost for the rest');
+    expect(sent.length).toBeGreaterThan(0);
+    expect(await gate.spent()).toBeLessThanOrEqual(0.003);
+
+    await gate.agree('narrate', 1);
+    const rest = await record();
+    expect(rest.code, rest.out).toBe(0);
+    expect(rest.out).toContain('3 chapter(s) in');
+    // Each piece once, although it was stopped, and the real cost is what the service said.
+    const inputs = sent.map((x) => x.body.input);
+    expect(new Set(inputs).size).toBe(inputs.length);
+    expect(rest.out).toContain(`Cost of these chapters: $${(0.002 * inputs.length).toFixed(4)}`);
+    const bytes = inputs.reduce((n, text) => n + Buffer.byteLength(text), 0);
+    expect(await gate.spent()).toBeCloseTo((0.015 * bytes) / 1000, 6);
+  });
+
+  it('Ask Carrel stops in time, and goes on without paying or building twice', async () => {
+    const dir = path.join(root, 'long');
+    const record = (minutes = '') =>
+      python(
+        `run ${book()} --work ${dir} --ask-carrel ${minutes} --base-url ${speechUrl} --voice Laura --max-cost 5`
+          .split(' ')
+          .filter(Boolean),
+      );
+    await gate.agree('narrate', 1);
+    slowMs = 1500;
+    const first = await record('0.02');
+    slowMs = 0;
+    expect(first.code, first.out).toBe(0);
+    expect(first.out).toMatch(/1 of 4 pieces recorded, 0 of 3 chapters ready\.\nNot done yet\./);
+    const second = await record();
+    expect(second.code, second.out).toBe(0);
+    expect(second.out).toContain('3 chapter(s) in');
+    expect(sent).toHaveLength(4);
+    const chapters = path.join(dir, 'chapters');
+    const made = () => readdirSync(chapters).map((f) => statSync(path.join(chapters, f)).mtimeMs);
+    const before = made();
+    expect((await record()).code).toBe(0);
+    expect(made()).toEqual(before);
+    expect(sent).toHaveLength(4);
   });
 });

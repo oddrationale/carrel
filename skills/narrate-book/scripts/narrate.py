@@ -45,6 +45,8 @@ BREAK_MS = 1200  # at a scene break
 TAIL_MS = 1500  # at the end of a chapter
 LOUDNESS = -19  # LUFS, usual for audiobooks in mono
 CHARS_PER_SECOND = 15  # of listening, for estimates
+VERSION = 1  # of how chapters are put together: a change makes them all anew
+STARTED = time.monotonic()
 
 # US dollars per 1,000 characters, checked in December 2026. `run` goes by the cost the service reports.
 # timed: gives the time of every word. Without it, read-along follows whole paragraphs.
@@ -91,6 +93,12 @@ SKIP_TITLES = re.compile(
     r"bibliography|works cited|references|also by\b.*|(other )?books by\b.*|about the publisher|newsletters?( sign-?up)?|"
     r"connect (with|on)\b.*|praise for\b.*|imprint|colophon",
     re.I,
+)
+
+
+REFUSED = (
+    "Carrel didn't let this out: the user hasn't said yes, or what they agreed to is used up. What's done is kept. "
+    "Call ask_about_cost for the rest, and run this again after their yes."
 )
 
 
@@ -396,7 +404,10 @@ class Service:
         self.timed = about.get("timed", a.service != "custom")
         self.speed = getattr(a, "speed", None)
         self.key = ""
-        if a.key_file:
+        self.ask_carrel = getattr(a, "ask_carrel", False)
+        if self.ask_carrel:
+            self.key = "ask-carrel"  # Carrel puts the real one on what it lets out
+        elif a.key_file:
             self.key = Path(a.key_file).expanduser().read_text(encoding="utf-8").strip()
         elif key_name:
             self.key = os.environ.get(key_name, "").strip()
@@ -448,7 +459,9 @@ class Service:
             if self.speed:
                 body["speed"] = self.speed
             url = f"{self.url}/audio/speech"
-        return urllib.request.Request(url, json.dumps(body).encode(), headers, method="POST")
+        # (Compact: Carrel only lets out what can be read in one way.)
+        data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+        return urllib.request.Request(url, data, headers, method="POST")
 
     def speak(self, text, voice, stopping):
         """(audio, [(word, start s, end s)] or None, cost). Tries again when it's busy."""
@@ -458,7 +471,7 @@ class Service:
                 raise Stop("Stopped.")
             wait = min(60, 2 ** (attempt + 1))
             try:
-                with urllib.request.urlopen(self.request(text, voice), timeout=300) as r:
+                with urllib.request.urlopen(self.request(text, voice), timeout=60 if self.ask_carrel else 300) as r:
                     data, kind = r.read(), r.headers.get("Content-Type", "")
                     generation = r.headers.get("X-Generation-Id")
                 audio, words = data, None
@@ -473,6 +486,8 @@ class Service:
                     return audio, words, self.charged(generation, text)
             except urllib.error.HTTPError as e:
                 problem = f"{e.code}: {e.read().decode('utf-8', 'replace')[:300]}"
+                if self.ask_carrel and "callback resolution failed" in problem:
+                    raise Stop(REFUSED)
                 if e.code in (401, 403):
                     raise Stop(f"The service refused the key ({problem})")
                 if e.code == 402:
@@ -558,7 +573,7 @@ def odd(text, length_ms, words):
 class Recorder:
     """Records pieces of text, keeps every recording, and stops before going past the limit."""
 
-    def __init__(self, service, voice, work, max_cost, workers):
+    def __init__(self, service, voice, work, max_cost, workers, until=None):
         self.service, self.max_cost, self.workers = service, max_cost, max(1, workers)
         self.voice_id, self.voice_name = service.voice(voice)
         self.store = work / "recordings"
@@ -566,6 +581,8 @@ class Recorder:
         self.lock, self.stopping = threading.Lock(), threading.Event()
         self.spent = sum(read_json(f)["costUsd"] for f in self.store.glob("*.json"))
         self.before, self.held, self.rate = self.spent, 0.0, 1.0
+        self.until = until  # no new piece after this
+        self.tried, self.failed = False, None
 
     def file(self, text):
         what = [self.service.name, self.service.model, self.voice_id, self.service.speed, self.service.timed, text]
@@ -574,8 +591,12 @@ class Recorder:
     def has(self, text):
         return self.file(text).exists()
 
+    @property
+    def over(self):
+        return self.stopping.is_set() or (self.until is not None and time.monotonic() > self.until)
+
     def one(self, text):
-        if self.stopping.is_set():
+        if self.over:
             return
         out, cost, problem = self.file(text), 0.0, None
         for go in range(2):
@@ -619,13 +640,15 @@ class Recorder:
         todo = [t for t in dict.fromkeys(texts) if not self.has(t)]
         done, failed = 0, None
         # The first piece goes alone: it shows a bad key, a wrong price or missing times before the rest is paid for.
-        for batch in (todo[:1], todo[1:]):
+        alone = 0 if self.tried else 1
+        for batch in (todo[:alone], todo[alone:]):
             with futures.ThreadPoolExecutor(max_workers=self.workers) as pool:
                 jobs = [pool.submit(self.one, t) for t in batch]
                 for job in futures.as_completed(jobs):
                     try:
                         job.result()
-                        if not self.stopping.is_set():
+                        self.tried = True
+                        if not self.over and not self.service.ask_carrel:
                             done += 1
                             say(f"  {done}/{len(todo)} · {usd(self.spent)} so far")
                     except Stop as e:
@@ -633,6 +656,19 @@ class Recorder:
                         self.stopping.set()
             if failed:
                 raise failed
+
+    def ahead(self, texts):
+        """Records all of it while chapters are put together. What went wrong is in `failed`."""
+
+        def work():
+            try:
+                self.record(texts)
+            except Exception as e:
+                self.failed = e if isinstance(e, Stop) else Stop(f"{type(e).__name__}: {e}")
+
+        thread = threading.Thread(target=work)
+        thread.start()
+        return thread
 
 
 # ------------------------------------------------------------------------------------ read-along
@@ -722,6 +758,15 @@ def build(section, pieces, recorder, work, book, total):
     folder = work / "chapters"
     folder.mkdir(exist_ok=True)
     name = f"{section['number']:03d}"
+    what = [VERSION, section["title"], book["bookTitle"], total, recorder.voice_name]
+    for p in pieces:
+        what += [recorder.file(p["text"]).name, p["gap"], p["text"]]
+        what += [[at, x and [x.href, x.para, x.text, x.at], offset] for at, x, offset in p["parts"]]
+    made_of = hashlib.sha256(json.dumps(what).encode()).hexdigest()
+    if (folder / f"{name}.json").exists() and (folder / f"{name}.m4a").exists():
+        old = read_json(folder / f"{name}.json")
+        if old.get("madeOf") == made_of:
+            return old["warnings"]
     raw, spans, at, warnings = folder / f"{name}.raw.wav", [], 0.0, []
     with wave.open(str(raw), "wb") as out:
         out.setnchannels(1)
@@ -785,7 +830,7 @@ def build(section, pieces, recorder, work, book, total):
             "number": section["number"], "title": section["title"], "durationMs": probe_ms(sound), "spans": lines,
             "costUsd": cost, "service": recorder.service.name, "model": recorder.service.model,
             "provider": recorder.service.provider, "voice": recorder.voice_id, "voiceName": recorder.voice_name,
-            "sha256": hashlib.sha256(sound.read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(sound.read_bytes()).hexdigest(), "madeOf": made_of, "warnings": warnings,
         },
     )  # fmt: skip
     return warnings
@@ -961,7 +1006,8 @@ def run(a):
     sections = sections_of(book, include, says, leave_out)
     drop_left_out(sections, work)
     picked = pick(sections, a.chapters)
-    recorder = Recorder(service, a.voice, work, a.max_cost, a.workers)
+    until = STARTED + a.ask_carrel * 60 if a.ask_carrel else None
+    recorder = Recorder(service, a.voice, work, a.max_cost, a.workers, until)
     pieces = {s["number"]: pieces_of(s, service.limit, service.timed) for s in picked}
     todo = [p["text"] for s in picked for p in pieces[s["number"]] if not recorder.has(p["text"])]
     say(
@@ -969,10 +1015,25 @@ def run(a):
         f"Sending {len(todo)} piece(s), about {usd(sum(service.cost_of(t) for t in todo))}."
     )
     warnings = []
+    texts = {s["number"]: [p["text"] for p in pieces[s["number"]]] for s in picked}
+    every = {t for of_chapter in texts.values() for t in of_chapter}
+    recording = recorder.ahead([t for s in picked for t in texts[s["number"]]]) if a.ask_carrel else None
     # Chapter by chapter, so finished ones can be listened to and uploaded while the rest is made.
-    for s in picked:
-        say(f"{s['number']}. {s['title']}")
-        recorder.record([p["text"] for p in pieces[s["number"]]])
+    for n, s in enumerate(picked):
+        if recording:
+            while recording.is_alive() and not all(map(recorder.has, texts[s["number"]])):
+                recording.join(1)
+            if recorder.over or not all(map(recorder.has, texts[s["number"]])):
+                recording.join()
+                have = sum(map(recorder.has, every))
+                say(f"{have} of {len(every)} pieces recorded, {n} of {len(picked)} chapters ready.")
+                if recorder.failed:
+                    raise recorder.failed
+                say("Not done yet. Run the same command again.")
+                return
+        else:
+            say(f"{s['number']}. {s['title']}")
+            recorder.record(texts[s["number"]])
         warnings += [(s, *w) for w in build(s, pieces[s["number"]], recorder, work, book, len(sections))]
         write_read_along(book, work)
     coverage = write_read_along(book, work)
@@ -1054,6 +1115,7 @@ def mark_added(work):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    own = any(x.startswith("--ask-carrel") for x in sys.argv)
     sub = ap.add_subparsers(dest="command", required=True)
     for name in ("plan", "voices", "sample", "run", "upload"):
         p = sub.add_parser(name)
@@ -1066,8 +1128,8 @@ def main():
         if name != "voices":
             p.add_argument("--work", required=True, help="folder for the recordings and chapters; keep it")
         if name in ("voices", "sample", "run"):
-            p.add_argument("--service", required=True, choices=[*SERVICES, "custom"])
-            p.add_argument("--model", required=name != "voices", help="one of those `plan` lists, or the service's own")
+            p.add_argument("--service", required=not own, choices=[*SERVICES, "custom"])
+            p.add_argument("--model", required=name != "voices" and not own, help="one of those `plan` lists, or the service's own")
             p.add_argument("--base-url", help="custom: e.g. http://localhost:8880/v1 (OpenAI-style speech)")
             p.add_argument("--key-env", help="environment variable that holds the key")
             p.add_argument("--key-file", help="file that holds only the key")
@@ -1079,10 +1141,17 @@ def main():
         if name == "run":
             p.add_argument("--untimed", action="store_true", help="the model gives no word times")
             p.add_argument("--workers", type=int, default=3)
+            p.add_argument(
+                "--ask-carrel", nargs="?", const=8, type=float, metavar="MINUTES",
+                help="only for Ask Carrel, which has ask_about_cost: stops after 8 minutes, and goes on when it's run again",
+            )  # fmt: skip
         if name == "upload":
             p.add_argument("--link", help="the link from create_upload_link")
             p.add_argument("--added", action="store_true", help="note that Carrel has added what was uploaded")
     a = ap.parse_args()
+    if own:
+        a.service, a.model = "openrouter", "fish-audio/s3-pro"
+        a.workers = 8
     try:
         if a.command == "upload" and a.added:
             mark_added(Path(a.work))

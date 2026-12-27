@@ -12,6 +12,9 @@
  *   MDA_INGRESS_SECRET                          a long random text; the Carrel server has the same one
  *   CARREL_URL                                  the server's address, such as https://carrel.example.com
  *
+ * For narration and transcripts, which cost money, it also takes a key of OpenRouter: OPENROUTER_API_KEY, or the file
+ * `openrouter.key` there. Without one, Ask Carrel says that it can't do that.
+ *
  * It takes the image that `mise run agent:image` made (image.ts).
  */
 import { spawnSync } from 'node:child_process';
@@ -21,7 +24,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ConfigError, type Env } from '../config.ts';
 import { findImage } from './image.ts';
-import { agentSettings } from './settings.ts';
+import { agentSettings, audioKey } from './settings.ts';
 
 const AGENT = join(import.meta.dirname, '../../../agent');
 const NAMES = [
@@ -61,6 +64,8 @@ export function calls(
   if (set.MDA_INGRESS_SECRET.length < 32)
     throw new ConfigError('MDA_INGRESS_SECRET must have at least 32 characters.');
 
+  const audio = audioKey(env, read);
+
   return {
     args: argv.length
       ? [['connections', 'list'], ['build']]
@@ -85,6 +90,7 @@ export function calls(
       `LANGSMITH_HIDE_INPUTS=${privacy}`,
       `LANGSMITH_HIDE_OUTPUTS=${privacy}`,
       `LANGSMITH_HIDE_METADATA=${privacy}`,
+      ...(audio ? [`CARREL_AUDIO_KEY=${audio}`] : []),
       '',
     ].join('\n'),
   };

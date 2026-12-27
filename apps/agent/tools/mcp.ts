@@ -10,7 +10,8 @@ export const mcp = defineMcp({
   servers: {
     carrel: {
       transport: 'http',
-      url: `${process.env.CARREL_URL}/mcp`,
+      // (Carrel offers paid audio work only to an agent with a key for it.)
+      url: `${process.env.CARREL_URL}/mcp${process.env.CARREL_AUDIO_KEY ? '?audio=1' : ''}`,
       connection: connections.get('carrel', { type: 'user' }),
     },
   },

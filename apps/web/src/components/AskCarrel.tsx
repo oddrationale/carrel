@@ -184,6 +184,25 @@ function problemOf(error: unknown): { text: string; lost?: boolean } | undefined
   return { text: 'Can’t reach the server. Check your connection and try again.', lost: true };
 }
 
+/** Carrel's own question before it does something, in Carrel's words. A yes counts for just this one. */
+interface Question {
+  /** Of the stop in the chat, and of the question in it */
+  id: string;
+  key: string;
+  words: string;
+}
+function questionOf({ id, value }: { id?: string; value?: unknown }): Question[] {
+  const { type, requests } = (value ?? {}) as {
+    type?: string;
+    requests?: Record<string, { message: string }>;
+  };
+  const [first] = type === 'mcp_elicitation' ? Object.entries(requests ?? {}) : [];
+  return id && first ? [{ id, key: first[0], words: first[1].message }] : [];
+}
+/** LangSmith has no access to the library for this person. */
+const cantOpen = ({ value }: { value?: unknown }) =>
+  (value as { type?: string } | undefined)?.type === 'credential_authorization_required';
+
 async function fetchChat(url: string, init?: RequestInit) {
   // (LangGraph's client asks which version it talks to, and does without an answer.)
   if (url.endsWith('/agent/info')) return new Response(null, { status: 404 });
@@ -234,6 +253,16 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
   const last = messages.at(-1);
   const problem = isLoading ? undefined : problemOf(chat.error);
 
+  const open = isLoading || problem ? [] : chat.interrupts;
+  const questions = open.flatMap(questionOf);
+  const reply = (q: Question, action: 'accept' | 'decline') => {
+    atEnd.current = true;
+    const responses = { [q.key]: { action } };
+    chat
+      .respond({ responses }, { interruptId: q.id })
+      .catch((e: unknown) => (say(problemOf(e)!.text), chat.hydrate()));
+  };
+
   const send = (content: string) => {
     atEnd.current = true;
     void chat.submit({ messages: [{ type: 'human', content }] as never });
@@ -283,7 +312,7 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
       ? ''
       : isPerson(last)
         ? 'Thinking…'
-        : 'Looking in your library…';
+        : 'Working…';
 
   if (chat.isThreadLoading) return <Waiting />;
   return (
@@ -320,6 +349,34 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
               )
             ),
           )}
+          {questions.map((q) => (
+            <div
+              key={q.key}
+              className="flex flex-col gap-3 rounded-[16px] border border-border p-4"
+            >
+              <p id={q.key} role="alert" className="break-words whitespace-pre-line">
+                {q.words}
+              </p>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  className="btn"
+                  aria-describedby={q.key}
+                  onClick={() => reply(q, 'decline')}
+                >
+                  No
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  aria-describedby={q.key}
+                  onClick={() => reply(q, 'accept')}
+                >
+                  Yes
+                </button>
+              </div>
+            </div>
+          ))}
           <p role="status" className={isLoading && doing ? 'text-text-muted' : 'sr-only'}>
             {isLoading ? doing : heard}
           </p>
@@ -331,8 +388,7 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
               </button>
             </div>
           ) : (
-            chat.interrupt &&
-            !isLoading && (
+            open.some(cantOpen) && (
               <p role="alert">
                 Ask Carrel can’t open your library. Turn it off and on again in Settings.
               </p>

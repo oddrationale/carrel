@@ -8,6 +8,7 @@
  *
  * So an agent can't leave out the first call, or do something else than what it was told. It still can't prove that
  * the user said yes: that takes the app it runs in, which is told to ask them too (`asksEveryTime` in env.ts).
+ * Carrel's own agent is no part of it: there Carrel asks the user itself (`askedInChat` in env.ts).
  */
 import { z } from 'zod';
 import {
@@ -38,7 +39,7 @@ import { itemsWithEdition, syncedWithAdded } from '../services/derived.js';
 import { previewed } from '../services/preview.js';
 import { HttpError, notFound } from '../lib/http.js';
 import { cleanNames } from '../lib/names.js';
-import { ASK_FIRST, type ToolEnv } from './env.js';
+import { AskFirst, type ToolEnv } from './env.js';
 import { authorsOf, count, inQuotes, quoted } from './format.js';
 
 export const agreedCode = z
@@ -80,9 +81,9 @@ export function mustAgree(env: ToolEnv, tool: string, code: string | undefined, 
 }
 
 const askFirst = (tool: string, code: string | undefined, words: string, now: string) =>
-  new HttpError(
-    409,
-    ASK_FIRST,
+  new AskFirst(
+    words,
+    now,
     `Nothing was changed${code ? ': this code is for something else, or something has changed since' : ''}. ` +
       `Stop here. Show the user this and wait for their answer.\n\n${words}\n\n` +
       `Only after they answer yes to it, call ${tool} again with the same arguments and code: ${now}\n` +

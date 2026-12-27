@@ -44,6 +44,11 @@ interface Message {
   content: string;
   [more: string]: unknown;
 }
+/** As LangGraph has a question of Carrel's (mcp/env.ts) */
+interface Stop {
+  id: string;
+  value: object;
+}
 interface Run {
   id: string;
   events: string[];
@@ -55,6 +60,8 @@ interface Thread {
   title: string;
   messages: Message[];
   run?: Run;
+  /** Its questions that wait for an answer */
+  asks: Stop[];
 }
 
 export async function fakeCarrel() {
@@ -62,7 +69,7 @@ export async function fakeCarrel() {
   const fake = {
     url: '',
     role: 'owner',
-    agent: { available: true, on: true },
+    agent: { available: true, on: true, scope: 'read' },
     chats,
     /** What was asked, but for reading: the method, path and body */
     sent: [] as { method: string; path: string; body: any }[],
@@ -100,6 +107,25 @@ export async function fakeCarrel() {
       const found = { id: 'r1', type: 'tool', name: 'search_library', tool_call_id: 't1' };
       fake.chat.messages.push({ ...found, content: 'Found: one book' });
       fake.event('values', { messages: fake.chat.messages });
+    },
+    /** Carrel asks something before the agent goes on, and the answer stops there. */
+    ask(...words: string[]) {
+      fake.chat.asks = words.map((message, i) => ({
+        id: `stop${i}`,
+        value: {
+          type: 'mcp_elicitation',
+          server: 'carrel',
+          tool: 'move_to_trash',
+          requests: { [`agree_${i}`]: { mode: 'form', message, requestedSchema: {} } },
+        },
+      }));
+      fake.stopped();
+    },
+    stopped() {
+      const { run, messages, asks } = fake.chat;
+      fake.event('values', { messages, __interrupt__: asks });
+      fake.event('end', { run_id: run!.id });
+      fake.close();
     },
     end() {
       const { run, messages } = fake.chat;
@@ -158,7 +184,7 @@ export async function fakeCarrel() {
     if (path === '/books') return json({ items: [book], total: 1 });
     if (path === '/shelves') return json({ items: [], shared: [] });
     if (path === '/agent') {
-      if (body) fake.agent.on = body.on;
+      if (body) Object.assign(fake.agent, { scope: 'read' }, body);
       return json(fake.agent);
     }
     // (What else a page asks for is left out, and it shows without.)
@@ -189,9 +215,19 @@ export async function fakeCarrel() {
     let chat = chats.get(id!);
     if (what === 'runs' && runId === 'stream') {
       if (fake.refuses) return refuse(fake.refuses.status, fake.refuses.code, fake.refuses.message);
-      const message = { type: 'human', id: randomUUID(), ...body.input.messages[0] };
-      if (!chat) chats.set(id!, (chat = { id: id!, title: message.content, messages: [] }));
-      if (!chat.messages.some((m) => m.id === message.id)) chat.messages.push(message);
+      if (body.command) {
+        const answered = Object.keys(body.command.resume);
+        if (!chat || !answered.every((a) => chat!.asks.some((q) => q.id === a)))
+          return refuse(409, 'chat_changed', 'This chat has changed. Open it again.');
+        chat.asks = chat.asks.filter((q) => !answered.includes(q.id));
+      } else {
+        const message = { type: 'human', id: randomUUID(), ...body.input.messages[0] };
+        if (!chat)
+          chats.set(id!, (chat = { id: id!, title: message.content, messages: [], asks: [] }));
+        if (!chat.messages.some((m) => m.id === message.id)) chat.messages.push(message);
+        // (As the agent does: what waited is left.)
+        chat.asks = [];
+      }
       const run = { id: randomUUID(), events: [], open: new Set<ServerResponse>(), ended: false };
       chat.run = run;
       stream(run, 0);
@@ -204,8 +240,8 @@ export async function fakeCarrel() {
       return json({
         // (Words that are still being written aren't kept yet.)
         values: { messages: chat.messages.filter((m) => m.id !== 'a1' || run?.ended !== false) },
-        next: [],
-        tasks: [],
+        next: chat.asks.length ? ['tools'] : [],
+        tasks: chat.asks.map((q) => ({ id: q.id, name: 'tools', interrupts: [q] })),
         checkpoint: { thread_id: id, checkpoint_id: 'c', checkpoint_ns: '' },
         created_at: '2027-01-01T00:00:00Z',
       });

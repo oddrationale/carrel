@@ -22,10 +22,12 @@ import {
 import {
   otherTimeZone,
   REPORT_WORDS,
+  scopeLabel,
   timeZoneLabel,
   type NewCardsPerDay,
   type Settings,
   type Theme,
+  type TokenScope,
 } from '@carrel/shared';
 import { ABOUT } from '../lib/about';
 import { setAsking, useOwnAgent } from '../lib/ask';
@@ -127,16 +129,25 @@ function AiSection() {
       <Row
         icon={<Sparkles size={22} strokeWidth={1.75} />}
         title="Ask Carrel"
-        sub="Answers questions about your books. Each question costs money. LangSmith and Anthropic get what you ask and what it reads."
+        sub={
+          <>
+            Answers questions about your books. Each question costs money. LangSmith and Anthropic
+            get what you ask and what it reads.
+            <br />
+            Full access: it can also add, change, delete and share books, notes and cards, scan
+            watched folders and make backups. It asks you before it deletes or shares.
+          </>
+        }
       >
-        <Segmented<'off' | 'read'>
+        <Segmented<'off' | TokenScope>
           label="Ask Carrel"
-          className="w-full flex-none sm:w-[220px]"
-          value={(set.isPending ? set.variables : agent.on) ? 'read' : 'off'}
-          onChange={(v) => !set.isPending && set.mutate(v === 'read')}
+          className="w-full flex-none sm:w-[320px]"
+          value={set.isPending ? set.variables : agent.on ? (agent.scope ?? 'read') : 'off'}
+          onChange={(v) => !set.isPending && set.mutate(v)}
           options={[
             { value: 'off', label: 'Off' },
-            { value: 'read', label: 'Read only' },
+            { value: 'read', label: scopeLabel('read') },
+            { value: 'write', label: scopeLabel('write') },
           ]}
         />
       </Row>

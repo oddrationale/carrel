@@ -62,18 +62,18 @@ export function ownAgentRoutes() {
   thin(r, OWNER, 'put /agent', {
     ...common,
     operationId: 'setOwnAgent',
-    summary: 'Turn Ask Carrel on or off',
+    summary: 'Turn Ask Carrel on or off, or change what it may do',
     'x-carrel': {
       effect: 'change',
       idempotent: true,
       peopleOnly: 'Gives an agent access to the library, or ends it.',
     },
     description:
-      'On makes a Read only access token named “Ask Carrel” and gives it to LangSmith, where the agent runs. It isn’t ' +
-      'returned. Off revokes it. Turning it on again makes a new one.',
+      'On makes an access token named “Ask Carrel” with this `scope` (`read` if left out) and gives it to LangSmith, ' +
+      'where the agent runs. It isn’t returned. Off revokes it. On again, also with another `scope`, makes a new one.',
     request: bodyOf(SetOwnAgentRequest),
     responses: { 200: json(OwnAgent), ...refused },
-    run: (ctx, { json }) => agent.setOwnAgent(ctx, json.on),
+    run: (ctx, { json }) => agent.setOwnAgent(ctx, json),
   });
 
   thin(r, OWNER, 'get /agent/threads', {

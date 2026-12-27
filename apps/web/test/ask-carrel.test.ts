@@ -46,7 +46,7 @@ async function open(
   fake.refuses = undefined;
   fake.down = false;
   fake.role = how.role ?? 'owner';
-  fake.agent = { available: how.available ?? true, on: how.on ?? true };
+  fake.agent = { available: how.available ?? true, on: how.on ?? true, scope: 'read' };
   const context = await browser.newContext({ viewport: { width, height: 800 } });
   onTestFinished(() => context.close());
   const page = await context.newPage();
@@ -79,6 +79,13 @@ test('Settings turns it on and off, only for whoever runs a server that has it',
   await expect.poll(() => fake.agent.on).toBe(true);
   await expect
     .poll(() => ai.getByRole('radio', { name: 'Read only' }).getAttribute('aria-checked'))
+    .toBe('true');
+  await ai.getByText('It asks you before it deletes or shares.').waitFor();
+  await ai.getByRole('radio', { name: 'Full access' }).click();
+  await expect.poll(() => fake.agent).toMatchObject({ on: true, scope: 'write' });
+  await page.reload();
+  await expect
+    .poll(() => ai.getByRole('radio', { name: 'Full access' }).getAttribute('aria-checked'))
     .toBe('true');
   await ai.getByRole('radio', { name: 'Off' }).click();
   await expect.poll(() => fake.agent.on).toBe(false);
@@ -118,7 +125,7 @@ test('an answer comes word by word, and says when it looks something up', async 
   await ask(page);
   await says(page, 'Thinking…');
   fake.lookUp();
-  await says(page, 'Looking in your library…');
+  await says(page, 'Working…');
   fake.found();
   fake.write('It begins ');
   await reads(page, 'It begins');
@@ -302,4 +309,92 @@ test('on a narrow window it is a page, and from a book it starts with the book',
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.getByRole('button', { name: 'Back' }).click();
   await expect.poll(() => page.url()).toBe(`${url}/books/${BOOK}`);
+});
+
+const WORDS = '“A Made-up Voyage” leaves your library.\nYou can restore it for 30 days.';
+const yes = (page: Page) => messages(page).getByRole('button', { name: 'Yes' });
+const no = (page: Page) => messages(page).getByRole('button', { name: 'No' });
+
+test('Carrel’s question has Yes and No, also after a reload, and the answer goes on', async ({
+  onTestFinished,
+}) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page, 'Delete it');
+  fake.lookUp();
+  fake.ask(WORDS);
+  await messages(page).getByRole('alert').getByText('You can restore it for 30 days.').waitFor();
+  await page.reload();
+  await yes(page).waitFor();
+  expect(await messages(page).getByRole('alert').innerText()).toBe(WORDS);
+  expect(await yes(page).getAttribute('aria-describedby')).toBe('agree_0');
+  expect(await messages(page).innerText()).not.toContain('move_to_trash');
+
+  await yes(page).click();
+  await expect.poll(() => asked().length).toBe(2);
+  expect(asked()[1]!.body.command.resume).toEqual({
+    stop0: { responses: { agree_0: { action: 'accept' } } },
+  });
+  expect(asked()[1]!.body.input ?? null).toBeNull();
+  await expect.poll(() => yes(page).count()).toBe(0);
+  fake.found();
+  fake.write('It is in the trash.');
+  fake.end();
+  await reads(page, 'It is in the trash.');
+  await page.getByRole('button', { name: 'Send' }).waitFor();
+  expect(await yes(page).count()).toBe(0);
+});
+
+test('two questions are answered one by one', async ({ onTestFinished }) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page, 'Delete both');
+  fake.lookUp();
+  fake.ask('The first one goes.', 'The second one goes.');
+  await expect.poll(() => yes(page).count()).toBe(2);
+  await no(page).first().click();
+  await expect.poll(() => asked().length).toBe(2);
+  expect(asked()[1]!.body.command.resume).toEqual({
+    stop0: { responses: { agree_0: { action: 'decline' } } },
+  });
+  fake.stopped();
+  await expect
+    .poll(() => messages(page).getByRole('alert').allInnerTexts())
+    .toEqual(['The second one goes.']);
+  await yes(page).click();
+  await expect.poll(() => asked().length).toBe(3);
+  expect(Object.keys(asked()[2]!.body.command.resume)).toEqual(['stop1']);
+  fake.end();
+});
+
+test('a message instead of an answer is no yes', async ({ onTestFinished }) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page, 'Delete it');
+  fake.lookUp();
+  fake.ask(WORDS);
+  await yes(page).waitFor();
+  await ask(page, 'yes');
+  expect(asked()[1]!.body.command ?? null).toBeNull();
+  expect(await yes(page).count()).toBe(0);
+  fake.write('Nothing was changed.');
+  fake.end();
+  await reads(page, 'Nothing was changed.');
+  await page.getByRole('button', { name: 'Send' }).waitFor();
+  expect(await yes(page).count()).toBe(0);
+});
+
+test('a question that was answered elsewhere is taken away', async ({ onTestFinished }) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page, 'Delete it');
+  fake.lookUp();
+  fake.ask(WORDS);
+  await yes(page).waitFor();
+  fake.chat.asks = [];
+  fake.chat.messages.push({ id: 'a2', type: 'ai', content: 'Done.' });
+  await yes(page).click();
+  await page.getByText('This chat has changed. Open it again.').first().waitFor();
+  await reads(page, 'Done.');
+  expect(await yes(page).count()).toBe(0);
 });

@@ -1,14 +1,22 @@
 /**
  * Carrel's own agent (apps/agent), which runs at LangSmith: whether it is on for someone, and their chats with it.
  *
- * - On: the person gets an access token for it, Read only, which LangSmith keeps as that person's own secret. Carrel
- *   has only its hash, as of every token. Turning it off, revoking it in Connections and removing the person all end
+ * - On: the person gets an access token for it, Read only or with Full access, which LangSmith keeps as that person's
+ *   own secret. Carrel has only its hash, as of every token. Turning it off, revoking it in Connections and removing the person all end
  *   it at once, whatever LangSmith does.
  * - Whose a chat is, is said here, with every request and from the session (`ctx`). LangSmith keeps people apart by it.
  *   The secret that goes along shows that Carrel asks. LangSmith may repeat it in what it answers, so nothing of an
  *   answer goes on to an app but what own-agent-answers.ts picks.
  */
-import type { Chat, ChatRun, ChatState, OwnAgent, SendToChatRequest } from '@carrel/shared';
+import type {
+  Chat,
+  ChatRun,
+  ChatState,
+  OwnAgent,
+  SendToChatRequest,
+  SetOwnAgentRequest,
+  TokenScope,
+} from '@carrel/shared';
 import type { AgentConfig } from '../config.js';
 import type { AppCtx, PersonCtx } from './context.js';
 import { seenEvents, seenRuns, seenState } from './own-agent-answers.js';
@@ -73,13 +81,15 @@ async function request(url: string, { method, headers, body, gone }: Request): P
 
 /** Their token for the agent, if it's on. */
 async function tokenRow(ctx: PersonCtx) {
-  const [t] = await ctx.sql<{ id: string }[]>`
-    select id from access_tokens where user_id = ${ctx.viewer.userId}::uuid and own_agent`;
+  const [t] = await ctx.sql<{ scope: TokenScope }[]>`
+    select scope from access_tokens where user_id = ${ctx.viewer.userId}::uuid and own_agent`;
   return t;
 }
 
 export async function getOwnAgent(ctx: PersonCtx): Promise<OwnAgent> {
-  return { available: !!ctx.config.agent, on: !!ctx.config.agent && !!(await tokenRow(ctx)) };
+  const available = !!ctx.config.agent;
+  const t = available && (await tokenRow(ctx));
+  return { available, on: !!t, ...(t ? { scope: t.scope } : {}) };
 }
 
 /** LangSmith's own list of people and their secrets. */
@@ -127,7 +137,10 @@ function inTurn(ctx: PersonCtx, change: () => Promise<void>): Promise<void> {
   return mine;
 }
 
-export async function setOwnAgent(ctx: PersonCtx, on: boolean): Promise<OwnAgent> {
+export async function setOwnAgent(
+  ctx: PersonCtx,
+  { on, scope = 'read' }: SetOwnAgentRequest,
+): Promise<OwnAgent> {
   agentOf(ctx);
   // (At once, also when an earlier change still waits for LangSmith.)
   await revoke(ctx);
@@ -135,12 +148,7 @@ export async function setOwnAgent(ctx: PersonCtx, on: boolean): Promise<OwnAgent
     await revoke(ctx);
     const token = newAccessToken();
     // Before LangSmith gets it: then whatever revokes it meanwhile is the last word, and nothing brings it back.
-    if (on)
-      await createAccessToken(
-        ctx,
-        { name: 'Ask Carrel', scope: 'read' },
-        { token, ownAgent: true },
-      );
+    if (on) await createAccessToken(ctx, { name: 'Ask Carrel', scope }, { token, ownAgent: true });
     try {
       const secrets = await secretsOf(ctx);
       await secrets.forget();

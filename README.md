@@ -40,7 +40,8 @@ itself.
   Connect Claude, ChatGPT, Gemini, Claude Code or Codex and ask it to find a passage, make flashcards or write
   chapter notes that stop where you are in the book. It comes with [skills](skills) for doing these well.
 - **Ask Carrel (optional).** A chat in the web app that answers questions about your books and links to the
-  passages. For the admin only, for now. It needs [an account and a key of your own](https://github.com/oddrationale/carrel/wiki/AI-agent#carrels-own-agent).
+  passages. With Full access it can also change your library, and asks you before it deletes or shares. For the
+  admin only, for now. It needs [an account and a key of your own](https://github.com/oddrationale/carrel/wiki/AI-agent#carrels-own-agent).
 - **Remember what you read.** Spaced-repetition flashcards (FSRS) for each book, with calm stats:
   no streaks, no nagging.
 - **Share a server with your family.** Everyone you invite has a library of their own. Share the books you

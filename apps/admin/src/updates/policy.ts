@@ -39,6 +39,10 @@ export const WAITING: { why: string; names: string[] }[] = [
   { why: 'sends the sign-in emails', names: ['nodemailer'] },
   { why: 'is a 0.x version, where a minor update may break things', names: ['fflate'] },
   {
+    why: 'is part of the agent in apps/agent, which somebody has to try and deploy',
+    names: ['managed-deepagents', 'deepagents', 'langchain', '@langchain/*'],
+  },
+  {
     why: 'is part of Vite+, whose versions go together (also `vp` in mise.toml)',
     names: ['vite', 'vitest', 'vite-plus', '@voidzero-dev/*'],
   },

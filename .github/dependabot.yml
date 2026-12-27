@@ -36,6 +36,12 @@ updates:
           - postgres
           - nodemailer
           - fflate
+      agent:
+        patterns:
+          - managed-deepagents
+          - deepagents
+          - langchain
+          - '@langchain/*'
       toolchain:
         patterns:
           - vite
@@ -68,6 +74,10 @@ updates:
           - postgres
           - nodemailer
           - fflate
+          - managed-deepagents
+          - deepagents
+          - langchain
+          - '@langchain/*'
           - vite
           - vitest
           - vite-plus
@@ -93,6 +103,10 @@ updates:
           - postgres
           - nodemailer
           - fflate
+          - managed-deepagents
+          - deepagents
+          - langchain
+          - '@langchain/*'
           - vite
           - vitest
           - vite-plus

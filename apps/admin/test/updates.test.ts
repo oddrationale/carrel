@@ -348,7 +348,7 @@ describe('the files that go with the policy', () => {
   };
 
   it('groups the packages that wait apart from the ones that don’t', () => {
-    const groups = ['expo', 'careful', 'toolchain'].flatMap(group);
+    const groups = ['expo', 'careful', 'agent', 'toolchain'].flatMap(group);
     const waiting = WAITING.flatMap((w) => w.names).toSorted();
     expect(groups.toSorted()).toEqual(waiting);
     // The groups that merge themselves have to leave each of them out.

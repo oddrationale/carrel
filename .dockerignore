@@ -10,9 +10,11 @@ docs
 .env
 .env.*
 !.env.example
-# The mobile app is built separately; keep only its manifest so the lockfile matches.
+# The mobile app and the agent are built separately; keep only their manifests so the lockfile matches.
 apps/mobile/*
 !apps/mobile/package.json
+apps/agent/*
+!apps/agent/package.json
 apps/server/test
 # (One of the web app's tests runs the Android player's code, which isn't here.)
 apps/web/test

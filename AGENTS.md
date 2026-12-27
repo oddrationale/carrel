@@ -3,8 +3,8 @@
 Notes for AI coding agents (and humans) working in this repository.
 
 Carrel is a self-hosted ebook and audiobook library: a Hono API server (with an MCP server for AI agents)
-and pg-boss worker on Postgres, a React web app, an Expo Android app, and a foliate-js reader shared by both. See [README.md](README.md)
-for what it does for users.
+and pg-boss worker on Postgres, a React web app, an Expo Android app, a foliate-js reader shared by both, and an
+optional agent of its own. See [README.md](README.md) for what it does for users.
 
 ## Look things up in the wiki
 
@@ -88,6 +88,10 @@ mise run emulator:ui -- texts                  # read or tap the Android app on 
 On a server with passwords turned off, the owner runs `mise run admin -- sign-in` once instead; it asks for the
 code from an email, and `check:live` then uses the session it saves.
 
+`mise run agent:deploy` puts `apps/agent` on LangSmith; `-- --check` only looks at its settings and builds it. The
+settings are in `~/.config/carrel/agent.env` (`apps/admin/src/agent/deploy.ts` lists them). `mda dev` writes the key to
+`.env` and `.mda` in `apps/agent`: delete both afterwards.
+
 **Check the live server in a browser only with `mise run check:live`.** Never open it with Playwright, a browser
 tool or a script of your own: the web app saves the reading place when a tab closes, and Playwright's request
 blocking doesn't catch that. `check:live` refuses everything but reading, and compares the saved places before
@@ -122,8 +126,9 @@ mise run emulator:release                      # when you are done with the emul
 apps/server       Hono + zod-openapi API, MCP server (src/mcp), Drizzle (Postgres), pg-boss worker
 apps/web          React 19 web app (Vite, Tailwind v4)
 apps/mobile       Expo Android app (expo-router, NativeWind), OTA updates via EAS Update
-apps/admin        owner CLI, the live check, the emulator UI helper, and what merges and releases (src/updates,
-                  src/release)
+apps/agent        Carrel's own agent, optional: a LangSmith Managed Agent, not part of the server or its image
+apps/admin        owner CLI, the live check, the emulator UI helper, what merges and releases (src/updates,
+                  src/release), and what deploys the agent (src/agent)
 packages/shared   zod schemas: the API contract shared by server and clients
 packages/client   typed API client
 packages/reader   foliate-js reader bundle used by web and mobile
@@ -148,7 +153,8 @@ scripts/          dev helpers and the sample-library fetcher
   first and shows the cost.
 - **AI work is done by agents, through the MCP server at `/mcp`**: outside agents (Claude, ChatGPT, Claude Code,
   Codex) with their own models and keys and an access token the owner made or an OAuth connection the owner
-  approved, Read only or Full access. Carrel itself never calls an AI provider. With Full access, tools can do what the
+  approved, Read only or Full access; and Carrel's own agent (`apps/agent`), which runs at LangSmith with the owner's
+  account and is off without its settings. The server itself never calls an AI provider. With Full access, tools can do what the
   person can do in the app, except hand out access: no inviting people, approving connections, making tokens or changing
   how someone signs in. A tool that deletes for good or changes what others see changes nothing at first: it answers
   with what to tell the person and a code, and a second call with that code does it (`mustAgree` in `mcp/agree.ts`).

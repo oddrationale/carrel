@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Highlight, HighlightList, type PutHighlightRequest } from '@carrel/shared';
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import {
   app,
   asOwner,
@@ -325,6 +325,111 @@ it('lets agents read only their own highlights, with the reading place', async (
   );
   await error(await put(id, data, owner.writeToken), 403, 'forbidden');
   await error(await del(id, owner.id, owner.writeToken), 403, 'forbidden');
+});
+
+describe('when its ebook is deleted', () => {
+  const erase = () => asOwner('DELETE', `/editions/${library.ebook}`);
+  const place = (id: string, data: object, bearer = owner.session) =>
+    request('PUT', `/highlights/${id}/place`, bearer, {
+      userId: owner.id,
+      editionId: library.extra,
+      ...data,
+    });
+  const found = { locator: { cfi: 'epubcfi(/6/4!/4/6,/1:3,/1:9)' }, fraction: 0.5, label: 'Five' };
+
+  it('moves everyone’s to an ebook that they can open, and nobody else’s', async () => {
+    await resetWithThree();
+    await share(true);
+    const [mine, theirs, gone] = [randomUUID(), randomUUID(), randomUUID()];
+    const first = await saved(mine, body());
+    await saved(theirs, body(other.id), other.session);
+    await saved(gone, body(other.id), other.session);
+    await del(gone, other.id, other.session);
+    // Only its owner sees the EPUB. Everyone sees the PDF.
+    await ctx.sql`update editions set hidden_at = now() where id = ${library.extra}`;
+    const pdf = randomUUID();
+    await ctx.sql`insert into editions (id, book_id, title, kind, format, content_hash)
+      values (${pdf}, ${library.book}, 'As a PDF', 'ebook', 'pdf', 'as-pdf')`;
+    const heard = await hearing('owner', (during) => during(erase));
+    expect(await items()).toEqual([{ ...first, editionId: library.extra, moved: 'unchecked' }]);
+    expect(await items(other.session)).toMatchObject([
+      { id: theirs, editionId: pdf, locator, note: 'First note', moved: 'unchecked' },
+    ]);
+    const event = { type: 'library', data: { reason: 'highlights' } };
+    expect(heard.other).toContainEqual(event);
+    expect(heard.third).not.toContainEqual(event);
+    expect(await ctx.sql`select 1 from marks where id = ${gone}`).toHaveLength(0);
+  });
+
+  it('they go with it for someone who can open no other', async () => {
+    await share(true);
+    const [mine, theirs] = [randomUUID(), randomUUID()];
+    await saved(mine, body());
+    await saved(theirs, body(other.id), other.session);
+    await ctx.sql`update editions set hidden_at = now() where id = ${library.extra}`;
+    await erase();
+    expect(await items()).toHaveLength(1);
+    expect(await ctx.sql`select id from marks where kind = 'highlight'`).toEqual([{ id: mine }]);
+  });
+
+  it('prefers the same format, and stays with the book in the trash and back', async () => {
+    const id = randomUUID();
+    await saved(id, body());
+    await ctx.sql`insert into editions (id, book_id, title, kind, format, content_hash, created_at)
+      values (${randomUUID()}, ${library.book}, 'As a PDF', 'ebook', 'pdf', 'as-pdf', '2020-01-01')`;
+    await erase();
+    const moved = await items();
+    expect(moved).toMatchObject([{ id, editionId: library.extra, moved: 'unchecked' }]);
+    await asOwner('DELETE', `/books/${library.book}`);
+    expect(await items()).toEqual([]);
+    await asOwner('POST', `/trash/${library.book}/restore`);
+    expect(await items()).toEqual(moved);
+  });
+
+  it('takes the place that an app found, once, and any edit before or after', async () => {
+    const id = randomUUID();
+    const data = body();
+    const first = await saved(id, data);
+    await erase();
+    // From a device that still had the other ebook
+    const edited = await saved(id, { ...data, changeId: randomUUID(), baseVersion: 1, note: 'A' });
+    expect(edited).toMatchObject({ editionId: library.extra, note: 'A', moved: 'unchecked' });
+
+    const missing = Highlight.parse(await (await place(id, { place: null })).json());
+    expect(missing).toEqual({ ...edited, moved: 'not_found' });
+    const answers = await Promise.all([place(id, { place: found }), place(id, { place: null })]);
+    expect(answers.map((a) => a.status)).toEqual([200, 200]);
+    const { moved: _, ...rest } = edited;
+    expect(await items()).toEqual([{ ...rest, ...found }]);
+    await place(id, { place: null });
+    await place(id, { place: { ...found, label: 'Later' } });
+    expect(await items()).toEqual([{ ...rest, ...found }]);
+    expect(first.version).toBe(1);
+  });
+
+  it('refuses a place for another ebook, format or person, or for one that is deleted', async () => {
+    await share(true);
+    const id = randomUUID();
+    await saved(id, body());
+    await erase();
+    const page = { page: 1, areas: [{ x: 0, y: 0, width: 1, height: 1 }] };
+    await error(await place(id, { place: { ...found, locator: page } }), 400, 'bad_request');
+    await error(await place(id, { place: found }, other.session), 409, 'other_person');
+    const asOther = { userId: other.id, place: found };
+    await error(await place(id, asOther, other.session), 404, 'not_found');
+    await error(await place(id, { place: found }, owner.writeToken), 403, 'forbidden');
+    await error(await place(id, { place: found, editionId: library.ebook }), 404, 'not_found');
+    expect(await items()).toMatchObject([{ id, locator, moved: 'unchecked' }]);
+    await del(id);
+    await error(await place(id, { place: found }), 410, 'deleted');
+  });
+
+  it('can be brought back by Undo while its place isn’t known', async () => {
+    await ctx.sql`update editions set format = 'pdf' where id = ${library.extra}`;
+    const data = { ...body(), editionId: library.extra, moved: 'not_found' };
+    expect((await put(randomUUID(), data)).status).toBe(200);
+    expect(await items()).toMatchObject([{ locator, moved: 'not_found' }]);
+  });
 });
 
 it('adds and removes the highlight columns without changing existing bookmarks', async () => {

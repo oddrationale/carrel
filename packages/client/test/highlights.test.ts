@@ -4,6 +4,7 @@ import {
   ApiError,
   highlightsIn,
   highlightsToDraw,
+  placeMoved,
   placeOfHighlight,
   newHighlight,
   saveHighlight,
@@ -243,4 +244,27 @@ it('knows where one is in a PDF', () => {
   expect(placeOfHighlight(pdf(0.5))).toEqual({ href: '#page=3&y=0.4500', fraction: 0.4 });
   expect(placeOfHighlight(pdf(0.01)).href).toBe('#page=3&y=0.0000');
   expect(placeOfHighlight(saved)).toEqual(saved.locator);
+});
+
+it('looks once for those from an ebook that was deleted, and draws only what has a place', async () => {
+  const list: Highlight[] = [
+    { ...saved, id: 'here' },
+    { ...saved, id: 'found', moved: 'unchecked' },
+    { ...saved, id: 'lost', moved: 'unchecked' },
+    { ...saved, id: 'known', moved: 'not_found' },
+  ];
+  expect(highlightsToDraw(list).map((h) => h.id)).toEqual(['here']);
+  expect(placeOfHighlight(list[3]!)).toEqual({ fraction: saved.fraction });
+  const place = { locator: saved.locator, fraction: 0.5, label: 'x'.repeat(600) };
+  const placed = await placeMoved(list, {
+    find: async (moved) => moved.map(({ id }) => ({ id, place: id === 'found' ? place : null })),
+    save: async (id, place) =>
+      place ? { ...saved, id, ...place } : { ...saved, id, moved: 'not_found' },
+  });
+  expect(placed).toEqual([
+    { ...saved, id: 'found', ...place, label: 'x'.repeat(500) },
+    { ...saved, id: 'lost', moved: 'not_found' },
+  ]);
+  const find = () => Promise.reject(new Error('Nothing to look for'));
+  expect(await placeMoved(placed, { find, save: find })).toEqual([]);
 });

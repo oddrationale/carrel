@@ -264,7 +264,7 @@ function ReaderView({
   const places = useRef(marks.places);
   places.current = marks.places;
   useEffect(() => readerRef.current?.setBookmarks(marks.places), [marks.places]);
-  const highlights = useHighlights(editionId);
+  const highlights = useHighlights(editionId, readerRef, ready);
   const highlightsRef = useRef(highlights);
   highlightsRef.current = highlights;
   useEffect(() => readerRef.current?.setHighlights(highlights.drawn), [highlights.drawn]);

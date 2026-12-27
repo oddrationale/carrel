@@ -158,6 +158,35 @@ try {
     near(drawnAt[0], await lineAt(7, 1), 8);
     near(drawnAt[1], await lineAt(7, 2), 8);
 
+    step('highlights from another file of the book are found by their text');
+    const line2 = { before: 'a sentence to be read.', after: 'Line 3 of page' };
+    await t.send({
+      type: 'findHighlights',
+      passages: [
+        { id: 'near', text: '“1 of page 5, a sentence to be read. Line 2”', fraction: 0 },
+        { id: 'far', text: 'Line 2 of page 55, a sen\u00adtence', ...line2, fraction: 0 },
+        { id: 'turned', text: both.text, fraction: 0 },
+        { id: 'across', text: 'a sentence to be read. Page 9', fraction: 0 },
+        { id: 'gone', text: 'Nobody wrote this sentence.', fraction: 0 },
+      ],
+    });
+    const [{ found }] = await t.waitFor(async () => {
+      const all = await t.msgs('highlightsFound');
+      return all.length && all;
+    }, 'the places');
+    const [near5, far, turned7, across, none] = found.map((f) => f.place);
+    const close = (a, b) => {
+      assert.equal(a.locator.page, b.locator.page);
+      a.locator.areas.forEach((area, i) => near(area, b.locator.areas[i], 0.003));
+      assert.ok(Math.abs(a.fraction - b.fraction) < 0.001);
+      assert.equal(a.label, b.label);
+    };
+    close(near5, kept);
+    close(turned7, both);
+    assert.deepEqual([far.locator.page, far.label], [55, 'Page 55']);
+    assert.deepEqual([across, none], [null, null]);
+    assert.equal(await t.page.locator('.page[style*="hidden"]').count(), 0, 'nothing is left');
+
     step('over two pages: what is on the first');
     await t.goTo(8, 0.6, 9);
     await select(line(8, 28), 8, line(9, 1), 4);

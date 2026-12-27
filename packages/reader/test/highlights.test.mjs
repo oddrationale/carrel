@@ -204,6 +204,56 @@ try {
     await s.close();
   }
 
+  step('highlights from another file of the book are found by their text');
+  {
+    const s = await open({ flow: 'paginated' });
+    const find = async (passages) => {
+      const before = (await s.msgs('highlightsFound')).length;
+      await s.send({ type: 'findHighlights', passages });
+      return s.waitFor(
+        async () => (await s.msgs('highlightsFound')).slice(before)[0]?.found,
+        'the places',
+      );
+    };
+    const often = { text: 'words to read, and', before: 'Some ', after: ' a few more' };
+    const { text, highlight } = across;
+    const found = await find([
+      { id: 'same', text, ...highlight },
+      // (With quotes, other spaces and a word cut in two, as in a PDF.)
+      {
+        id: 'pdf',
+        text: '“Wonder-\nful” made-up\nvoyage\nbegins',
+        before: 'few more of them.A',
+        after: '.It ends',
+        fraction: 0.9,
+      },
+      { id: 'first', ...often, fraction: 0 },
+      { id: 'later', ...often, fraction: 0.6 },
+      { id: 'stop', text: 'It ends well.', before: '', after: '', fraction: 0 },
+      { id: 'elsewhere', text: 'It ends', before: 'and so', after: 'badly for them', fraction: 0 },
+      { id: 'gone', text: 'Nobody wrote this.', before: '', after: '', fraction: 0.2 },
+      { id: 'empty', text: null, fraction: 0.2 },
+    ]);
+    const places = Object.fromEntries(found.map((f) => [f.id, f.place]));
+    const { locator, fraction, label } = highlight;
+    assert.deepEqual(places.same, { locator, fraction, label });
+    assert.equal(places.first.label, 'The harbour');
+    assert.equal(places.later.label, 'The open sea');
+    assert.ok(Math.abs(places.later.fraction - 0.6) < 0.05, `${places.later.fraction}`);
+    for (const id of ['elsewhere', 'gone', 'empty']) assert.equal(places[id], null, id);
+    await s.move({ type: 'goTo', cfi: locator.cfi });
+    const words = (cfi) =>
+      s.page.evaluate((cfi) => {
+        const view = document.querySelector('foliate-view');
+        const { index, anchor } = view.resolveCFI(cfi);
+        const c = view.renderer.getContents().find((c) => c.index === index);
+        return anchor(c.doc).toString().replace(/\s+/g, ' ');
+      }, cfi);
+    assert.equal(await words(places.pdf.locator.cfi), 'wonderful made-up voyage begins');
+    assert.equal(await words(places.stop.locator.cfi), 'It ends well.');
+    await s.close();
+  }
+
   step('the text is readable on every colour');
   const light = (hex) => {
     const [r, g, b] = [1, 3, 5].map((i) => {

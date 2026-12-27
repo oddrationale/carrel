@@ -1,20 +1,22 @@
-import { type RefObject, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Ellipsis, Headphones, StickyNote } from 'lucide-react';
-import type { SelectionEvent } from '@carrel/reader';
+import type { FoundHighlight, Passage, SelectionEvent } from '@carrel/reader';
 import {
   HIGHLIGHT_COLORS,
   highlightsIn,
   highlightsToDraw,
   newAnswerId,
   newHighlight,
+  placeMoved,
   saveHighlight,
+  TEXT_NOT_FOUND,
   type HighlightDraft,
   type HighlightLook,
   type SelectedText,
   type SentHighlight,
 } from '@carrel/client';
-import type { Highlight, HighlightColor } from '@carrel/shared';
+import type { Highlight, HighlightColor, HighlightLocator } from '@carrel/shared';
 import { highlightColors } from '@carrel/ui-tokens';
 import { api, qk, queryClient } from '../lib/api';
 import { meQuery } from '../lib/places';
@@ -29,10 +31,16 @@ const sameText = (h: HighlightDraft, { highlight: { locator } }: SelectedText) =
 
 /** (In a PDF the page says enough.) */
 const whereOf = (h: HighlightDraft) =>
-  [h.label, 'cfi' in h.locator && `${pct(h.fraction)}%`].filter(Boolean).join(' · ');
+  h.moved === 'not_found'
+    ? TEXT_NOT_FOUND
+    : [h.label, 'cfi' in h.locator && `${pct(h.fraction)}%`].filter(Boolean).join(' · ');
 
-/** The highlights of the ebook that is open. */
-export function useHighlights(editionId: string) {
+interface Finds {
+  findHighlights(passages: Passage[]): Promise<FoundHighlight<HighlightLocator>[]>;
+}
+
+/** The highlights of the ebook that is open. `ready`: the reader can look for those that came from another one. */
+export function useHighlights(editionId: string, reader: RefObject<Finds | null>, ready: boolean) {
   const say = useSnack();
   const userId = useQuery(meQuery).data?.user?.id;
   const all = useQuery({
@@ -45,6 +53,23 @@ export function useHighlights(editionId: string) {
   const [adding, setAdding] = useState(false);
   const sent = useRef<SentHighlight | null>(null);
 
+  const keep = (saved: Highlight[]) =>
+    updateList<Highlight>(qk.highlights, (old) => [
+      ...old.filter((x) => !saved.some((h) => h.id === x.id)),
+      ...saved,
+    ]);
+
+  const looked = useRef('');
+  useEffect(() => {
+    if (!ready || !userId || !reader.current || looked.current === editionId) return;
+    if (!list.some((h) => h.moved === 'unchecked')) return;
+    looked.current = editionId;
+    placeMoved(list, {
+      find: (moved) => reader.current!.findHighlights(moved),
+      save: (id, place) => api.placeHighlight(id, { userId, editionId, place }),
+    }).then(keep, () => {});
+  }, [ready, userId, editionId, list]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const save = async (h: HighlightDraft, look: HighlightLook) => {
     const saved = await saveHighlight(h, look, {
       sent: sent.current,
@@ -53,10 +78,7 @@ export function useHighlights(editionId: string) {
     });
     // (The list may not have loaded, and the page has to show this one.)
     queryClient.setQueryData<Highlight[]>(qk.highlights, (old) => old ?? []);
-    await updateList<Highlight>(qk.highlights, (old) => [
-      ...old.filter((x) => x.id !== h.id),
-      saved,
-    ]);
+    await keep([saved]);
   };
   const draft = (selected: SelectedText, color: HighlightColor) => {
     // The same text again after a missing answer is the same highlight, not a second one.

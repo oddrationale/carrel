@@ -1,6 +1,11 @@
 import { newAnswerId } from './answers.js';
 import type { ApiError } from './index.js';
-import type { Highlight, HighlightColor, PutHighlightRequest } from '@carrel/shared';
+import type {
+  Highlight,
+  HighlightColor,
+  PlaceHighlightRequest,
+  PutHighlightRequest,
+} from '@carrel/shared';
 
 /** The rules for highlights that the web app and the Android app share. */
 
@@ -148,7 +153,9 @@ export const highlightsIn = (all: Highlight[], editionId: string): Highlight[] =
 
 /** For the readers, which draw the last one on top and give it the tap: that is the newest. */
 export const highlightsToDraw = (list: Highlight[]) =>
-  [...list]
+  list
+    // (Its place is still the one in another ebook.)
+    .filter((h) => !h.moved)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .map(({ id, locator, color, note }) => ({
       ...locator,
@@ -157,11 +164,42 @@ export const highlightsToDraw = (list: Highlight[]) =>
       note: !!note,
     }));
 
-/** Where to go for one. A page of a PDF is shown from a little above it. */
-export const placeOfHighlight = ({ locator, fraction }: Pick<Highlight, 'locator' | 'fraction'>) =>
-  'cfi' in locator
-    ? { cfi: locator.cfi }
-    : {
-        href: `#page=${locator.page}&y=${Math.max(0, locator.areas[0]!.y - 0.05).toFixed(4)}`,
-        fraction,
-      };
+/**
+ * Where to go for one. A page of a PDF is shown from a little above it. One that came from another ebook, and hasn't
+ * been found in this one, was about here.
+ */
+export const placeOfHighlight = ({
+  locator,
+  fraction,
+  moved,
+}: Pick<Highlight, 'locator' | 'fraction' | 'moved'>) => {
+  if (moved) return { fraction };
+  if ('cfi' in locator) return { cfi: locator.cfi };
+  const y = Math.max(0, locator.areas[0]!.y - 0.05).toFixed(4);
+  return { href: `#page=${locator.page}&y=${y}`, fraction };
+};
+
+/** In the place of where it is, for one with `moved: 'not_found'`. */
+export const TEXT_NOT_FOUND = 'Can’t find this text in the book.';
+
+type Place = PlaceHighlightRequest['place'];
+
+/**
+ * Look for the highlights that came to this ebook from one that was deleted, and tell the server where they are.
+ * Answers with those as the server has them then. When it fails, the rest is for the next time the ebook is opened.
+ */
+export async function placeMoved(
+  list: Highlight[],
+  io: {
+    /** The reader's search through the whole ebook */
+    find: (moved: Highlight[]) => Promise<{ id: string; place: Place }[]>;
+    save: (id: string, place: Place) => Promise<Highlight>;
+  },
+): Promise<Highlight[]> {
+  const moved = list.filter((h) => h.moved === 'unchecked');
+  const saved: Highlight[] = [];
+  if (moved.length)
+    for (const { id, place } of await io.find(moved))
+      saved.push(await io.save(id, place && { ...place, label: place.label.slice(0, 500) }));
+  return saved;
+}

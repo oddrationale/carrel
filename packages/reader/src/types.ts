@@ -113,6 +113,22 @@ export type ReaderHighlight = {
   note: boolean;
 } & ({ cfi: string } | { page: number; areas: HighlightArea[] });
 
+/** The text of a highlight, as it was selected in another file of the book. */
+export interface Passage {
+  id: string;
+  text?: string | null | undefined;
+  before?: string | null | undefined;
+  after?: string | null | undefined;
+  /** How far through the book it was. */
+  fraction: number;
+}
+
+/** Where it is in this file. Null: it isn't in it. */
+export interface FoundHighlight<Locator> {
+  id: string;
+  place: { locator: Locator; fraction: number; label: string } | null;
+}
+
 /** What one read-along span covers: a phrase (part of a paragraph) or a whole paragraph. */
 export type ReadAlongGranularity = 'phrase' | 'paragraph';
 
@@ -252,6 +268,8 @@ export interface ReaderHandle {
   setBookmarks(bookmarks: ReaderBookmark[]): void;
   /** The book's highlights, to draw them. Replaces any earlier ones. The last is on top, and gets the tap. */
   setHighlights(highlights: ReaderHighlight[]): void;
+  /** Look through the whole book for highlights from another file of it. Fails when not all of it can be read. */
+  findHighlights(passages: Passage[]): Promise<FoundHighlight<{ cfi: string }>[]>;
   setTheme(theme: ReaderTheme): void;
   setFontSize(px: number): void;
   /** Always `paginated` for a book with a fixed layout. */

@@ -45,6 +45,37 @@ function areaOf(line: LineBox, page: DOMRect): HighlightArea {
   };
 }
 
+/** The text of a page that has its text layer, with where each piece of it starts. */
+function textOn(page: HTMLElement) {
+  let all = '';
+  const pieces: { node: Text; start: number }[] = [];
+  for (const piece of page.querySelectorAll('.text > :is(span, br)')) {
+    const node = piece.firstChild;
+    if (node instanceof Text) {
+      pieces.push({ node, start: all.length });
+      all += node.data;
+    } else all += '\n';
+  }
+  return { all, pieces };
+}
+
+/** Where a part of that text is: its lines on the screen, and its areas of the page. */
+export function partOf(page: HTMLElement, from: number, to: number, { pieces } = textOn(page)) {
+  const lines = boxesOf(
+    pieces.flatMap(({ node, start }) => {
+      const [a, b] = [Math.max(0, from - start), Math.min(node.length, to - start)];
+      if (!node.data.slice(a, Math.max(a, b)).trim()) return [];
+      const part = document.createRange();
+      part.setStart(node, a);
+      part.setEnd(node, b);
+      return [...part.getClientRects()];
+    }),
+  );
+  const box = page.getBoundingClientRect();
+  const areas = lines.map((l) => areaOf(l, box)).filter((a) => a.width > 0 && a.height > 0);
+  return { lines, areas: areas.slice(0, MOST_AREAS) };
+}
+
 export interface SelectedOnPage {
   page: number;
   areas: HighlightArea[];
@@ -64,36 +95,23 @@ export function selectedIn(view: HTMLElement): SelectedOnPage | null {
   const range = selection.getRangeAt(0);
   for (const page of view.querySelectorAll<HTMLElement>('.page')) {
     if (!range.intersectsNode(page)) continue;
-    let all = '';
+    const text = textOn(page);
+    const { all } = text;
     let from = -1;
     let to = 0;
-    const rects: DOMRect[] = [];
-    for (const piece of page.querySelectorAll('.text > :is(span, br)')) {
-      const node = piece.firstChild;
-      if (!(node instanceof Text)) {
-        all += '\n';
-        continue;
-      }
-      const start = node === range.startContainer ? range.startOffset : 0;
-      const end = node === range.endContainer ? range.endOffset : node.length;
-      if (range.intersectsNode(node) && node.data.slice(start, end).trim()) {
-        if (from < 0) from = all.length + start;
-        to = all.length + end;
-        const part = document.createRange();
-        part.setStart(node, start);
-        part.setEnd(node, end);
-        rects.push(...part.getClientRects());
-      }
-      all += node.data;
+    for (const { node, start } of text.pieces) {
+      const a = node === range.startContainer ? range.startOffset : 0;
+      const b = node === range.endContainer ? range.endOffset : node.length;
+      if (!range.intersectsNode(node) || !node.data.slice(a, b).trim()) continue;
+      if (from < 0) from = start + a;
+      to = start + b;
     }
     if (from < 0) continue;
-    const lines = boxesOf(rects);
-    const box = page.getBoundingClientRect();
-    const areas = lines.map((l) => areaOf(l, box)).filter((a) => a.width > 0 && a.height > 0);
+    const { lines, areas } = partOf(page, from, to, text);
     if (!areas.length) continue;
     return {
       page: Number(page.dataset.page),
-      areas: areas.slice(0, MOST_AREAS),
+      areas,
       text: squash(all.slice(from, to)).trim().slice(0, 5000),
       before: squash(all.slice(0, from)).slice(-AROUND),
       after: squash(all.slice(to)).slice(0, AROUND),

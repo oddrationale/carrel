@@ -24,12 +24,8 @@ export function textRangesIn(doc: Document, range: Range): Range[] {
     );
 }
 
-/**
- * The text of a selection as the server has it (spaces collapsed, one between paragraphs), and a range from its
- * first letter to its last: a selection can end in the paragraph after it. `through`: 0..1, how far into the
- * section it starts. Null if there is no text in it.
- */
-export function selectedText(doc: Document, selection: Range) {
+/** The text of a section as the server has it: spaces collapsed, one between paragraphs. */
+function sectionText(doc: Document) {
   const index = paragraphsOf(doc);
   const starts: number[] = [];
   let all = '';
@@ -37,6 +33,30 @@ export function selectedText(doc: Document, selection: Range) {
     starts.push(all.length);
     all += `${p.text} `;
   }
+  return { index, starts, all };
+}
+export const textOfSection = (doc: Document) => sectionText(doc).all;
+
+/** From one letter of that text up to another. `through`: 0..1, how far into the section it starts. */
+export function passageIn(doc: Document, from: number, to: number) {
+  const { index, starts, all } = sectionText(doc);
+  const letter = (i: number) => {
+    const para = starts.findLastIndex((s) => s <= i);
+    const into = i - starts[para]!;
+    return paragraphRange(index.paras[para]!, into, into + 1)!;
+  };
+  const range = letter(from);
+  const last = letter(to - 1);
+  range.setEnd(last.endContainer, last.endOffset);
+  return { range, through: from / all.length };
+}
+
+/**
+ * The text of a selection as the server has it, and a range from its first letter to its last: a selection can end in
+ * the paragraph after it. Null if there is no text in it.
+ */
+export function selectedText(doc: Document, selection: Range) {
+  const { index, starts, all } = sectionText(doc);
   const at = (node: Node, offset: number) => {
     const { para, offset: into } = positionOf(index, node, offset);
     return (starts[para] ?? all.length) + into;
@@ -46,20 +66,11 @@ export function selectedText(doc: Document, selection: Range) {
   while (from < to && all[from] === ' ') from++;
   while (from < to && all[to - 1] === ' ') to--;
   if (from >= to) return null;
-  const letter = (i: number) => {
-    const para = starts.findLastIndex((s) => s <= i);
-    const into = i - starts[para]!;
-    return paragraphRange(index.paras[para]!, into, into + 1)!;
-  };
-  const range = letter(from);
-  const last = letter(to - 1);
-  range.setEnd(last.endContainer, last.endOffset);
   return {
-    range,
+    ...passageIn(doc, from, to),
     text: all.slice(from, to),
     before: all.slice(Math.max(0, from - AROUND), from),
     after: all.slice(to, to + AROUND),
-    through: from / all.length,
   };
 }
 

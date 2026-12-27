@@ -3,9 +3,10 @@
  * by itself, `@carrel/reader/pdf`, so that nobody downloads it before they open a PDF.
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type { ReaderBookmark, ReaderLocator } from '../types.js';
+import { findPassages } from '../passages.js';
+import type { HighlightArea, ReaderBookmark, ReaderLocator } from '../types.js';
 import { type OpenPdf, isSmall, loadPdfjs, openPdf } from './document.js';
-import { type PdfHighlight, watchSelection } from './highlights.js';
+import { type PdfHighlight, partOf, watchSelection } from './highlights.js';
 import type { Dest } from './page.js';
 import { type PdfPlace, formatPlace, fractionOf, parsePlace, placeFor } from './place.js';
 import { PdfError, type PdfSource } from './source.js';
@@ -39,6 +40,13 @@ interface OutlineNode {
 interface Entry extends PdfTocItem {
   dest: Dest | null;
 }
+
+/** Where a highlight is, as it is kept. */
+const highlightPlace = (page: number, areas: HighlightArea[], pageCount: number) => ({
+  locator: { page, areas },
+  fraction: fractionOf({ page, y: areas[0]!.y }, pageCount),
+  label: `Page ${page}`,
+});
 
 export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfReaderHandle {
   const small = isSmall();
@@ -218,6 +226,11 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     if (await goWhenFound(find)) opts.onFollow?.(from);
   };
 
+  /** What is on screen comes first. */
+  const whenDrawn = async () => {
+    while (viewer?.isDrawing && !gone) await new Promise((r) => setTimeout(r, 50));
+  };
+
   const readOutline = async () => {
     // (The worker stops reading a list that is too long or too deep: scripts/build-pdfjs.mjs.)
     const outline = (await ask((doc) => doc.getOutline())) as OutlineNode[] | null;
@@ -248,7 +261,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     if (!list.length) return;
     // One after the other: each may need a piece of the file that nobody has asked for yet.
     for (const entry of list) {
-      while (viewer?.isDrawing && !gone) await new Promise((r) => setTimeout(r, 50));
+      await whenDrawn();
       if (gone) return;
       const index = await pageOf(entry.dest).catch(() => null);
       if (index !== null) entry.page = index + 1;
@@ -366,11 +379,10 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     selection = watchSelection(viewer.el, unwatch.signal, (selected) => {
       if (!selected) return opts.onSelect?.(null);
       const { page, areas, text, at, before, after } = selected;
-      const fraction = fractionOf({ page, y: areas[0]!.y }, pageCount);
       opts.onSelect?.({
         text,
         at,
-        highlight: { locator: { page, areas }, before, after, fraction, label: `Page ${page}` },
+        highlight: { ...highlightPlace(page, areas, pageCount), before, after },
       });
     });
     opened.reading();
@@ -409,6 +421,37 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     open = null;
   }
 
+  const findHighlights: PdfReaderHandle['findHighlights'] = async (passages) => {
+    await ready;
+    const pageCount = viewer!.layout.pageCount;
+    const found = await findPassages(
+      passages,
+      pageCount,
+      async (i) => {
+        await whenDrawn();
+        const { items } = await ask(async (doc) =>
+          (await doc.getPage(i + 1)).getTextContent({ includeMarkedContent: false }),
+        );
+        // (As it is in the text layer.)
+        return items.map((t) => ('str' in t ? t.str + (t.hasEOL ? '\n' : '') : '')).join('');
+      },
+      (i, y) => fractionOf({ page: i + 1, y }, pageCount),
+    );
+    const answer: Awaited<ReturnType<PdfReaderHandle['findHighlights']>> = [];
+    for (const { id } of passages) {
+      const at = found.get(id);
+      await whenDrawn();
+      if (gone) throw new Error('Closed');
+      const areas =
+        at && (await viewer!.measure(at.part + 1, (page) => partOf(page, at.from, at.to).areas));
+      answer.push({
+        id,
+        place: areas?.length ? highlightPlace(at!.part + 1, areas, pageCount) : null,
+      });
+    }
+    return answer;
+  };
+
   const goTo = async (target: ReaderLocator | string) => {
     await ready;
     if (!viewer) return;
@@ -441,6 +484,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       highlights = next.flatMap((h) => ('page' in h ? [h] : []));
       viewer?.drawHighlights();
     },
+    findHighlights,
     setTheme(next) {
       theme = next;
       viewer?.setTheme(next);

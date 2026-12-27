@@ -1,10 +1,23 @@
 import type postgres from 'postgres';
-import type { Bookmark, Highlight, PutBookmarkRequest, PutHighlightRequest } from '@carrel/shared';
+import type {
+  Bookmark,
+  Highlight,
+  PlaceHighlightRequest,
+  PutBookmarkRequest,
+  PutHighlightRequest,
+} from '@carrel/shared';
 import type { HighlightSync } from '../db/schema.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/http.js';
 import { publish } from '../lib/events.js';
-import { editionInLibrary, onlyMe, openEdition, ownMark } from './access.js';
-import type { PersonCtx } from './context.js';
+import {
+  canSeeEdition,
+  editionInLibrary,
+  onlyMe,
+  openable,
+  openEdition,
+  ownMark,
+} from './access.js';
+import { forPerson, type PersonCtx } from './context.js';
 
 type Kind = 'bookmark' | 'highlight';
 
@@ -52,6 +65,7 @@ const highlightOf = (r: Row): Highlight => ({
   color: r.color,
   note: r.note,
   version: r.highlight_sync!.version,
+  ...(r.highlight_sync!.moved ? { moved: r.highlight_sync!.moved } : {}),
 });
 
 async function listMarks(ctx: PersonCtx, kind: Kind) {
@@ -76,6 +90,43 @@ export async function countHighlights(ctx: PersonCtx, editionId: string) {
   return row!.n;
 }
 
+/**
+ * The ebook that the viewer's highlights move to when this one is deleted: another one of the book that they can open,
+ * the same format first.
+ */
+export async function nextHomeOf(ctx: PersonCtx, editionId: string) {
+  const [to] = await ctx.sql<{ id: string }[]>`
+    select e.id from editions e join editions gone on gone.book_id = e.book_id
+    where gone.id = ${editionId}::uuid and e.id <> gone.id and e.kind = 'ebook'
+      and ${openable(ctx, 'e')} and ${canSeeEdition(ctx, 'e')}
+    order by e.format <> gone.format, e.extent <> 'full', e.created_at, e.id limit 1`;
+  return to?.id;
+}
+
+/**
+ * Before an ebook is deleted, in the same transaction: everyone's highlights in it move to where that person can open
+ * them. Those of someone without such an ebook go with it. The first app that opens the new one looks for the places.
+ */
+export async function moveHighlights(now: PersonCtx, editionId: string): Promise<void> {
+  const { sql } = now;
+  // (So that nobody adds one until this is over.)
+  await sql`select 1 from editions where id = ${editionId}::uuid for update`;
+  const people = await sql<{ id: string }[]>`
+    select distinct user_id as id from marks
+    where edition_id = ${editionId}::uuid and kind = 'highlight' and deleted_at is null order by 1`;
+  for (const { id } of people) {
+    const theirs = forPerson(now, { id, role: 'member' }, now.viewer.by);
+    const to = await nextHomeOf(theirs, editionId);
+    if (!to) continue;
+    await sql`
+      update marks m set edition_id = ${to}::uuid,
+        highlight_sync = m.highlight_sync || '{"moved": "unchecked"}'
+      where m.edition_id = ${editionId}::uuid and ${ownMark(theirs, 'm')}
+        and m.kind = 'highlight' and m.deleted_at is null`;
+    await announce(theirs, 'highlight');
+  }
+}
+
 const title = { bookmark: 'Bookmark', highlight: 'Highlight' };
 
 function checkPerson(ctx: PersonCtx, kind: Kind, userId: string) {
@@ -90,9 +141,8 @@ const holding = <T>(ctx: PersonCtx, id: string, work: (now: PersonCtx) => Promis
     return work({ ...ctx, sql: tx as unknown as postgres.Sql });
   }) as Promise<T>;
 
-function announce(ctx: PersonCtx, kind: Kind) {
-  void publish(ctx.sql, { type: 'library', data: { reason: `${kind}s` } }, onlyMe(ctx));
-}
+const announce = (ctx: PersonCtx, kind: Kind) =>
+  publish(ctx.sql, { type: 'library', data: { reason: `${kind}s` } }, onlyMe(ctx));
 
 function highlightEdit(existing: Row, req: PutHighlightRequest, at: Date) {
   const sync = existing.highlight_sync!;
@@ -116,6 +166,7 @@ function highlightEdit(existing: Row, req: PutHighlightRequest, at: Date) {
     color: color ?? null,
     note,
     sync: {
+      ...sync,
       version,
       noteVersion: note !== existing.note ? version : sync.noteVersion,
       colorAt: colorWins ? at.getTime() : sync.colorAt,
@@ -146,7 +197,12 @@ async function putMark(
     const at = new Date(Math.min(clientAt.getTime(), Date.now()));
     const name = 'name' in req ? req.name : null;
     if (!existing) {
-      if (highlight && edition.format !== ('cfi' in highlight.locator ? 'epub' : 'pdf'))
+      // (One that had moved can come back by Undo. Its place is looked for like before.)
+      if (
+        highlight &&
+        !highlight.moved &&
+        edition.format !== ('cfi' in highlight.locator ? 'epub' : 'pdf')
+      )
         throw badRequest('The highlight does not match this ebook.');
       const sync: HighlightSync | null = highlight
         ? {
@@ -154,6 +210,7 @@ async function putMark(
             noteVersion: 1,
             colorAt: highlight.color === undefined ? null : at.getTime(),
             changes: [highlight.changeId],
+            ...(highlight.moved ? { moved: highlight.moved } : {}),
           }
         : null;
       const [row] = await sql<Row[]>`
@@ -189,7 +246,7 @@ async function putMark(
       throw notFound('Edition not found.');
     throw err;
   });
-  if (result.changed) announce(ctx, kind);
+  if (result.changed) void announce(ctx, kind);
   return result.row;
 }
 
@@ -208,6 +265,37 @@ export const putHighlight = async (ctx: PersonCtx, id: string, req: PutHighlight
     }),
   );
 
+/**
+ * An app looked for a highlight that moved. A place that was found stays, so it doesn't matter which app is first, or
+ * whether another one says it isn't there.
+ */
+export async function placeHighlight(ctx: PersonCtx, id: string, req: PlaceHighlightRequest) {
+  checkPerson(ctx, 'highlight', req.userId);
+  const { sql } = ctx;
+  const edition = await openEdition(ctx, req.editionId);
+  const { place } = req;
+  if (place && edition.format !== ('cfi' in place.locator ? 'epub' : 'pdf'))
+    throw badRequest('The place does not match this ebook.');
+  const mine = sql`m.id = ${id} and ${ownMark(ctx, 'm')} and m.kind = 'highlight'`;
+  const looked = sql`${mine} and m.deleted_at is null and m.edition_id = ${edition.id}::uuid`;
+  const [saved] = place
+    ? await sql<Row[]>`
+        update marks m set locator = ${sql.json(place.locator)}, fraction = ${place.fraction},
+          label = ${place.label}, highlight_sync = m.highlight_sync - 'moved'
+        where ${looked} and m.highlight_sync->>'moved' is not null returning *`
+    : await sql<Row[]>`
+        update marks m set highlight_sync = m.highlight_sync || '{"moved": "not_found"}'
+        where ${looked} and m.highlight_sync->>'moved' = 'unchecked' returning *`;
+  if (saved) {
+    void announce(ctx, 'highlight');
+    return highlightOf(saved);
+  }
+  const [as] = await sql<Row[]>`select m.* from marks m where ${mine}`;
+  if (!as) throw notFound('Highlight not found.');
+  if (as.deleted_at) throw new HttpError(410, 'deleted', 'Highlight deleted.');
+  return highlightOf(as);
+}
+
 export async function deleteMark(ctx: PersonCtx, kind: Kind, id: string, userId: string) {
   checkPerson(ctx, kind, userId);
   const changed = await holding(ctx, id, async (locked) => {
@@ -219,5 +307,5 @@ export async function deleteMark(ctx: PersonCtx, kind: Kind, id: string, userId:
       returning m.id`;
     return rows.count > 0;
   });
-  if (changed) announce(ctx, kind);
+  if (changed) void announce(ctx, kind);
 }

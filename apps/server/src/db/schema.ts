@@ -653,6 +653,8 @@ export interface HighlightSync {
   noteVersion: number;
   colorAt: number | null;
   changes: string[];
+  /** Its ebook was deleted and it came to this one, where its place isn't known (yet) */
+  moved?: 'unchecked' | 'not_found';
 }
 
 /** A person's bookmarks and highlights, including their deletion markers. */

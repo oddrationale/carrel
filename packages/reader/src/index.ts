@@ -11,7 +11,13 @@ import { searchMatcher } from '../vendor/foliate-js/search.js';
 import { textWalker } from '../vendor/foliate-js/text-walker.js';
 import { cleanBook } from './clean.js';
 import { type FixedPages, adaptFixed, isFixed, prepareFixed } from './fixed.js';
-import { createHighlights, selectedText, textRangesIn } from './highlights.js';
+import {
+  createHighlights,
+  passageIn,
+  selectedText,
+  textOfSection,
+  textRangesIn,
+} from './highlights.js';
 import { prettyLabel } from './labels.js';
 import {
   drawHit,
@@ -22,6 +28,7 @@ import {
   textLeftOf,
 } from './marks.js';
 import { paragraphRange, paragraphsOf, positionOf } from './paragraphs.js';
+import { findPassages } from './passages.js';
 import { createReadAlong } from './read-along.js';
 import {
   DEFAULT_FONT_SIZE,
@@ -691,6 +698,12 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     return linesInView(lines, host.getBoundingClientRect());
   };
   /** How far through the book a place in a section is, by the length of its text. */
+  /** Where a highlight is, as it is kept. */
+  const placeOf = (index: number, { range, through }: { range: Range; through: number }) => ({
+    locator: { cfi: host.getCFI(index, range) },
+    fraction: fractionAt(index, through),
+    label: prettyLabel(host.getProgressOf(index, range).tocItem?.label ?? ''),
+  });
   const fractionAt = (index: number, through: number) => {
     const sizes = book!.sections.map((s) => (s.linear === 'no' ? 0 : s.size));
     const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
@@ -725,11 +738,9 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
         at: onScreen(doc, range),
         highlight: kept
           ? {
-              locator: { cfi: host.getCFI(index, kept.range) },
+              ...placeOf(index, kept),
               before: kept.before,
               after: kept.after,
-              fraction: fractionAt(index, kept.through),
-              label: prettyLabel(host.getProgressOf(index, kept.range).tocItem?.label ?? ''),
             }
           : undefined,
       };
@@ -1030,6 +1041,28 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     }
   }
 
+  const findHighlights: ReaderHandle['findHighlights'] = async (passages) => {
+    await ready;
+    const sections = book!.sections;
+    const found = await findPassages(
+      passages,
+      fixed ? 0 : sections.length, // (None can be drawn in a fixed layout.)
+      async (i) => {
+        if (destroyed) throw new Error('Closed');
+        const doc = await sections[i]!.createDocument?.();
+        return doc ? textOfSection(doc) : '';
+      },
+      fractionAt,
+    );
+    const answer: Awaited<ReturnType<ReaderHandle['findHighlights']>> = [];
+    for (const { id } of passages) {
+      const at = found.get(id);
+      const doc = at && (await sections[at.part]!.createDocument!());
+      answer.push({ id, place: doc ? placeOf(at.part, passageIn(doc, at.from, at.to)) : null });
+    }
+    return answer;
+  };
+
   const findInSection = async (index: number, phrase: string): Promise<string | null> => {
     const section = book?.sections[index];
     if (!section?.createDocument) return null;
@@ -1164,6 +1197,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
       tellBookmarks();
     },
     setHighlights: (next) => highlights.set(next),
+    findHighlights,
     setTheme(t) {
       if (!palettes[t]) return;
       theme = t;

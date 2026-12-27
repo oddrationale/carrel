@@ -1,5 +1,7 @@
 import type {
+  FoundHighlight,
   HighlightArea,
+  Passage,
   ReaderBookmark,
   ReaderHighlight,
   ReaderLocator,
@@ -116,6 +118,10 @@ export interface PdfReaderHandle {
   setBookmarks(bookmarks: ReaderBookmark[]): void;
   /** All the book's highlights: the last is on top. Replaces any earlier ones. */
   setHighlights(highlights: ReaderHighlight[]): void;
+  /** As for an EPUB. The text has to be on one page. */
+  findHighlights(
+    passages: Passage[],
+  ): Promise<FoundHighlight<{ page: number; areas: HighlightArea[] }>[]>;
   setTheme(theme: ReaderTheme): void;
   setPictures(pictures: PdfPictures): void;
   setFit(fit: PdfFit): void;

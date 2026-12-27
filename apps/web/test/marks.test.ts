@@ -92,6 +92,14 @@ async function open(
       return json({ user: { id: 'u', name: 'Sam', email: 'sam@example.test', role: 'member' } });
     if (pathname.endsWith('/status'))
       return json({ serverName: 'Carrel', version: '9.9.9', setupNeeded: false, apiLevel: 34 });
+    const placing = /\/highlights\/(.+)\/place$/.exec(pathname);
+    if (placing) {
+      const { place, editionId } = request.postDataJSON();
+      const h = highlights.find((h) => h.id === placing[1] && h.editionId === editionId)!;
+      if (place) delete Object.assign(h, place).moved;
+      else h.moved = 'not_found';
+      return json(h);
+    }
     const mark = /\/(bookmarks|highlights)(?:\/(.+))?$/.exec(pathname);
     if (mark) {
       const [, kind, id] = mark;
@@ -514,4 +522,63 @@ test('a PDF has highlights too', async ({ onTestFinished }) => {
   const panel = await openList(page, /Highlights/);
   await panel.getByRole('button', { name: /^Line.*Look this up.*Page 2$/ }).click();
   await page.getByTestId('reader-footer').getByText('Page 2 of').waitFor();
+}, 60_000);
+
+/** As the server has it when the ebook it was made in was deleted. */
+const moved = (id: string, editionId: string, text: string, locator: object) => ({
+  id,
+  editionId,
+  text,
+  locator,
+  before: null,
+  after: null,
+  fraction: 0.9,
+  label: 'Somewhere',
+  color: 'pink',
+  note: `Note ${id}`,
+  createdAt: '2025-01-01T00:00:00.000Z',
+  changedAt: '2025-01-01T00:00:00.000Z',
+  version: 1,
+  moved: 'unchecked',
+});
+
+test('highlights from a deleted ebook get their place in this one', async ({ onTestFinished }) => {
+  const { page, server } = await open('/read/e1', onTestFinished);
+  const areas = [{ x: 0, y: 0, width: 1, height: 1 }];
+  server.highlights.push(
+    moved('a', 'e1', '“Paragraph 1. Some made-up words.”', { page: 7, areas }),
+    moved('b', 'e1', 'Nobody wrote this.', { cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:9)' }),
+  );
+  await page.reload();
+  await page.getByTestId('reader-footer').getByText('of book').waitFor();
+  await drawn(page, 1);
+  expect(server.highlights).toMatchObject([
+    { id: 'a', locator: { cfi: expect.stringMatching(/^epubcfi\(/) }, label: 'One' },
+    { id: 'b', moved: 'not_found', fraction: 0.9 },
+  ]);
+  const panel = await openList(page, /Highlights/);
+  await panel.getByText(/^One · \d%$/).waitFor();
+  await panel.getByRole('button', { name: /^Nobody.*Note b.*Can’t find this text in/ }).click();
+  await expect
+    .poll(() => page.getByTestId('reader-footer').textContent())
+    .toMatch(/(8\d|9\d|100)% of book/);
+  expect(server.puts).toEqual([]);
+}, 60_000);
+
+test('also in a PDF', async ({ onTestFinished }) => {
+  const { page, server } = await open('/read/p1', onTestFinished);
+  const cfi = 'epubcfi(/6/2!/4/2,/1:0,/1:9)';
+  server.highlights.push(
+    moved('a', 'p1', 'Line 3 of page 2, a sentence', { cfi }),
+    moved('b', 'p1', 'Nobody wrote this.', { cfi }),
+  );
+  await page.reload();
+  const panel = await openList(page, /Highlights/);
+  await panel.getByRole('button', { name: /^Nobody.*Can’t find this text in/ }).click();
+  await page
+    .getByTestId('reader-footer')
+    .getByText(/Page 1[12] of/)
+    .waitFor();
+  expect(server.highlights[0]).toMatchObject({ locator: { page: 2 }, label: 'Page 2' });
+  expect(server.highlights[0]).not.toHaveProperty('moved');
 }, 60_000);

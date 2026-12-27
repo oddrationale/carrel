@@ -293,6 +293,7 @@ export const OPERATIONS: Record<string, Listed> = {
   saveBookmark: 'changes',
   deleteBookmark: 'changes',
   saveHighlight: 'changes',
+  placeHighlight: 'changes',
   deleteHighlight: 'changes',
   saveView: 'changes',
   renameView: 'changes',

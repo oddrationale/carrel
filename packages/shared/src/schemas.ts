@@ -1784,7 +1784,7 @@ export const OAuthRequestResponse = z.object({
       returnHost: z.string(),
       /** The answer goes to a program on the user's own computer */
       local: z.boolean(),
-      /** Addition (level 39): Carrel can't confirm who made this app */
+      /** Addition (level 40): Carrel can't confirm who made this app */
       unknown: z.boolean().optional(),
     })
     .optional(),

@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { calls } from '../src/agent/deploy.js';
+
+const settings = {
+  LANGSMITH_API_KEY: 'fake-key',
+  LANGSMITH_WORKSPACE_ID: 'fake-workspace',
+  MDA_INGRESS_SECRET: 'fake-secret-of-at-least-32-characters',
+  CARREL_URL: 'https://carrel.example.com/',
+};
+const env = { CARREL_CONFIG_DIR: '/cfg' };
+const file = Object.entries(settings)
+  .map(([k, v]) => `${k}=${v}`)
+  .join('\n');
+const read = (path: string) => (path === '/cfg/agent.env' ? file : null);
+
+describe('agent:deploy', () => {
+  it('gives the agent its secret and the server’s address, and only mda the key', () => {
+    const deploy = calls([], env, read, Date.parse('2027-01-08T00:00:00Z'));
+    expect(deploy.args.map((a) => a[0])).toEqual(['deploy']);
+    expect(deploy.settings).toBe(
+      'MDA_INGRESS_SECRET=fake-secret-of-at-least-32-characters\nCARREL_URL=https://carrel.example.com\n',
+    );
+    expect(deploy.env).toMatchObject({
+      LANGSMITH_API_KEY: 'fake-key',
+      LANGSMITH_WORKSPACE_ID: 'fake-workspace',
+      // Nothing younger than a week.
+      npm_config_before: '2027-01-01T00:00:00.000Z',
+    });
+    // Other people on the computer can see arguments.
+    expect(deploy.args.join(' ')).not.toMatch(/fake/);
+  });
+
+  it('changes nothing with --check', () => {
+    expect(calls(['--check'], env, read).args).toEqual([['connections', 'list'], ['build']]);
+  });
+
+  it('stops without all settings, and never says what they are', () => {
+    const wrong = (change: Partial<typeof settings>, argv: string[] = []) => {
+      try {
+        calls(argv, { ...env, ...settings, ...change }, () => null);
+        return 'went on';
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    expect(wrong({})).toBe('went on');
+    expect(wrong({ LANGSMITH_API_KEY: '', CARREL_URL: '' })).toBe(
+      'Missing LANGSMITH_API_KEY, CARREL_URL. Set them in the environment or in /cfg/agent.env.',
+    );
+    expect(wrong({ CARREL_URL: 'http://localhost:3000' })).toMatch(/https/);
+    expect(wrong({ CARREL_URL: 'carrel' })).toMatch(/https/);
+    expect(wrong({ MDA_INGRESS_SECRET: 'fake-short' })).toBe(
+      'MDA_INGRESS_SECRET must have at least 32 characters.',
+    );
+    expect(wrong({}, ['--dry-run'])).toMatch(/only --check/);
+  });
+});

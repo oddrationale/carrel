@@ -55,7 +55,7 @@ export function parseEnvFile(text: string): Record<string, string> {
   return out;
 }
 
-function readIfExists(path: string): string | null {
+export function readIfExists(path: string): string | null {
   try {
     return readFileSync(path, 'utf8');
   } catch (e) {

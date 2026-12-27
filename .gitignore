@@ -3,6 +3,8 @@ dist/
 build/
 .expo/
 *.log
+# What `mda` builds. For `mda dev` also a copy of its key
+.mda
 __pycache__/
 .env
 .env.*

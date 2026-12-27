@@ -9,6 +9,8 @@ interface Mark {
   fraction: number;
   createdAt: string;
   changedAt: string;
+  /** Null: it waits, but not because they changed it. */
+  mine?: string | null;
 }
 interface Row {
   id: string;
@@ -64,7 +66,10 @@ export function createMarks<T extends Mark, Client>({
         .filter((r) => r.waits !== 'delete')
         .map(markOf)
         .sort((a, b) => a.fraction - b.fraction || a.createdAt.localeCompare(b.createdAt));
-      return (read = { list, unsent: all.filter((r) => r.waits).length });
+      const theirs = all.filter(
+        (r) => r.waits === 'delete' || (r.waits && markOf(r).mine !== null),
+      );
+      return (read = { list, unsent: theirs.length });
     } catch {
       return { list: none, unsent: null }; // Not now.
     }
@@ -169,7 +174,7 @@ export function createMarks<T extends Mark, Client>({
       change((db) => db.run(`update ${table} set waits = 'delete' where id = ?`, id));
       void go();
     },
-    /** How many have a change that the server doesn't have. Null: that can't be read now. */
+    /** How many have a change of theirs that the server doesn't have. Null: that can't be read now. */
     get unsent() {
       return look().unsent;
     },

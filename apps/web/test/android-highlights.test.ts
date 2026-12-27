@@ -310,7 +310,8 @@ it('draws one that moved where it was found, also offline, and tells the server 
   expect(drawn()).toEqual([]);
   await connect('offline');
   phone.highlights.found('moby-2', [{ id: 'a', place }]);
-  expect(drawn()).toEqual([place.locator.cfi]);
+  // (It is not something they would lose by signing out. Deleting it is.)
+  expect([drawn(), phone.highlights.unsent]).toEqual([[place.locator.cfi], 0]);
   restart();
   await connect('offline');
   expect(drawn()).toEqual([place.locator.cfi]);
@@ -336,6 +337,30 @@ it('keeps a place and a note that were both made offline, whichever came first',
   await connect();
   expect(server.get('a')).toMatchObject({ ...place, note: 'One two three', color: 'pink' });
   expect([drawn(), phone.highlights.unsent]).toEqual([[place.locator.cfi], 0]);
+});
+
+it('finding a place doesn’t make their colour newer than one from elsewhere', async () => {
+  const minute = () => vi.advanceTimersByTimeAsync(60_000);
+  add('first');
+  add('a');
+  await connect();
+  await move();
+  trouble = 'offline';
+  edit('Waits', undefined, mine('first')); // So the next one isn't written down as sent.
+  edit(null, 'pink');
+  await minute();
+  elsewhere(null, 'blue');
+  await minute();
+  phone.highlights.found('moby-2', [{ id: 'a', place }]);
+  expect(phone.highlights.unsent).toBe(2);
+  await connect();
+  expect(server.get('a')).toMatchObject({ ...place, color: 'blue' });
+  await connect('offline');
+  await move();
+  await connect('offline');
+  phone.highlights.found('moby-2', [{ id: 'a', place }]);
+  phone.highlights.remove('a');
+  expect(phone.highlights.unsent).toBe(1);
 });
 
 it('says which text isn’t in the book, unless another device found it', async () => {

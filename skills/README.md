@@ -16,3 +16,4 @@ Rules for skills here:
 - Before paid work, estimate the cost, ask, and record it in `cost_usd` when saving. Suggest a service and let the
   user pick another. Keys come from the environment or a file, never from the chat.
 - Don't go past the reader's place unless they ask.
+- End with an answer of one or two sentences. No offers, and no account of how it was done.

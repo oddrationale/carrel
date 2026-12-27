@@ -22,6 +22,14 @@ beforeEach(reset);
 
 const says = (tool: string, args: Record<string, unknown>) => agentSays(owner, tool, args);
 
+it('tells agents what they need in few words, since they read it with every question', async () => {
+  const client = await connectAs(owner.writeToken);
+  const words = (text = '') => text.split(/\s+/).length;
+  expect(words(client.getInstructions())).toBeLessThan(300);
+  const { tools } = await client.listTools();
+  expect(tools.filter((t) => words(t.description) > 200).map((t) => t.name)).toEqual([]);
+});
+
 it('refuses what doesn’t belong together, and changes nothing', async () => {
   const l = library;
   const upload = l.audio;

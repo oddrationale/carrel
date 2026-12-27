@@ -212,7 +212,7 @@ describe('a PDF in the library', () => {
       clientUpdatedAt: new Date().toISOString(),
     });
     const list = await told(book);
-    expect(list).toContain('The reader’s furthest place is 20%.');
+    expect(list).toContain('The reader has got to 20%.');
     expect(list).toMatch(/^1\. Page 1 · /m);
     expect(list).toMatch(/^2\. Setting out · .* paragraphs · from page 2$/m);
     expect(list).toMatch(/^3\. Coming home · .* · from page 6 · not reached yet$/m);

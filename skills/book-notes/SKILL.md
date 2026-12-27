@@ -13,8 +13,8 @@ Write about a book from its own text and save the result in Carrel. The user rea
 2. **Choose the scope.** `read_text` without a chapter lists the chapters. The numbers count front matter too, so "chapter 3" means the chapter *named* that, whatever its number. The scope is:
    - one chapter, a range, "up to where I am", or the whole book.
    - "Up to where I am" and "recap" mean the chapters before the first one marked *not reached yet*.
-3. **Avoid spoilers.** By default, cover nothing past the reader's furthest place. If the request goes further (for example "cliff notes for the whole book" when they're at 30%), say so in one sentence. Ask whether to stop at their place or cover everything. If they already said they want everything, or have finished the book, continue.
-4. **Say how much text it is** before a long job. The whole text goes through your context: characters ÷ 4 is about the number of tokens. Above about 300,000 characters, tell the user the size and wait for their yes. Below that, start.
+3. **Avoid spoilers.** By default, cover nothing past the reader's furthest place. If the request goes further (for example "cliff notes for the whole book" when they're at 30%), ask in one sentence whether to stop at their place or cover everything. If they already said they want everything, or have finished the book, continue.
+4. **Say how much text it is** before a long job. Characters ÷ 4 is about the number of tokens. Above about 300,000 characters, tell the user the size and wait for their yes. Below that, start.
 5. **Read** every page of every chapter in scope with `read_text`. Work from the text, not from memory of the book. For a long book, read one chapter, write its notes, then continue with the next. Write the whole-book part last, from the chapter notes. If you can use subagents, give each a run of chapters.
 6. **Write** in the style asked for. The templates are in [references/templates.md](references/templates.md): short summary, chapter notes, study guide. The default is a short summary for a whole book and chapter notes for a chapter.
 7. **Check** names, events and quotes against the text. Quotes must be word for word.
@@ -24,8 +24,8 @@ Write about a book from its own text and save the result in Carrel. The user rea
    - `from_chapter` and `to_chapter`: the chapters covered, as numbered by `read_text`. Leave out both only for the whole book. These must be right: Carrel hides notes that go past the reader's place;
    - `model`: your own model id;
    - `cost_usd`: only if a paid service charged for this.
-   To redo existing notes, send their `item_id` with the new text instead of `book_id` and the chapters. The old version is kept. If the user shares those notes, the tool first answers with what to tell them. Tell them, and wait for their yes.
-9. **Answer** with the link from the tool and two or three sentences about the notes. Don't paste the whole text into the chat unless asked.
+   To redo existing notes, send their `item_id` with the new text instead of `book_id` and the chapters. The old version is kept. If the user shares those notes, they have to say yes first.
+9. **Answer** in one or two sentences: the link, and how far the notes go if that isn't the whole book. Don't retell them in the chat.
 
 ## Length
 
@@ -40,4 +40,4 @@ Write about a book from its own text and save the result in Carrel. The user rea
 - Point to places by chapter name, and quote sparingly.
 - Separate the author's claims from your own view: "Kahneman argues…".
 
-If the write tools are missing, the connection is Read only. Give the notes in your answer. Say that saving them needs Full access: the user must disconnect in Carrel (Settings → Connections) and connect again.
+If the write tools are missing, the connection is Read only. Give the notes in your answer, and say that saving them needs Full access.

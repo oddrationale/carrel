@@ -49,7 +49,7 @@ If the user already has an audiobook of this book, they may want the `read-along
    ```
 
    `--model` is the one they agreed to; `plan` lists them. Leave out `--chapters` for every section `plan` doesn't mark. A whole book can take hours, so run it in the background if you can. If it stops, run the same command again: finished parts aren't paid for twice. After a change in `say.txt`, only the changed parts are recorded again.
-9. **Check it.** If the script lists recordings that look wrong, tell the user where they are. Say that you can't hear the result, and suggest they listen to a few minutes.
+9. **Check it.** If the script lists recordings that look wrong, tell the user where they are. You can't hear the result, so ask them to listen to a few minutes.
 10. **Add it to Carrel.** Get a link with `create_upload_link`, then:
 
     ```sh
@@ -63,7 +63,7 @@ If the user already has an audiobook of this book, they may want the `read-along
 
     If the tool started a job, wait until `job_status` says it's finished. Then run `narrate.py upload --work . --added`, so that the script knows what Carrel has.
 11. **Add the read-along.** Upload `read-along.json` with curl as `create_upload_link` shows, and call `add_transcript_or_read_along` with `kind: read_along`, the new audiobook edition, the ebook edition and the upload id. Do this again after every change to the chapters: the file always covers everything in the folder. Leave out `cost_usd` here.
-12. **Answer** with what was made, how long it is and what it cost. After a trial chapter, ask whether to continue. When the whole book is in Carrel, set `extent` to `full` with `update_details`.
+12. **Answer** in one or two sentences: what was made, how long it is and what it cost. After a trial chapter, ask whether to continue. When the whole book is in Carrel, set `extent` to `full` with `update_details`.
 
 For a long book, you can do steps 10 and 11 with the finished chapters while the rest is being recorded.
 

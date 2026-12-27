@@ -36,12 +36,12 @@ export function whoSees(book: BookSummary | undefined, e: Edition): string {
   if (e.hidden)
     return (
       'The user shares this book, but only they see the new file. ' +
-      `To show it to everyone, if they want that: set_sharing with edition_id: ${idOf('edition', e.id)} and shared: true.`
+      `To share it too, if they ask: set_sharing with edition_id: ${idOf('edition', e.id)} and shared: true.`
     );
   return e.yours
     ? e.shared
       ? 'Everyone who sees the book sees it.'
-      : 'Only the user sees it. To share it, if they want that: set_sharing with its edition_id.'
+      : 'Only the user sees it. To share it, if they ask: set_sharing with its edition_id.'
     : 'The user shares this book, so everyone on this server sees the new file.';
 }
 

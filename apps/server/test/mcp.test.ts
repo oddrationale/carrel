@@ -363,7 +363,7 @@ describe.each([
       });
     const book = await ok(client, 'get_book', { book_id: bookId });
     expect(book).toContain(short(ebookId));
-    expect(book).toContain(modern ? 'furthest place is 50%' : 'hasn’t started');
+    expect(book).toContain(modern ? 'has got to 50%' : 'hasn’t started');
     const contents = await ok(client, 'read_text', { book_id: bookId });
     expect(contents).toMatch(/1\. Chapter 1 · [\d,]+ characters, 3\d paragraphs/);
     expect(contents).toContain('3. Chapter 3');
@@ -402,7 +402,7 @@ describe.each([
     });
     expect(put.status, put.text).toBe(200);
     const contents = await ok(client, 'read_text', { book_id: bookId });
-    expect(contents).toContain('furthest place is 50%');
+    expect(contents).toContain('has got to 50%');
     expect(contents).toMatch(/3\. Chapter 3 .*not reached yet/);
     expect(contents).not.toMatch(/1\. Chapter 1 .*not reached yet/);
     expect(await ok(client, 'search_library', { query: 'Wentworth' })).toContain(

@@ -38,7 +38,7 @@ It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you
    Add `--chapters 3` or `--chapters 1-4,7` for part of the book, with the numbers from `plan`. A whole book can take a while, so run it in the background if you can. If it stops, run the same command again: finished parts aren't paid for twice.
 7. **Check it.** Read a few lines of `transcript.json` from different places. Look at any stretches the script says had few words.
 8. **Add it to Carrel.** Get a link with `create_upload_link`, upload `transcript.json`, then call `add_transcript_or_read_along` with `kind: transcript`, the audiobook's edition id, the upload id, and the `service`, `model` and `cost_usd` the script printed. It replaces the current transcript. So after a trial chapter, run the whole book in the same folder and add the result again.
-9. **Answer** with what was transcribed and what it cost. If the book also has an ebook, offer to sync the two with the `read-along` skill, which is free.
+9. **Answer** in one or two sentences: what was transcribed and what it cost. If the book has an ebook too, say that read-along is free now (the `read-along` skill).
 
 ## Other services
 

@@ -804,7 +804,6 @@ export default function ReaderScreen() {
               <Button label="Open again" onPress={openAgain} />
             ) : remedy === 'download' ? (
               <>
-                {' '}
                 <Button label="Download" onPress={download} />
                 <Button label="Back to book" onPress={() => router.back()} />
               </>

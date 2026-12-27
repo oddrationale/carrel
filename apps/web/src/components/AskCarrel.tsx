@@ -244,8 +244,7 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
                   aria-describedby={question.key}
                   onClick={() => reply(question, 'decline')}
                 >
-                  {' '}
-                  Cancel{' '}
+                  Cancel
                 </button>
                 <button
                   type="button"
@@ -253,8 +252,7 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
                   aria-describedby={question.key}
                   onClick={() => reply(question, 'accept')}
                 >
-                  {' '}
-                  {question.action}{' '}
+                  {question.action}
                 </button>
               </div>
             </div>

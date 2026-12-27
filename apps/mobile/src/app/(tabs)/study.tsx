@@ -235,16 +235,15 @@ export default function StudyScreen() {
           </View>
         ) : items.length ? (
           <View className="gap-1 rounded-lg bg-tonal p-5">
-            {' '}
             <Text variant="title">No cards due</Text>
             {s.soon ? (
               <Text variant="caption" muted>
                 {`${plural(s.soon.count, 'card')} due in ${s.soon.inLabel} · ${s.soon.bookTitle}`}
               </Text>
-            ) : null}{' '}
+            ) : null}
           </View>
-        ) : null}{' '}
-      </View>{' '}
+        ) : null}
+      </View>
       {items.length ? (
         <>
           <GroupLabel>{`Your decks · ${plural(totalCards, 'card')}`}</GroupLabel>

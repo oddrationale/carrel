@@ -114,8 +114,7 @@ export default function DevicesScreen() {
             ))}
             {items.length > 1 ? (
               <View className="flex-row px-4 pt-3">
-                {' '}
-                <Button label="Sign out others" size="sm" onPress={() => setLeaving(true)} />{' '}
+                <Button label="Sign out others" size="sm" onPress={() => setLeaving(true)} />
               </View>
             ) : null}
 

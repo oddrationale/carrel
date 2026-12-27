@@ -331,8 +331,7 @@ function Accept({
           />
           {errors.email && (
             <p className="err" id="email-err">
-              {' '}
-              {errors.email}{' '}
+              {errors.email}
             </p>
           )}
         </div>

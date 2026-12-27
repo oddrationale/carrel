@@ -166,8 +166,7 @@ export function DarkenPictures({ on, onChange }: { on: boolean; onChange: (on: b
       className="min-h-14 flex-row items-center gap-4"
     >
       <Text variant="body-strong" className="flex-1">
-        {' '}
-        Invert images{' '}
+        Invert images
       </Text>
       <SwitchVisual on={on} />
     </Pressable>

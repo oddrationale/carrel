@@ -286,10 +286,7 @@ function EmailDialog({
       >
         {(pending || !change) && (
           <p className="text-body break-words">
-            {' '}
-            {pending
-              ? `Enter the code sent to ${pending.email}.`
-              : `We’ll send a code to ${own}.`}{' '}
+            {pending ? `Enter the code sent to ${pending.email}.` : `We’ll send a code to ${own}.`}
           </p>
         )}
         {pending ? (

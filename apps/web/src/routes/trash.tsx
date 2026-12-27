@@ -156,7 +156,7 @@ export function TrashPage() {
           </>
         }
       >
-        <p className="text-body">Its files, places, notes and cards are deleted too.</p>{' '}
+        <p className="text-body">Its files, places, notes and cards are deleted too.</p>
         {forGood?.shared && <p className="mt-3 text-body">{OTHERS_KEEP}</p>}
       </Dialog>
 

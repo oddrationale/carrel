@@ -378,8 +378,7 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
           />
           {errors.email && (
             <p className="err" id="invite-email-err">
-              {' '}
-              {errors.email}{' '}
+              {errors.email}
             </p>
           )}
         </div>

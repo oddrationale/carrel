@@ -118,8 +118,7 @@ function OnlyThePhone({
       <View className="gap-3 px-4 pt-5">
         {ended ? null : (
           <Text variant="caption" muted>
-            {' '}
-            {looking ? 'Loading your library…' : 'Offline.'}{' '}
+            {looking ? 'Loading your library…' : 'Offline.'}
           </Text>
         )}
         {ended ? (

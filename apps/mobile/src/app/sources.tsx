@@ -97,8 +97,7 @@ export default function SourcesScreen() {
             <GroupLabel>Watched folders</GroupLabel>
             {lastScan ? (
               <Text variant="caption" muted className="px-4 pb-2">
-                {' '}
-                {`Last scan: ${ago(lastScan)}`}{' '}
+                {`Last scan: ${ago(lastScan)}`}
               </Text>
             ) : null}
             {sources.isLoading ? <ActivityIndicator className="py-4" /> : null}

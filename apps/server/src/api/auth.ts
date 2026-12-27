@@ -305,11 +305,7 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       if (!(await setupNeeded())) throw alreadySetUp();
       const body = c.req.valid('json');
       if (!sameCode(body.code, app.setupCode))
-        throw new HttpError(
-          400,
-          'bad_setup_code',
-          'Wrong setup code. It’s in the server log. Restart the server for a new one.',
-        );
+        throw new HttpError(400, 'bad_setup_code', 'Wrong setup code. Find it in the server log.');
       tried.right();
       const hash = await hashPassword(body.password);
       let user: AuthUser | undefined;

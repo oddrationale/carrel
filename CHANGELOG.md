@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.3](https://github.com/oddrationale/carrel/compare/v0.45.2...v0.45.3) (2026-12-27)
+
+
+### Fixed
+
+* Shorter texts in the web app, the Android app and emails ([#467](https://github.com/oddrationale/carrel/issues/467)) ([b7c1f07](https://github.com/oddrationale/carrel/commit/b7c1f07c91a5e84b19d3c829c44ece115ae0268e))
+
 ## [0.45.2](https://github.com/oddrationale/carrel/compare/v0.45.1...v0.45.2) (2026-12-27)
 
 

@@ -233,6 +233,8 @@ export default function ReaderScreen() {
   /** Opened at a search hit or citation: the reading place stays put until they read on from there. */
   const [isReading] = useState(() => followReading(linkedPlace));
   const savedOnce = useRef(false);
+  /** Whether this page was asked for the highlights that moved here. */
+  const looked = useRef(false);
   /** Where the reader is, by its last message. */
   const newest = useRef<Relocate['locator'] | null>(null);
   /** Opening the page again, where it was. */
@@ -329,6 +331,7 @@ export default function ReaderScreen() {
     setError(null);
     setRemedy(null);
     setReady(false);
+    looked.current = false;
     setSrc(null);
     setUri(null);
     setLinkAttempt((attempt) => attempt + 1);
@@ -358,7 +361,6 @@ export default function ReaderScreen() {
   useEffect(() => {
     if (ready) send({ type: 'setHighlights', highlights: drawn });
   }, [ready, drawn, send]);
-  const looked = useRef(false);
   useEffect(() => {
     if (!ready || looked.current || !moved.length) return;
     looked.current = true;

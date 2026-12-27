@@ -1137,7 +1137,8 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
         caret.setStart(pos.offsetNode, pos.offset);
       }
     }
-    if (caret) await r.scrollToAnchor(caret);
+    // (In a picture it would be the top of that, and the hit could be out of sight.)
+    if (caret?.startContainer.nodeType === Node.TEXT_NODE) await r.scrollToAnchor(caret);
   };
 
   const readAlongHandle: ReadAlongHandle = {

@@ -493,7 +493,7 @@ function PlaceHeading() {
   return (
     <>
       <h1 className="sr-only max-lg:hidden">{name}</h1>
-      <h1 className="text-display lg:hidden">
+      <h1 className="min-w-0 flex-1 text-display lg:hidden">
         {libraries.two || libraries.own.length > 0 || hasViews ? (
           <button
             type="button"

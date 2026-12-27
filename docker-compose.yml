@@ -74,7 +74,7 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       MAIL_FROM: ${MAIL_FROM:-}
       AGENT_API_READS: ${AGENT_API_READS:-false}
-      # Carrel AI (optional)
+      # Ask Carrel (optional)
       LANGSMITH_AGENT_URL: ${LANGSMITH_AGENT_URL:-}
       MDA_INGRESS_SECRET: ${MDA_INGRESS_SECRET:-}
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}

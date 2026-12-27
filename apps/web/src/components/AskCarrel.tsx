@@ -185,6 +185,8 @@ function problemOf(error: unknown): { text: string; lost?: boolean } | undefined
 }
 
 async function fetchChat(url: string, init?: RequestInit) {
+  // (LangGraph's client asks which version it talks to, and does without an answer.)
+  if (url.endsWith('/agent/info')) return new Response(null, { status: 404 });
   // Whether an answer that broke off is still being written. Carrel only has a list of those.
   const [, runs, run] = /^(.*\/runs)\/([^/?]+)$/.exec(url) ?? [];
   const asks = run && run !== 'stream';
@@ -272,7 +274,7 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
   const [heard, setHeard] = useState('');
   const [wrote, setWrote] = useState(isLoading);
   useEffect(() => {
-    if (wrote && !isLoading) setHeard(answer.current?.textContent ?? '');
+    if (wrote && !isLoading) setHeard(answer.current?.innerText ?? '');
     setWrote(isLoading);
   }, [wrote, isLoading]);
   const doing = waits
@@ -349,7 +351,7 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
       >
         <div className="flex items-end gap-1 rounded-[24px] bg-surface-2 py-1 pr-1 pl-4 focus-within:outline-2 focus-within:outline-focus">
           <textarea
-            className="field-sizing-content max-h-40 min-h-10 flex-1 resize-none bg-transparent py-2 outline-none"
+            className="field-sizing-content max-h-40 min-h-10 flex-1 resize-none bg-transparent py-2 text-body outline-none"
             rows={1}
             aria-label="Message"
             placeholder="Ask about your books"
@@ -402,7 +404,8 @@ const Waiting = () => (
 function AnswerLink({ href, children }: { href: string; children: ReactNode }) {
   const router = useRouter();
   const url = new URL(href);
-  if (url.origin === location.origin && /^\/(read|listen|books|study)\//.test(url.pathname)) {
+  // (By its path: a server can have another address than the one this page was opened at.)
+  if (/^\/(read|listen|books|study\/decks)\/[0-9a-f-]{36}(\/|$)/.test(url.pathname)) {
     const to = url.pathname + url.search;
     return (
       <a

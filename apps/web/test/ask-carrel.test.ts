@@ -132,7 +132,9 @@ test('an answer comes word by word, and says when it looks something up', async 
   await page.getByRole('button', { name: 'Send' }).waitFor();
   expect(asked()).toHaveLength(1);
   // A screen reader hears the answer once, in one piece.
-  expect(await messages(page).getByRole('status').textContent()).toBe('Carrel: It begins at sea.');
+  expect(await messages(page).getByRole('status').textContent()).toMatch(
+    /^Carrel:\s+It begins at sea\.$/,
+  );
   await page.getByRole('button', { name: 'Send' }).click();
   await expect.poll(() => asked().length).toBe(2);
   expect(asked()[1]!.body.input.messages[0].content).toBe('And then?');
@@ -224,7 +226,7 @@ test('nothing in an answer runs or loads, and a passage opens here', async ({ on
   fake.write(
     `<img src="https://evil.test/a.png" onerror="alert(1)"> ![x](https://evil.test/b.png)\n\n` +
       `[bad](javascript:alert(1)) [away](https://away.test/?q=1)\n\n` +
-      `[Chapter 1](${url}/read/e1?href=c1.xhtml&q=It+was)`,
+      `[Chapter 1](https://carrel.test/read/${BOOK}?href=c1.xhtml&q=It+was)`,
   );
   fake.end();
   const passage = messages(page).getByRole('link', { name: 'Chapter 1' });
@@ -236,7 +238,7 @@ test('nothing in an answer runs or loads, and a passage opens here', async ({ on
   await messages(page).getByTestId('markdown').getByText('(away.test)').waitFor();
   expect(elsewhere).toEqual([]);
   await passage.click();
-  await expect.poll(() => page.url()).toBe(`${url}/read/e1?href=c1.xhtml&q=It+was`);
+  await expect.poll(() => page.url()).toBe(`${url}/read/${BOOK}?href=c1.xhtml&q=It+was`);
   await page.goBack();
   await passage.waitFor();
 });

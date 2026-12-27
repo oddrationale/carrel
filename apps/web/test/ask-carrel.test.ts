@@ -407,3 +407,44 @@ test('a question that was answered elsewhere is taken away', async ({ onTestFini
   await reads(page, 'Done.');
   expect(await yes(page).count()).toBe(0);
 });
+
+test('an answer that didn’t arrive is asked for again, and never the request before it', async ({
+  onTestFinished,
+}) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page, 'Delete it');
+  fake.lookUp();
+  fake.ask(WORDS);
+  const again = page.getByRole('button', { name: 'Try again' });
+  for (const answer of [no, yes]) {
+    fake.refuses = { status: 502, code: 'agent_unavailable', message: 'Try again later.' };
+    await answer(page).click();
+    await page.getByText('Try again later.').first().waitFor();
+    await yes(page).waitFor();
+    expect(await again.count()).toBe(0);
+    fake.refuses = undefined;
+  }
+  // Nor when nobody can say whether it's still open.
+  let lost = 0;
+  page.on('response', (r) => {
+    if (r.url().endsWith('/state') && r.status() >= 500) lost++;
+  });
+  fake.down = true;
+  await no(page).click();
+  // (It tries twice by itself.)
+  await expect.poll(() => lost, { timeout: 5_000 }).toBe(2);
+  await again.waitFor();
+  expect(await yes(page).count()).toBe(0);
+  fake.down = false;
+  await again.click();
+  await yes(page).waitFor();
+  await no(page).click();
+  await expect.poll(() => fake.chat.asks).toEqual([]);
+  expect(asked().map((a) => !!a.body.command)).toEqual([false, true, true, true, true]);
+  // The answer to it breaks off: that isn't the request anew either.
+  fake.fail('agent_failed', 'Something went wrong. Try again.');
+  await again.click();
+  await again.waitFor({ state: 'detached' });
+  expect(asked()).toHaveLength(5);
+});

@@ -247,21 +247,31 @@ async function leaveWaiting(ctx: PersonCtx, id: string, no: string[] = []): Prom
   const words = refused.flatMap((q) =>
     Object.values(q.value?.requests ?? {}).map((r) => r.message),
   );
-  const content = [
-    'Nothing was changed.',
-    words.length
-      ? `Carrel asked the user this, and they said no:\n\n${words.join('\n\n')}\n\n`
-      : 'Carrel asked the user, and they wrote the next message instead of an answer.',
-    waiting.length > 1 &&
-      'No other call that waited was made either. If one of them is something else that the user still wants, make that call again.',
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .trim();
+  const content = (tool: string) =>
+    [
+      'This was not done.',
+      // (An agent that this one gave a part of the work to.)
+      tool === 'task' && 'Earlier steps of this task may have been done.',
+      words.length
+        ? `Carrel asked the user this, and they said no:\n\n${words.join('\n\n')}\n\n`
+        : 'Carrel asked the user, and they wrote the next message instead of an answer.',
+      waiting.length > 1 &&
+        'No other call that waited was made either. If one of them is something else that the user still wants, make that call again.',
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
   await ask(ctx, 'POST', `/threads/${id}/state`, {
     body: {
       values: {
-        messages: waiting.map((c) => ({ type: 'tool', name: c.name, tool_call_id: c.id, content })),
+        // (With an id: when two tabs say No at once, there is still one result for each call.)
+        messages: waiting.map(({ id, name }) => ({
+          type: 'tool',
+          id: `no-${id}`,
+          name,
+          tool_call_id: id,
+          content: content(name),
+        })),
       },
       as_node: 'tools',
     },

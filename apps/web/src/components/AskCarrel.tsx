@@ -233,6 +233,8 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
   /** The words when Stop was pressed. LangSmith forgets those of a cut answer, so Carrel puts them back. */
   const read = useRef('');
   const stopping = useRef<Promise<unknown>>(Promise.resolve());
+  /** Why the chat couldn't be loaded. LangGraph's client doesn't say. */
+  const notLoaded = useRef<unknown>(undefined);
 
   const chat = useStream<{ messages: BaseMessage[] }>({
     apiUrl: `${location.origin}/api/v1/agent`,
@@ -249,7 +251,15 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
       const stop = /\/threads\/([^/]+)\/runs\/[^/]+\/cancel/.exec(url as string);
       if (!stop) {
         await stopping.current;
-        return fetchChat(url as string, init);
+        if (!(url as string).endsWith('/state')) return fetchChat(url as string, init);
+        const res = await fetchChat(url as string, init).catch((e) => {
+          notLoaded.current = e;
+          throw e;
+        });
+        // (One that isn't there yet has nothing to load.)
+        const { ok, status } = res;
+        notLoaded.current = !ok && status !== 404 && { status, text: await res.clone().text() };
+        return res;
       }
       stopping.current = api.stopChat(stop[1]!, read.current).catch((e) => say(errorMessage(e)));
       await stopping.current;
@@ -260,37 +270,57 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
   now.current = chat;
   const { messages, isLoading } = chat;
   const last = messages.at(-1);
-  const problem = isLoading ? undefined : problemOf(chat.error);
+  /** What went wrong before the chat was loaded again, and with that. */
+  const [over, setOver] = useState<{ before: unknown; now: unknown }>();
+  const load = async (before: unknown) => {
+    notLoaded.current = undefined;
+    await chat.hydrate();
+    setOver({ before, now: notLoaded.current });
+  };
+  const wrong = over && chat.error === over.before ? over.now : chat.error;
+  const problem = isLoading ? undefined : problemOf(wrong);
 
   const open = isLoading || problem ? [] : chat.interrupts;
   // (One at a time: a No ends the others too, and the agent calls again what is still wanted.)
   const questions = open.flatMap(questionOf).slice(0, 1);
+  /** The last thing they sent is a Yes or No */
+  const replied = useRef(false);
   const reply = (q: Question, action: 'accept' | 'decline') => {
     atEnd.current = true;
+    replied.current = true;
+    setOver(undefined);
     const responses = { [q.key]: { action } };
     chat
       .respond({ responses }, { interruptId: q.id })
-      .catch((e: unknown) => (say(problemOf(e)!.text), chat.hydrate()));
+      // (Then the question shows again, if it's still open.)
+      .catch((e: unknown) => (say(problemOf(e)!.text), load(e)));
   };
 
   const send = (content: string) => {
     atEnd.current = true;
+    replied.current = false;
+    setOver(undefined);
     void chat.submit({ messages: [{ type: 'human', content }] as never });
   };
   const stop = () => {
     read.current = isAnswer(last) ? last.text : '';
     void chat.stop();
   };
-  /** What the server has comes first: the question may have arrived, and its answer too. */
+  /**
+   * What the server has comes first: the message may have arrived, and its answer too. Once Carrel has asked something,
+   * the message isn't sent again: the agent would start anew, and could do what they said no to.
+   */
   const again = async () => {
     const asked = messages.findLast(isPerson);
-    await chat.hydrate();
-    const { messages: there, isLoading: goesOn } = now.current;
+    await load(chat.error);
+    const { messages: there, isLoading: goesOn, interrupts } = now.current;
+    if (notLoaded.current || replied.current || interrupts.length) return;
     const at = there.findIndex((m) => m.id === asked?.id);
-    if (asked && !goesOn && (at < 0 || !isAnswer(there.slice(at).at(-1))))
-      await now.current.submit({
-        messages: [{ type: 'human', id: asked.id, content: asked.text }] as never,
-      });
+    if (!asked || goesOn || (at >= 0 && isAnswer(there.slice(at).at(-1)))) return;
+    setOver(undefined);
+    await now.current.submit({
+      messages: [{ type: 'human', id: asked.id, content: asked.text }] as never,
+    });
   };
   const goOn = useRef(again);
   goOn.current = again;

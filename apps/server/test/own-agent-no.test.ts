@@ -8,10 +8,12 @@ import type { AddressInfo } from 'node:net';
 import { serve } from '@hono/node-server';
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { fakeModel } from '@langchain/core/testing';
-import { Command, MemorySaver } from '@langchain/langgraph';
+import { tool } from '@langchain/core/tools';
+import { Command, interrupt, MemorySaver } from '@langchain/langgraph';
 import { createReactAgent } from '@langchain/langgraph/prebuilt';
 import { MCPAdapter } from '@langchain/mcp-adapters';
 import { Hono } from 'hono';
+import { z } from 'zod';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vite-plus/test';
 import { chatState, sendToChat } from '../src/services/own-agent.js';
 import { shareBook, stopSharingBook } from '../src/services/sharing.js';
@@ -29,6 +31,12 @@ let model: ReturnType<typeof fakeModel>;
 let graph: ReturnType<typeof createReactAgent>;
 let chat: string;
 let me: typeof owner.ctx;
+
+/** An agent that gets a part of the work, and needs a Yes in the middle of it */
+const helper = tool(
+  () => String(interrupt({ requests: { agree_1: { message: 'Delete the second one?' } } })),
+  { name: 'task', description: 'Hands work on', schema: z.object({}) },
+);
 
 const seen = (m: BaseMessage) => ({
   type: m.getType(),
@@ -98,7 +106,7 @@ beforeEach(async () => {
     llm: model,
     // A task for each call, as LangChain's agents have
     version: 'v2',
-    tools: await mcp.getTools(),
+    tools: [...(await mcp.getTools()), helper],
     checkpointer: new MemorySaver(),
   }) as typeof graph;
   chat = randomUUID();
@@ -205,7 +213,7 @@ it('a No keeps what an earlier Yes did, and the model knows', async () => {
   expect(await books()).toEqual(before);
   expect((await asOwner('GET', `/books/${library.book}`)).shared).toBeFalsy();
   const [yes, no] = await results();
-  expect(yes!.text).not.toContain('Nothing was changed');
+  expect(yes!.text).not.toContain('not done');
   expect(no!.text).toContain('they said no');
 });
 
@@ -218,4 +226,23 @@ it('a message instead of an answer does the same', async () => {
   await say('yes');
   expect(await books()).toEqual(before);
   expect((await results())[0]!.text).toContain('wrote the next message instead');
+});
+
+it('the same No from two tabs at once is one result', async () => {
+  await shareBook(owner.ctx, library.book);
+  next(merge());
+  model.respond(new AIMessage('All right.'));
+  await say('Put them together');
+  const [q] = await waiting();
+  await Promise.allSettled([answer('decline', q), answer('decline', q)]);
+  expect(await results()).toHaveLength(1);
+});
+
+it('says that a part of what another agent did may be done', async () => {
+  next(['task', {}]);
+  await say('Delete both');
+  await answer('decline');
+  const { text } = (await results())[0]!;
+  expect(text).toContain('This was not done. Earlier steps of this task may have been done.');
+  expect(text).toContain('Delete the second one?');
 });

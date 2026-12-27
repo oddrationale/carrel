@@ -557,7 +557,7 @@ function bookSharingWords(e: SetBookSharingEffects): Draft {
       ...books.filter((b) => b.hidden.length).map((b) => staysHidden(b.hidden, b)),
       ...cannot,
       !e.shared &&
-        'Read-alongs between your files and files that others added are permanently deleted. Your notes and cards about those files stay, but their links stop working.',
+        'Read-alongs between your files and files that others added are permanently deleted. Notes and cards stay, but their links break.',
       ...books.flatMap((b) =>
         b.readAlongs.map((x) => `This affects “${x.title}” in ${bookName(b)}.`),
       ),

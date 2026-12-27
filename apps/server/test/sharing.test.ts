@@ -651,17 +651,17 @@ describe('agents', () => {
       agentSays(p, 'move_files', { edition_id });
     await refused(
       split(owner, library.extra),
-      /Everyone else on this server can see it now, and loses it/,
+      /Everyone else on this server loses it, with their place/,
     );
     await refused(
       split(other, added.audio),
-      /Everyone else on this server can see it now, and loses it/,
+      /Everyone else on this server loses it, with their place/,
     );
     expect(await rows()).toEqual(before);
     // Hidden, only the book's owner sees it besides whoever added it. It isn't taken from them either.
     await hideEdition(owner.ctx, added.audio, true);
     const hidden = await rows();
-    await refused(split(other, added.audio), /“Ishmael” can see it now, and loses it/);
+    await refused(split(other, added.audio), /“Ishmael” loses it, with their place/);
     expect(await rows()).toEqual(hidden);
 
     // What only the user sees, they can.
@@ -713,7 +713,7 @@ describe('agents', () => {
       () => shareEdition(other.ctx, added.draft, true),
       () => agentSays(other, 'move_files', { edition_id: added.draft }),
     );
-    expect(String(taken)).toMatch(/Everyone else on this server can see it now, and loses it/);
+    expect(String(taken)).toMatch(/Everyone else on this server loses it, with their place/);
     expect((await asThird('GET', `/books/${library.book}`)).editions).toContainEqual(
       expect.objectContaining({ id: added.draft }),
     );

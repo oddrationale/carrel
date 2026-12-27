@@ -225,7 +225,7 @@ export async function askAboutJoining(
               ),
             ...(await staysHidden(now, from)),
             opened.length > 0 &&
-              `They can read, listen to and download ${partly ? 'what they see' : it(opened)}. If you take ${it(opened)} out again, only you can see ${it(opened)}, but ${STAYS_WITH_THEM.replace(/^W/, 'w')}`,
+              `They can read, listen to and download ${partly ? 'what they see' : it(opened)}. If you take ${it(opened)} out again, only you can see ${it(opened)}. ${STAYS_WITH_THEM}`,
             cover &&
               !cover.shared &&
               !opens(cover) &&
@@ -233,7 +233,7 @@ export async function askAboutJoining(
           ]
         : [
             movedSharing(cleanTitles(changed), cleanTitles([into])[0]!),
-            'Sharing again doesn’t bring that back.',
+            'Sharing again doesn’t restore that.',
             ...(await readAlongLost(now, changed)),
           ]),
       ...shelves,
@@ -287,7 +287,7 @@ async function whatShelvesDo(
 
 /** What taking files out again brings back and what it doesn't: `separateEdition` in move-editions.ts. */
 export const takenOutAgain = (into: { title: string }): string =>
-  `You can move a file out again later, with the notes made only from it. Other notes and the flashcards stay in ${quoted(into.title)}, and the file won’t be on its old shelves.`;
+  `A file can be moved out later, with only its own notes. Flashcards, other notes and shelves stay with ${quoted(into.title)}.`;
 /** The same for the agent, when it's done. */
 export const toUndoJoining =
   'To undo it: move_files with the edition_id. Flashcards, notes about more than that file, and shelves don’t go back with it.';
@@ -302,7 +302,7 @@ export async function readAlongLost(now: PersonCtx, books: BookSummary[]): Promi
     books.map((b) => b.id),
   );
   return [
-    'Read-alongs between your files and files that others added are permanently deleted. Your notes and cards about those files stay, but their links stop working.',
+    'Read-alongs between your files and files that others added are permanently deleted. Notes and cards stay, but their links break.',
     ...synced.map(
       (e) => `This affects ${quoted(e.title)} in ${byline(books.find((b) => b.id === e.bookId)!)}.`,
     ),
@@ -348,7 +348,7 @@ export async function othersLose(now: PersonCtx, book: BookDetail, e: Edition): 
   if (within(await audienceOfEdition(now, e.id), onlyMe(now))) return '';
   const who =
     e.hiddenByOwner && book.sharedBy ? quoted(book.sharedBy.name) : 'Everyone else on this server';
-  return `${who} can see it now, and loses it, their place in it and any read-along they made with it. ${STAYS_WITH_THEM}`;
+  return `${who} loses it, with their place and read-alongs. ${STAYS_WITH_THEM}`;
 }
 
 /** The other edition of each read-along among these items of an edition (`itemsWithEdition`). */
@@ -375,7 +375,7 @@ export async function askAboutSeparating(now: PersonCtx, id: string): Promise<Qu
     words: [
       `${quoted(e.title)} is moved out of ${byline(book)} to a new book. Only you can see the new book.`,
       synced.length > 0 &&
-        `Its read-along with ${titles(synced)} is deleted. Moving the file back doesn’t bring it back: it must be made again.`,
+        `Its read-along with ${titles(synced)} is permanently deleted. Moving the file back doesn’t restore it.`,
       madeFrom && `Carrel no longer shows that it was made from ${quoted(madeFrom.title)}.`,
       madeOfIt.length > 0 && `Carrel no longer shows that ${titles(madeOfIt)} was made from it.`,
       others,

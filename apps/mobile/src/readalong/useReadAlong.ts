@@ -55,7 +55,7 @@ type Send = (cmd: Record<string, unknown>) => void;
  * Read-along in the reader: the aligned (narrated) audiobook drives the reader's spoken highlight
  * (bridge: setSpans / highlight / clearReadAlong / spanAt / spanOnScreen in, readAlongSeek / spanAt /
  * spanOnScreen out), and a tap on a paragraph seeks the audio. The audiobook is the narration loaded now (if it belongs to this
- * book), else the book's read-along one.
+ * book), else the book's read-along one. A PDF has none.
  */
 export function useReadAlong({
   book,
@@ -80,7 +80,8 @@ export function useReadAlong({
     book?.readAlong && book.readAlong.ebookEditionId === ebookEditionId
       ? book.readAlong.audioEditionId
       : undefined;
-  const audioEditionId = loadedNarration ?? fallback;
+  const pdf = book?.editions.find((e) => e.id === ebookEditionId)?.format === 'pdf';
+  const audioEditionId = pdf ? undefined : (loadedNarration ?? fallback);
 
   const [on, setOn] = useState(false);
   const [starting, setStarting] = useState(false);

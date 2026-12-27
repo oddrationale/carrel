@@ -400,9 +400,8 @@ export default function ReaderScreen() {
     setSelection(null);
   };
   const canListen = ra.available && !ra.starting;
-  // (Not in PDFs yet. And an older server's page doesn't say all that a highlight needs.)
+  // (An older server's page doesn't say all that a highlight needs.)
   const selected = highlights.canAdd &&
-    !pdf &&
     selection?.highlight && { text: selection.text, highlight: selection.highlight };
   /** The bar for what is selected: at the foot, or at the top when the text is there. */
   const barAt = () => {
@@ -893,7 +892,7 @@ export default function ReaderScreen() {
           }}
           onEdit={(b) => editBookmark(b.id)}
           highlights={
-            highlights.list.length || (highlights.canAdd && !pdf && !fixed)
+            highlights.list.length || (highlights.canAdd && !fixed)
               ? {
                   list: highlights.list,
                   onPick: (h) => {

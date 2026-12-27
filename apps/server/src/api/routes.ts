@@ -12,6 +12,7 @@ import {
   PutBookmarkRequest,
   Highlight,
   HighlightList,
+  PlaceHighlightRequest,
   PutHighlightRequest,
   BookLettersQuery,
   BookLettersResponse,
@@ -113,6 +114,7 @@ import {
   listBookmarks,
   listHighlights,
   putBookmark,
+  placeHighlight,
   putHighlight,
 } from '../services/marks.js';
 import { getProgress, putProgress } from '../services/progress.js';
@@ -513,6 +515,23 @@ export function apiRoutes() {
       },
     );
   }
+  thin(r, IN_APP, 'put /highlights/{id}/place', {
+    operationId: 'placeHighlight',
+    summary: 'Say where a highlight that moved is in its new ebook',
+    'x-carrel': { effect: 'change', idempotent: true },
+    tags: ['highlights'],
+    description:
+      'A highlight whose ebook was deleted moves to another ebook of the book, with `moved`. The app that opens that ' +
+      'one looks for the text. Answers with the highlight as it is then: a place that was found before stays.',
+    request: { params: IdParam, ...bodyOf(PlaceHighlightRequest) },
+    responses: {
+      200: json(Highlight),
+      ...errors,
+      409: json(ApiErrorBody, 'The highlight is someone else’s (`other_person`)'),
+      410: json(ApiErrorBody, 'Highlight deleted (`deleted`)'),
+    },
+    run: (ctx, { param, json }) => placeHighlight(ctx, param.id, json),
+  });
 
   // ---------------------------------------------------------------- Search
   r.openapi(

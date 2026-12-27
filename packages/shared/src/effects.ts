@@ -52,6 +52,10 @@ export const DeleteEditionEffects = z.object({
     /** Addition (level 37), only when there are any: how many highlights of theirs */
     highlights: z.number().optional(),
   }),
+  /** Addition (level 38), only when there are any: how many highlights of theirs move, and to which ebook */
+  highlightsMove: z
+    .object({ count: z.number(), to: Named.extend({ label: z.string() }) })
+    .optional(),
   undo: z.object({ how: z.literal('none') }),
 });
 
@@ -366,7 +370,7 @@ function wordsOf(e: Effects): Draft {
 }
 
 function editionWords(e: DeleteEditionEffects): Draft {
-  const { edition, lost } = e;
+  const { edition, lost, highlightsMove: move } = e;
   const name = `“${edition.title}” (${edition.label}, ${fileSize(edition.sizeBytes)})`;
   const goes = [
     lost.place && `your ${edition.kind === 'audiobook' ? 'listening' : 'reading'} place in it`,
@@ -381,8 +385,10 @@ function editionWords(e: DeleteEditionEffects): Draft {
     title: `Delete this ${edition.kind}?`,
     paragraphs: [
       `${name} is deleted from ${bookName(e.book)}${goes.length ? `, with ${goes.join('; ')}` : ''}.`,
+      !!move &&
+        `Your highlights in it (${move.count}), with their notes, move to “${move.to.title}” (${move.to.label}).`,
       e.seenBy !== 'you' &&
-        `${who} loses it, their place in it${edition.kind === 'ebook' ? ', their highlights and notes in it' : ''} and any read-along they made with it. ${STAYS_WITH_THEM}`,
+        `${who} loses it, their place in it and any read-along they made with it. ${STAYS_WITH_THEM}`,
       lost.notes.some((n) => n.shared) &&
         `Others lose ${quoted(lost.notes.filter((n) => n.shared))} too, which you share.`,
       'This can’t be undone.',

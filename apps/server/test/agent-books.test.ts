@@ -262,9 +262,7 @@ describe('editions', () => {
     await shareBook(owner.ctx, library.book);
     expect(
       await asksFirst('delete_for_good', { what: 'edition', edition_id: library.extra }),
-    ).toContain(
-      'Everyone else loses it, their place in it, their highlights and notes in it and any read-along they made with it.',
-    );
+    ).toContain('Everyone else loses it, their place in it and any read-along they made with it.');
   });
 
   it('that are the whole book stay: the book can go to the trash', async () => {

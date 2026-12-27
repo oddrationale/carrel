@@ -48,7 +48,7 @@ import {
   remapAudioDerived,
 } from './derived.js';
 import { begins, holdAsker, mustBeAgreed, namedBook, noteDone, type How } from './effects.js';
-import { countHighlights } from './marks.js';
+import { countHighlights, moveHighlights, nextHomeOf } from './marks.js';
 import { bookDetail, getEdition, stateOfBooks, summariesByIds } from './books.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
@@ -771,6 +771,7 @@ export async function eraseEdition(
   folder: string,
 ): Promise<void> {
   const { sql: q, config } = now;
+  await moveHighlights(now, editionId);
   const files = await q<{ rel_path: string }[]>`
     select rel_path from files where edition_id = ${editionId}::uuid and object_key is null for update`;
   for (const f of files) moves.drop(absInLibrary(config.libraryDir, path.join(folder, f.rel_path)));
@@ -798,6 +799,8 @@ async function effectsOfRemoving(
   const items = await itemsWithEdition(now, editionId);
   const pairs = items.filter((d) => d.kind === 'read_along').flatMap((d) => d.sources);
   const highlights = await countHighlights(now, editionId);
+  const next = highlights ? await nextHomeOf(now, editionId) : undefined;
+  const to = book.editions.find((x) => x.id === next);
   const seenBy = within(audience, onlyMe(now))
     ? 'you'
     : e.hiddenByOwner && book.sharedBy
@@ -837,8 +840,16 @@ async function effectsOfRemoving(
             ...(shared && (book.shared || book.sharedBy) ? { shared: true } : {}),
           })),
       ),
-      ...(highlights ? { highlights } : {}),
+      ...(highlights && !to ? { highlights } : {}),
     },
+    ...(to
+      ? {
+          highlightsMove: {
+            count: highlights,
+            to: { id: to.id, title: to.title, label: editionName({ ...to, extent: 'full' }) },
+          },
+        }
+      : {}),
     undo: { how: 'none' },
   };
 }

@@ -136,7 +136,7 @@ describe('a preview', () => {
     expect((await preview(library.extra)).body.effects.lost.place).toBe(true);
   });
 
-  it('counts the highlights that go with it, only their own', async () => {
+  it('counts the highlights that move or go with it, only their own', async () => {
     const add = (as: typeof asOwner, userId: string) =>
       as('PUT', `/highlights/${randomUUID()}`, {
         userId,
@@ -156,11 +156,25 @@ describe('a preview', () => {
     await add(asOwner, owner.id);
     await add(asOther, other.id);
     const { effects } = (await preview(library.ebook)).body;
-    expect(effects.lost.highlights).toBe(2);
-    const [what, others] = effectWords(effects).paragraphs;
-    expect(what).toContain('your highlights in it (2), with their notes');
-    expect(others).toContain(
-      'Everyone else loses it, their place in it, their highlights and notes',
+    expect(effects.lost).not.toHaveProperty('highlights');
+    expect(effects.highlightsMove).toEqual({
+      count: 2,
+      to: { id: library.extra, title: `${MARK} Nights again`, label: 'EPUB' },
+    });
+    const [what, moves, others] = effectWords(effects).paragraphs;
+    expect(what).not.toContain('highlights');
+    expect(moves).toBe(
+      `Your highlights in it (2), with their notes, move to “${MARK} Nights again” (EPUB).`,
+    );
+    expect(others).toMatch(/^Everyone else loses it/);
+    expect(others).not.toContain('highlights');
+
+    await ctx.sql`update editions set format = 'mobi' where id = ${library.extra}`;
+    const without = (await preview(library.ebook)).body.effects;
+    expect(without.lost.highlights).toBe(2);
+    expect(without).not.toHaveProperty('highlightsMove');
+    expect(effectWords(without).paragraphs[0]).toContain(
+      'your highlights in it (2), with their notes',
     );
   });
 

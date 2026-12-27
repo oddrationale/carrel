@@ -9,7 +9,14 @@ import type {
   PdfSelectionEvent,
   PdfTocItem,
 } from './pdf/index.js';
-import type { ReaderBookmark, ReaderHighlight, ReaderLocator, ReaderTheme } from './types.js';
+import type {
+  FoundHighlight,
+  Passage,
+  ReaderBookmark,
+  ReaderHighlight,
+  ReaderLocator,
+  ReaderTheme,
+} from './types.js';
 
 export type PdfOutMessage =
   | { type: 'ready'; sectionCount: number; pageCount: number; layout: 'pdf' }
@@ -20,6 +27,7 @@ export type PdfOutMessage =
   | { type: 'tap'; x: number; y: number }
   | ({ type: 'selection' } & (PdfSelectionEvent | { text: null }))
   | { type: 'highlightTap'; id: string }
+  | { type: 'highlightsFound'; found: FoundHighlight<unknown>[] }
   | { type: 'zoom'; fit: PdfFit; zoom: number; percent: number }
   | { type: 'follow'; page: number; href: string }
   | { type: 'renewLink' }
@@ -32,6 +40,7 @@ type PdfCommand =
   | { type: 'goToPage'; page: number }
   | { type: 'setBookmarks'; bookmarks: ReaderBookmark[] }
   | { type: 'setHighlights'; highlights: ReaderHighlight[] }
+  | { type: 'findHighlights'; passages: Passage[] }
   | { type: 'setTheme'; theme: ReaderTheme }
   | { type: 'setPictures'; pictures: PdfPictures }
   | { type: 'setFit'; fit: PdfFit }
@@ -136,6 +145,12 @@ export function startPdf(page: {
         break;
       case 'setHighlights':
         reader.setHighlights(Array.isArray(cmd.highlights) ? cmd.highlights : []);
+        break;
+      case 'findHighlights':
+        reader.findHighlights(cmd.passages).then(
+          (found) => post({ type: 'highlightsFound', found }),
+          () => {},
+        );
         break;
       case 'setTheme':
         page.setPageTheme(cmd.theme);

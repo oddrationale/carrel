@@ -271,6 +271,12 @@ page as it is shown (0..1 from its top left). There is no `cfi` or `href`, and `
 of a selection over more pages, `text`, `at` and `highlight` are the part on the first. A page without text has nothing to
 select.
 
+`findHighlights([{ id, text, before, after, fraction }])` looks through the whole book for highlights that were made in
+another file of it. It answers with `[{ id, place }]`: `place` is `{ locator, fraction, label }`, or `null` when the text
+isn't there. It fails when it couldn't look everywhere. Only letters and digits are compared, so an EPUB and a PDF of the
+same book match. The text has to be in one section, or on one page of a PDF. Between equal passages the words around them
+decide, then the nearest.
+
 Page edges and, while reading along, sentences come before a highlight: a tap there does what it always does.
 
 ### Messages from the reader
@@ -288,6 +294,7 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `tap` | `x`, `y` (0..1). A tap on the text. Use it to toggle the app's chrome. In pages, taps near the edges turn the page instead |
 | `selection` | `text`, `cfi`, `href`, `at`, `highlight` (see Highlights; the last two are absent from an older server); `text: null` when the selection goes away |
 | `highlightTap` | `id`. A tap on a highlight (instead of `tap`) |
+| `highlightsFound` | `found: { id, place }[]`. Reply to `findHighlights`. It doesn't come when the reader couldn't look everywhere |
 | `readAlongSeek` | `spanIndex`. While read-along is on: a tap on a paragraph; jump the audio to that span (instead of `tap`) |
 | `spanAt` | `spanIndex` (`null` if no span at or after the place), `id` (echoed). Reply to the `spanAt` command |
 | `spanOnScreen` | `onScreen`, `id` (echoed). Reply to the `spanOnScreen` command |
@@ -326,6 +333,7 @@ or an iframe.
 | `clearSelection` | |
 | `setBookmarks` | `bookmarks: { id, cfi?, href? }[]` (the locator of each); replies with `bookmarks` messages |
 | `setHighlights` | `highlights: { id, cfi, color, note }[]`, in a PDF `{ id, page, areas, color, note }[]`: all there are in the book |
+| `findHighlights` | `passages: { id, text, before, after, fraction }[]` (see Highlights); replies with `highlightsFound` |
 | `flush` | (before leaving: a scroll that wasn't told yet comes as a `relocate`) |
 | `nextSection` / `prevSection` | |
 | `setSpans` | `spans: { href, para, start?, end?, startMs, endMs }[]`, `granularity: 'phrase' \| 'paragraph'` (read-along on; see Read-along above) |
@@ -335,7 +343,7 @@ or an iframe.
 | `spanAt` | optional `locator` (`{ cfi?, href?, fraction? }` or a CFI string; default: the current place), optional `id`; replies with a `spanAt` message |
 | `spanOnScreen` | `spanIndex`, optional `id`; replies with a `spanOnScreen` message |
 
-For a PDF: `goTo` (with `href`, `locator` or `target`), `setTheme`, `clearSelection`, `setHighlights`, `setBookmarks` (a
+For a PDF: `goTo` (with `href`, `locator` or `target`), `setTheme`, `clearSelection`, `setHighlights`, `findHighlights`, `setBookmarks` (a
 bookmark is on the page when the page of its `href` is the one being read, `page` in `relocate`; so save one
 with that page: `#page=<page>` if the locator's `href` names another), and
 

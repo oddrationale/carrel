@@ -239,6 +239,12 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
     },
     other: 409,
   }),
+  'PUT /highlights/:id/place': (l) => ({
+    path: `/highlights/${randomUUID()}/place`,
+    body: { userId: l.person, editionId: l.ebook, place: null },
+    owner: 404,
+    other: 409,
+  }),
   'DELETE /highlights/:id': (l) => ({
     path: `/highlights/${randomUUID()}?userId=${l.person}`,
     owner: 204,

@@ -10,6 +10,8 @@ import type {
   ReadAlongSpan,
   ReaderBookmark,
   ReaderFlow,
+  FoundHighlight,
+  Passage,
   ReaderHighlight,
   ReaderLayout,
   ReaderLocator,
@@ -36,6 +38,7 @@ type OutMessage =
   | { type: 'bookmarks'; here: string[] }
   | { type: 'tap'; x: number; y: number }
   | { type: 'highlightTap'; id: string }
+  | { type: 'highlightsFound'; found: FoundHighlight<unknown>[] }
   | ({ type: 'selection' } & (SelectionEvent | { text: null }))
   | { type: 'readAlongSeek'; spanIndex: number }
   | { type: 'spanOnScreen'; onScreen: boolean; id?: string | number }
@@ -61,6 +64,7 @@ type Command = { v?: number } & (
   | { type: 'flush' }
   | { type: 'setBookmarks'; bookmarks: ReaderBookmark[] }
   | { type: 'setHighlights'; highlights: ReaderHighlight[] }
+  | { type: 'findHighlights'; passages: Passage[] }
   | { type: 'goToFirstMatch'; href: string; phrase?: string; q?: string }
   | { type: 'highlightPhrase'; text: string }
   | { type: 'nextSection' }
@@ -91,6 +95,7 @@ const COMMANDS = new Set([
   'flush',
   'setBookmarks',
   'setHighlights',
+  'findHighlights',
   'goToFirstMatch',
   'highlightPhrase',
   'nextSection',
@@ -307,6 +312,13 @@ if (srcParam && !src) {
         break;
       case 'setHighlights':
         reader.setHighlights(Array.isArray(cmd.highlights) ? cmd.highlights : []);
+        break;
+      case 'findHighlights':
+        // (Without an answer the app asks again the next time.)
+        reader.findHighlights(cmd.passages).then(
+          (found) => post({ type: 'highlightsFound', found }),
+          () => {},
+        );
         break;
       case 'goToFirstMatch': {
         const href = cmd.href;

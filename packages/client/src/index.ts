@@ -47,6 +47,7 @@ import type {
   PutBookmarkRequest,
   Highlight,
   HighlightList,
+  PlaceHighlightRequest,
   PutHighlightRequest,
   Progress,
   PutProgressRequest,
@@ -741,6 +742,8 @@ export function createClient(opts: ClientOptions) {
     },
     putHighlight: (id: string, body: PutHighlightRequest) =>
       put<Highlight>(`/highlights/${enc(id)}`, body),
+    placeHighlight: (id: string, body: PlaceHighlightRequest) =>
+      put<Highlight>(`/highlights/${enc(id)}/place`, body),
     deleteHighlight: (id: string, userId: string) =>
       request<void>('DELETE', `/highlights/${enc(id)}`, undefined, { userId }),
 

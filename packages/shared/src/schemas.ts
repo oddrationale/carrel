@@ -1234,6 +1234,11 @@ export const Highlight = Bookmark.omit({ name: true }).extend({
   color: HighlightColor.nullable().optional(),
   note: z.string().nullable().optional(),
   version: z.number().int().positive(),
+  /**
+   * Addition (level 38): its ebook was deleted, and it came to this one. The place is still that of the other file.
+   * `unchecked`: nobody has looked for the text here yet. `not_found`: it isn't here.
+   */
+  moved: z.enum(['unchecked', 'not_found']).optional(),
 });
 export const HighlightList = z.object({ items: z.array(Highlight) });
 export const PutHighlightRequest = Highlight.omit({ id: true, version: true }).extend({
@@ -1245,6 +1250,13 @@ export const PutHighlightRequest = Highlight.omit({ id: true, version: true }).e
   /** Omit to keep the note. Send null to clear it. */
   note: z.string().max(20_000).nullable().optional(),
 });
+/** Where the text of a highlight that moved is in its new ebook. Null: it isn't there. */
+export const PlaceHighlightRequest = BookmarkPerson.extend({
+  /** The ebook that was looked in */
+  editionId: Highlight.shape.editionId,
+  place: Highlight.pick({ locator: true, fraction: true, label: true }).nullable(),
+});
+export type PlaceHighlightRequest = z.infer<typeof PlaceHighlightRequest>;
 export type Highlight = z.infer<typeof Highlight>;
 export type HighlightList = z.infer<typeof HighlightList>;
 export type PutHighlightRequest = z.infer<typeof PutHighlightRequest>;

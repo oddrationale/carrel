@@ -423,6 +423,26 @@ export class PdfViewer {
     return [...this.#pages.values()].some((page) => !page.isEmpty);
   }
 
+  /** A page with its text, to measure on. It isn't seen, and doesn't move the others. */
+  async measure<T>(number: number, look: (page: HTMLElement) => T): Promise<T> {
+    const scale = 1.5;
+    const page = new PdfPage(number, {
+      ...this.#ctx,
+      highlightsOn: () => [],
+      onSize: (_, { width, height }) =>
+        page.place({ left: 0, top: 0, width: width * scale, height: height * scale }, scale),
+    });
+    page.el.style.visibility = 'hidden';
+    this.#inner.append(page.el);
+    try {
+      await page.addLayers();
+      if (!page.el.querySelector('.text')) throw new Error(`No text for page ${number}`);
+      return look(page.el);
+    } finally {
+      page.destroy();
+    }
+  }
+
   get isDrawing(): boolean {
     return this.#busy;
   }

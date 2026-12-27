@@ -231,20 +231,20 @@ importers:
   apps/agent:
     dependencies:
       '@langchain/anthropic':
-        specifier: 1.6.9
-        version: 1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))
+        specifier: 1.6.10
+        version: 1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))
       '@langchain/core':
-        specifier: 1.5.4
-        version: 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
+        specifier: 1.5.6
+        version: 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
       deepagents:
         specifier: 1.17.3
-        version: 1.17.3(@langchain/anthropic@1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@langchain/langgraph@1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))(langchain@1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4))(langsmith@0.16.1(@opentelemetry/api@1.9.1)(ws@8.23.4))
+        version: 1.17.3(@langchain/anthropic@1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@langchain/langgraph@1.8.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))(langchain@1.6.13(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4))(langsmith@0.16.1(@opentelemetry/api@1.9.1)(ws@8.23.4))
       langchain:
-        specifier: 1.6.11
-        version: 1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4)
+        specifier: 1.6.13
+        version: 1.6.13(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4)
       managed-deepagents:
         specifier: 0.11.6
-        version: 0.11.6(@langchain/anthropic@1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4)
+        version: 0.11.6(@langchain/anthropic@1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4)
     devDependencies:
       '@types/node':
         specifier: ^26.6.12
@@ -432,14 +432,14 @@ importers:
         version: 4.6.7
     devDependencies:
       '@langchain/core':
-        specifier: 1.5.4
-        version: 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
+        specifier: 1.5.6
+        version: 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
       '@langchain/langgraph':
         specifier: 1.8.1
-        version: 1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+        version: 1.8.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7)
       '@langchain/mcp-adapters':
         specifier: 2.0.3
-        version: 2.0.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph@1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))
+        version: 2.0.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph@1.8.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))
       '@modelcontextprotocol/client':
         specifier: ^2.6.0
         version: 2.6.0
@@ -480,11 +480,11 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@langchain/core':
-        specifier: ^1.5.4
-        version: 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
+        specifier: ^1.5.6
+        version: 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
       '@langchain/react':
         specifier: ^2.1.1
-        version: 2.1.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        version: 2.1.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@tanstack/react-query':
         specifier: ^5.108.9
         version: 5.108.9(@types/react@19.3.4)(react@19.3.0)
@@ -1714,14 +1714,18 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@langchain/anthropic@1.6.9':
-    resolution: {integrity: sha512-Sxz3Al8oRUmyJcWnZPPMxQIzRb2H7A5fQfTcuignu6ojTrBbA7TcwYqgWPU07x09JlM8U18q5z0xkSoAPcttuA==}
+  '@langchain/anthropic@1.6.10':
+    resolution: {integrity: sha512-+ey0ge7lJbBdK9oImdYB7ANUalAciTkIeEseQg9ynF0UnmiW8SWzgXTcDu0qxY3+K0KFsyn4pe4MVUrBvZ3EIw==}
     engines: {node: '>=20'}
     peerDependencies:
-      '@langchain/core': ^1.5.4
+      '@langchain/core': ^1.5.6
 
   '@langchain/core@1.5.4':
     resolution: {integrity: sha512-q2uxvUAa0jI/P7keD2jD+3862D34hQJca4nSYT2/hlobNsp9aW3yGsqhYUCq8QjmbVN1bwrb89JZOsXOMNh7og==}
+    engines: {node: '>=20'}
+
+  '@langchain/core@1.5.6':
+    resolution: {integrity: sha512-A2EIz2ac+0uyZAqyuYw2eDA5U7y4qUTD7KkC59M5jEzESIL2ChzXc57ooPEfu1vlBcSfqi6yB7MHDHaEUJLDsw==}
     engines: {node: '>=20'}
 
   '@langchain/langgraph-checkpoint@1.2.3':
@@ -4083,6 +4087,12 @@ packages:
     engines: {node: '>=20'}
     peerDependencies:
       '@langchain/core': ^1.5.3
+
+  langchain@1.6.13:
+    resolution: {integrity: sha512-U7JhYYxvKbDvmXH9qbJlQiTP5i/v/bQyK7VYhdPamD2MaGFoSmHOKg8BbHWnBMbbwC2pEGlSPED+7NQkz3+Hkg==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@langchain/core': ^1.5.6
 
   langsmith@0.11.8:
     resolution: {integrity: sha512-rAskvQCNjwGqwjA9fOJGugZ1vLB66yaivxWGSTA9ldtF9+P00gvXH1DEr0kW798cyUyBlZolFO0kPb//zDNc7w==}
@@ -6623,13 +6633,30 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@langchain/anthropic@1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))':
+  '@langchain/anthropic@1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))':
     dependencies:
       '@anthropic-ai/sdk': 1.23.0(zod@4.6.7)
-      '@langchain/core': 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/core': 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
       zod: 4.6.7
 
   '@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)':
+    dependencies:
+      '@cfworker/json-schema': 4.1.9
+      '@standard-schema/spec': 1.1.0
+      js-tiktoken: 1.0.21
+      langsmith: 0.16.1(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      mustache: 4.2.0
+      p-queue: 6.6.2
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - '@modelcontextprotocol/sdk'
+      - '@opentelemetry/api'
+      - '@opentelemetry/exporter-trace-otlp-proto'
+      - '@opentelemetry/sdk-trace-base'
+      - openai
+      - ws
+
+  '@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)':
     dependencies:
       '@cfworker/json-schema': 4.1.9
       '@standard-schema/spec': 1.1.0
@@ -6650,9 +6677,24 @@ snapshots:
     dependencies:
       '@langchain/core': 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
 
+  '@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))':
+    dependencies:
+      '@langchain/core': 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
+
   '@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@langchain/core': 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/protocol': 0.0.21
+      '@types/json-schema': 7.0.15
+      p-queue: 9.3.5
+      p-retry: 7.1.1
+    optionalDependencies:
+      react: 19.3.0
+      react-dom: 19.3.0(react@19.3.0)
+
+  '@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+    dependencies:
+      '@langchain/core': 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
       '@langchain/protocol': 0.0.21
       '@types/json-schema': 7.0.15
       p-queue: 9.3.5
@@ -6666,6 +6708,18 @@ snapshots:
       '@langchain/core': 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
       '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))
       '@langchain/langgraph-sdk': 1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@langchain/protocol': 0.0.21
+      '@standard-schema/spec': 1.1.0
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - react
+      - react-dom
+
+  '@langchain/langgraph@1.8.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7)':
+    dependencies:
+      '@langchain/core': 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))
+      '@langchain/langgraph-sdk': 1.18.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@langchain/protocol': 0.0.21
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
@@ -6699,12 +6753,20 @@ snapshots:
       '@modelcontextprotocol/core': 2.6.0
       zod: 4.6.7
 
+  '@langchain/mcp-adapters@2.0.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph@1.8.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))':
+    dependencies:
+      '@langchain/core': 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/langgraph': 1.8.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+      '@modelcontextprotocol/client': 2.6.0
+      '@modelcontextprotocol/core': 2.6.0
+      zod: 4.6.7
+
   '@langchain/protocol@0.0.21': {}
 
-  '@langchain/react@2.1.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@langchain/react@2.1.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
-      '@langchain/core': 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
-      '@langchain/langgraph-sdk': 1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@langchain/core': 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/langgraph-sdk': 1.18.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react: 19.3.0
     transitivePeerDependencies:
       - react-dom
@@ -7975,11 +8037,11 @@ snapshots:
     optionalDependencies:
       supports-color: 8.1.1
 
-  deepagents@1.17.3(@langchain/anthropic@1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@langchain/langgraph@1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))(langchain@1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4))(langsmith@0.11.8(@opentelemetry/api@1.9.1)(ws@8.23.4)):
+  deepagents@1.17.3(@langchain/anthropic@1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@langchain/langgraph@1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))(langchain@1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4))(langsmith@0.11.8(@opentelemetry/api@1.9.1)(ws@8.23.4)):
     dependencies:
       '@langchain/core': 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
       '@langchain/langgraph': 1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7)
-      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))
+      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))
       '@langchain/langgraph-sdk': 1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       fast-glob: 3.3.3
       langchain: 1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4)
@@ -7988,22 +8050,22 @@ snapshots:
       yaml: 2.9.1
       zod: 4.6.7
     optionalDependencies:
-      '@langchain/anthropic': 1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))
+      '@langchain/anthropic': 1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))
 
-  deepagents@1.17.3(@langchain/anthropic@1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@langchain/langgraph@1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))(langchain@1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4))(langsmith@0.16.1(@opentelemetry/api@1.9.1)(ws@8.23.4)):
+  deepagents@1.17.3(@langchain/anthropic@1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@langchain/langgraph@1.8.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))(langchain@1.6.13(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4))(langsmith@0.16.1(@opentelemetry/api@1.9.1)(ws@8.23.4)):
     dependencies:
-      '@langchain/core': 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
-      '@langchain/langgraph': 1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7)
-      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))
-      '@langchain/langgraph-sdk': 1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@langchain/core': 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/langgraph': 1.8.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))
+      '@langchain/langgraph-sdk': 1.18.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       fast-glob: 3.3.3
-      langchain: 1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4)
+      langchain: 1.6.13(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4)
       langsmith: 0.16.1(@opentelemetry/api@1.9.1)(ws@8.23.4)
       micromatch: 4.0.8
       yaml: 2.9.1
       zod: 4.6.7
     optionalDependencies:
-      '@langchain/anthropic': 1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))
+      '@langchain/anthropic': 1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))
 
   defaults@1.0.4:
     dependencies:
@@ -8748,6 +8810,23 @@ snapshots:
       - react-dom
       - ws
 
+  langchain@1.6.13(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4):
+    dependencies:
+      '@langchain/core': 1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/langgraph': 1.8.1(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7)
+      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4))
+      langsmith: 0.16.1(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - '@modelcontextprotocol/sdk'
+      - '@opentelemetry/api'
+      - '@opentelemetry/exporter-trace-otlp-proto'
+      - '@opentelemetry/sdk-trace-base'
+      - openai
+      - react
+      - react-dom
+      - ws
+
   langsmith@0.11.8(@opentelemetry/api@1.9.1)(ws@8.23.4):
     dependencies:
       p-queue: 6.6.2
@@ -8845,14 +8924,14 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  managed-deepagents@0.11.6(@langchain/anthropic@1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4):
+  managed-deepagents@0.11.6(@langchain/anthropic@1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4):
     dependencies:
       '@langchain/core': 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
       '@langchain/langgraph': 1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7)
       '@langchain/langgraph-sdk': 1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@langchain/mcp-adapters': 2.0.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph@1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))
       '@standard-schema/spec': 1.1.0
-      deepagents: 1.17.3(@langchain/anthropic@1.6.9(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@langchain/langgraph@1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))(langchain@1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4))(langsmith@0.11.8(@opentelemetry/api@1.9.1)(ws@8.23.4))
+      deepagents: 1.17.3(@langchain/anthropic@1.6.10(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@langchain/langgraph-checkpoint@1.2.3(@langchain/core@1.5.6(@opentelemetry/api@1.9.1)(ws@8.23.4)))(@langchain/langgraph-sdk@1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@langchain/langgraph@1.8.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(zod@4.6.7))(langchain@1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4))(langsmith@0.11.8(@opentelemetry/api@1.9.1)(ws@8.23.4))
       hono: 4.13.27
       jose: 6.3.1
       langchain: 1.6.11(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(@opentelemetry/api@1.9.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(ws@8.23.4)

@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vite-plus/test';
 import { chatState, sendToChat } from '../src/services/own-agent.js';
 import { shareBook, stopSharingBook } from '../src/services/sharing.js';
+import { checkRequest } from '../src/services/paid-audio.js';
 import { createAccessToken } from '../src/services/tokens.js';
 import { app, asOwner, ctx, library, owner, reset, startWorld, stopWorld } from './access-world.js';
 
@@ -96,7 +97,7 @@ beforeEach(async () => {
     servers: {
       carrel: {
         transport: 'http',
-        url: `${carrel.url()}/mcp`,
+        url: `${carrel.url()}/mcp?audio=1`,
         headers: { authorization: `Bearer ${token}` },
       },
     },
@@ -245,4 +246,95 @@ it('says that a part of what another agent did may be done', async () => {
   const { text } = (await results())[0]!;
   expect(text).toContain('This was not done. Earlier steps of this task may have been done.');
   expect(text).toContain('Delete the second one?');
+});
+
+// ---------------------------------------------------------------- money (services/paid-audio.ts)
+
+const narrate = (usd = 9.2, more = {}) =>
+  ['ask_about_cost', { edition_id: library.ebook, work: 'narrate', max_usd: usd, ...more }] as [
+    string,
+    Record<string, unknown>,
+  ];
+/** Whether a piece of text may go out to be read aloud */
+const piece = (where = chat) => {
+  const body = {
+    model: 'fish-audio/s3-pro',
+    voice: '0'.repeat(32),
+    input: 'Hello.',
+    response_format: 'mp3',
+  };
+  const headers = { Host: ['openrouter.ai'], 'Content-Type': ['application/json'] };
+  const request = {
+    method: 'POST',
+    url: 'https://openrouter.ai/api/v1/audio/speech',
+    headers,
+    body_base64: Buffer.from(JSON.stringify(body)).toString('base64'),
+  };
+  return checkRequest(ctx, where, JSON.stringify({ host: 'openrouter.ai', port: 443, request }));
+};
+
+it('money can be spent after a Yes in the chat, once for each', async () => {
+  next(narrate());
+  await say('Read it to me');
+  const [q] = await waiting();
+  expect(q!.words).toMatch(
+    /^Narrate “.* Nights by .*” for up to \$9\.20\?\nThe text goes to a paid service\.$/,
+  );
+  expect(await piece()).toBe(false);
+  await answer('accept', q);
+  expect((await results()).at(-1)!.text).toContain('You can spend up to $9.20.');
+  expect(await piece()).toBe(true);
+  expect(await piece(randomUUID())).toBe(false);
+  // The same again is another question, and until it has its own Yes, the first one counts.
+  next(narrate());
+  await say('Once more');
+  const [again] = await waiting();
+  expect(again!.key).not.toBe(q!.key);
+  await answer('decline', again);
+  const all = await ctx.sql`select chat_id, opened_at from audio_allowances order by created_at`;
+  expect(all.map((a) => !!a.opened_at)).toEqual([true, false]);
+  expect(all[1]!.chat_id).toBeNull();
+});
+
+it('no money after a No, or a message instead of an answer', async () => {
+  next(narrate(0.301, { chapters: 1, voice: 'Laura' }));
+  await say('Read me a chapter');
+  expect((await waiting())[0]!.words).toMatch(
+    /^Narrate 1 chapter of “.*” with Laura’s voice for up to \$0\.31\?/,
+  );
+  await answer('decline');
+  expect(await piece()).toBe(false);
+  next(narrate());
+  await say('Read it');
+  await say('yes');
+  expect(await piece()).toBe(false);
+});
+
+it('a yes that only the agent tells of is none', async () => {
+  next(narrate());
+  await say('Read it');
+  const [q] = await waiting();
+  // As if the agent's own server had been told to go on, past Carrel
+  const accept = { responses: { [q!.key]: { action: 'accept', content: {} } } };
+  model.respond(new AIMessage('All right.'));
+  await graph.invoke(new Command({ resume: { [q!.id]: accept } }), {
+    configurable: { thread_id: chat },
+  });
+  expect((await results()).at(-1)!.text).toContain('hasn’t said yes');
+  expect(await piece()).toBe(false);
+});
+
+it('narrates ebooks, transcribes audiobooks, and nothing for too much', async () => {
+  next(
+    narrate(1, { work: 'transcribe' }),
+    narrate(1, { edition_id: library.audiobook }),
+    narrate(51),
+    narrate(1, { edition_id: randomUUID() }),
+  );
+  await say('Try');
+  expect(await waiting()).toEqual([]);
+  expect((await results()).map((r: { status: string }) => r.status)).toEqual(
+    Array(4).fill('error'),
+  );
+  expect(await ctx.sql`select 1 from audio_allowances`).toHaveLength(0);
 });

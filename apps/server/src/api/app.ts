@@ -30,6 +30,7 @@ import { ownAgentRoutes } from './own-agent-routes.js';
 import { oauthApiRoutes, oauthRoutes } from './oauth-routes.js';
 import { mcpEndpoint } from '../mcp/index.js';
 import { mediaRoutes } from './media.js';
+import { paidAudio } from './paid-audio.js';
 import { CSP, cspFor } from './csp.js';
 import { serveStaticDir } from './static.js';
 import type { AppEnv } from './common.js';
@@ -174,6 +175,13 @@ export function createApp(ctx: AppCtx) {
   // discovery addresses answer a plain 404 instead of the web app's page.
   // (Every agent tool says what it needs itself.)
   app.all('/mcp', needs(READ), mcpEndpoint(ctx));
+  // (Only the proxy of Ask Carrel's computers, which proves itself. It sends up to 1 MiB of a request, as base64.)
+  app.post(
+    '/agent/audio',
+    needs(ANYONE),
+    bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => c.json({ error: 'too_large' }, 413) }),
+    paidAudio(ctx),
+  );
   app.route('/', oauthRoutes(ctx));
   app.all('/oauth/*', needs(ANYONE), (c) =>
     c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404),

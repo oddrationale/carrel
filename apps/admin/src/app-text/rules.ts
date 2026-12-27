@@ -16,7 +16,7 @@ export const WORDS: Record<App, number> = {
   android: 566,
   shared: 950,
   server: 1354,
-  questions: 259,
+  questions: 265,
 };
 /** So much may be taken away before the number has to follow */
 const SLACK = 25;

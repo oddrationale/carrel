@@ -220,6 +220,7 @@ export const WHOSE: Record<string, string> = {
   oauth_clients: 'null',
   oauth_codes: 't.user_id',
   oauth_tokens: 'select a.user_id from access_tokens a where a.id = t.connection_id',
+  audio_allowances: 'select a.user_id from access_tokens a where a.id = t.token_id',
 };
 
 /** One query for every table: each column of the answer is that table's rows, as JSON. */
@@ -332,13 +333,13 @@ export const asOther = requestsOf(() => other);
 export const asThird = requestsOf(() => third);
 
 /** Someone's agent, with this token. `capabilities`: what its app can do, in the newest protocol. */
-export async function connectAs(token: string, capabilities?: object): Promise<Client> {
+export async function connectAs(token: string, capabilities?: object, more = ''): Promise<Client> {
   const client = new Client(
     { name: 'test-agent', version: '1.0.0' },
     capabilities && { capabilities, versionNegotiation: { mode: { pin: '2026-07-28' } } },
   );
   await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
+    new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp${more}`), {
       requestInit: { headers: { Authorization: `Bearer ${token}` } },
       fetch: (async (url: string | URL, init?: RequestInit) =>
         app.request(String(url), init)) as typeof fetch,

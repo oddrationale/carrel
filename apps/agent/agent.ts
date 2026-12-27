@@ -3,6 +3,7 @@ import { getConfig } from '@langchain/langgraph';
 import { createMiddleware } from 'langchain';
 import { defineDeepAgent } from 'managed-deepagents';
 import { cacheForAnHour } from './cache';
+import { paidAudio } from './audio';
 import { goOnAfterChanges } from './thinking';
 
 /**
@@ -52,7 +53,7 @@ const toolNames = createMiddleware({
   },
 });
 
-export const middleware = [...cacheForAnHour, goOnAfterChanges, toolNames];
+export const middleware = [...cacheForAnHour, goOnAfterChanges, toolNames, paidAudio];
 
 /** Chats belong to this name: with another one, people's chats are gone. */
 export const agent = defineDeepAgent({ name: 'carrel', model, middleware });

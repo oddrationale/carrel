@@ -56,4 +56,4 @@ It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you
 
 ## Names and unusual words
 
-If the book is full of invented names, list them in a file, one per line, and pass `--keyterms names.txt`. The ebook is a good source. ElevenLabs charges 20% more for this: say so with the estimate. Read-along doesn't need it.
+If the book is full of invented names, list them in a file, one per line, and pass `--keyterms names.txt`. The ebook is a good source. ElevenLabs charges 25% more for this: say so with the estimate. Read-along doesn't need it.

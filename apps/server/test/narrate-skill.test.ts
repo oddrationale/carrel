@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  statSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -17,13 +18,17 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { strToU8, zipSync } from 'fflate';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import type { AppCtx } from '../src/services/context.js';
 import { ownDatabase } from './database.js';
+import { PaidGate } from './paid-gate.js';
 import { startSkillServer } from './skill-server.js';
 import { signLink } from '../src/services/tokens.js';
 
 const own = ownDatabase('narrate');
+let gate: PaidGate;
+/** How long the service takes */
+let slowMs = 0;
 
 const NARRATE = path.resolve(
   import.meta.dirname,
@@ -156,7 +161,8 @@ beforeAll(async () => {
   speech = createServer((req, res) => {
     const parts: Buffer[] = [];
     req.on('data', (c: Buffer) => parts.push(c));
-    req.on('end', () => {
+    req.on('end', async () => {
+      if (!(await gate.lets(req, Buffer.concat(parts), res))) return;
       const send = (status: number, json: unknown) => {
         res.writeHead(status, {
           'content-type': 'application/json',
@@ -170,6 +176,7 @@ beforeAll(async () => {
       const auth = String(req.headers.authorization ?? req.headers['xi-api-key'] ?? '');
       sent.push({ path: req.url!, body, auth });
       const what = next.shift() ?? 'ok';
+      if (slowMs) await new Promise((r) => setTimeout(r, slowMs));
       if (typeof what === 'number') return send(what, { error: { message: 'not now' } });
       const tokens = wordsOf(body.input ?? body.text);
       const heard =
@@ -206,6 +213,7 @@ beforeAll(async () => {
 
   skill = await startSkillServer(own, root);
   ({ ctx, origin, call } = skill);
+  gate = new PaidGate(ctx);
   bookId = (await call('GET', '/books')).json.items[0].id;
   ebookId = (await call('GET', `/books/${bookId}`)).json.editions[0].id;
   tokenId = (await call('POST', '/access-tokens', { name: 'Agent', scope: 'write' })).json.item.id;
@@ -625,5 +633,129 @@ describe('narrate.py, with what real books do', () => {
     expect(existsSync(path.join(book.dir, 'chapters/001.m4a'))).toBe(true);
     expect(recordings()).toBe(paid);
     expect(sent).toHaveLength(0);
+  });
+
+  it('Ask Carrel spends what was agreed to and no more, and goes on after the next yes', async () => {
+    const dir = path.join(root, 'ask');
+    const record = () =>
+      python(
+        `run ${book()} --work ${dir} --ask-carrel --base-url ${speechUrl} --voice Laura --max-cost 5`.split(
+          ' ',
+        ),
+        { OPENROUTER_API_KEY: '' },
+      );
+    const none = await record();
+    expect(none.code).toBe(1);
+    expect(none.out).toContain('Tell the user to try again later. (It never does without a yes');
+    expect(sent).toHaveLength(0);
+
+    await gate.agree('narrate', 0.003);
+    const some = await record();
+    expect(some.code).toBe(1);
+    expect(some.out).toContain('Call ask_about_cost for the rest');
+    expect(sent.length).toBeGreaterThan(0);
+    expect(await gate.spent()).toBeLessThanOrEqual(0.003);
+
+    await gate.agree('narrate', 1);
+    const rest = await record();
+    expect(rest.code, rest.out).toBe(0);
+    expect(rest.out).toContain('3 chapter(s) in');
+    // Each piece once, although it was stopped, and the real cost is what the service said.
+    const inputs = sent.map((x) => x.body.input);
+    expect(new Set(inputs).size).toBe(inputs.length);
+    expect(rest.out).toContain(`Cost of these chapters: $${(0.002 * inputs.length).toFixed(4)}`);
+    const bytes = inputs.reduce((n, text) => n + Buffer.byteLength(text), 0);
+    expect(await gate.spent()).toBeCloseTo((0.015 * bytes) / 1000, 6);
+  });
+
+  it('Ask Carrel stops in time, and goes on without paying or building twice', async () => {
+    const dir = path.join(root, 'long');
+    const record = (minutes = '') =>
+      python(
+        `run ${book()} --work ${dir} --ask-carrel ${minutes} --base-url ${speechUrl} --voice Laura --max-cost 5`
+          .split(' ')
+          .filter(Boolean),
+      );
+    await gate.agree('narrate', 1);
+    slowMs = 1500;
+    const first = await record('0.02');
+    slowMs = 0;
+    expect(first.code, first.out).toBe(0);
+    expect(first.out).toMatch(/1 of 4 pieces recorded, 0 of 3 chapters ready\.\nNot done yet\./);
+    const second = await record();
+    expect(second.code, second.out).toBe(0);
+    expect(second.out).toContain('3 chapter(s) in');
+    expect(sent).toHaveLength(4);
+    const chapters = path.join(dir, 'chapters');
+    const made = () => readdirSync(chapters).map((f) => statSync(path.join(chapters, f)).mtimeMs);
+    const before = made();
+    expect((await record()).code).toBe(0);
+    expect(made()).toEqual(before);
+    expect(sent).toHaveLength(4);
+  });
+
+  describe('Ask Carrel', () => {
+    const run = (dir: string, more = '') =>
+      python(
+        `run ${book()} --work ${path.join(root, dir)} --base-url ${speechUrl} --voice Laura --max-cost 5 --ask-carrel ${more}`
+          .split(' ')
+          .filter(Boolean),
+      );
+    const chapter = (dir: string, n: number) =>
+      JSON.parse(readFileSync(path.join(root, dir, `chapters/00${n}.json`), 'utf8'));
+    beforeEach(() => gate.agree('narrate', 1));
+    afterEach(() => {
+      slowMs = 0;
+      gate.down = 0;
+    });
+
+    it('asks for more money only when it is used up, not when Carrel is down', async () => {
+      gate.down = 2;
+      const short = await run('down', '--chapters 3');
+      expect(short.code, short.out).toBe(0);
+      gate.down = 1000;
+      const long = await run('down', '--chapters 4');
+      expect(long.code).toBe(1);
+      expect(long.out).toContain('try again later');
+      expect(long.out).not.toContain('used up');
+    });
+
+    it('sends every speed in the one way that Carrel lets out', async () => {
+      for (const speed of ['1', '2', '1.10']) {
+        const { code, out } = await run(`speed${speed}`, `--chapters 3 --speed ${speed}`);
+        expect(code, out).toBe(0);
+        expect(sent.at(-1)!.body.speed).toBe(Number(speed));
+      }
+    });
+
+    it('puts a chapter together only after a second try', async () => {
+      next = ['short'];
+      slowMs = 1500;
+      const { code, out } = await run('second', '--chapters 2');
+      expect(code, out).toBe(0);
+      expect(out).not.toContain('look wrong');
+      expect(chapter('second', 2).costUsd).toBeCloseTo(0.002 * sent.length);
+      expect(new Set(sent.map((x) => x.body.input)).size).toBe(sent.length - 1);
+    });
+
+    it('starts nothing when the time is up, and tries again in the next run', async () => {
+      next = ['short'];
+      slowMs = 1500;
+      const first = await run('late', '0.02 --chapters 2');
+      expect(first.code, first.out).toBe(0);
+      expect(first.out).toMatch(/^0 of \d pieces recorded.*\nNot done yet\./m);
+      expect(sent).toHaveLength(1);
+      // Busy, and no time left to wait for it
+      next = [503];
+      expect((await run('late', '0.02 --chapters 2')).out).toContain('Not done yet.');
+      expect(sent).toHaveLength(2);
+      slowMs = 0;
+      const last = await run('late', '--chapters 2');
+      expect(last.code, last.out).toBe(0);
+      expect(last.out).not.toContain('look wrong');
+      expect(sent[2]!.body.input).toBe(sent[0]!.body.input);
+      // Both tries were paid for.
+      expect(chapter('late', 2).costUsd).toBeCloseTo(0.002 * (sent.length - 1));
+    });
   });
 });

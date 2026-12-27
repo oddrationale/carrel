@@ -6,7 +6,7 @@
 
 AUDIOBOOK.json is Carrel's work file for the audiobook edition (get_download_links gives the link).
 `plan` is free: it shows the length, what's already done and what each service would cost. `run`
-downloads the audio, cuts it at pauses into pieces of about ten minutes, sends each piece, and writes
+downloads the audio, cuts it at pauses into pieces of about ten minutes (two for Ask Carrel), sends each piece, and writes
 DIR/transcript.json to upload to Carrel. Every answer is kept in DIR, so running it again after a stop
 only sends what's missing.
 
@@ -38,6 +38,10 @@ from pathlib import Path
 
 # Services give up on long requests (60 seconds on OpenRouter), so pieces stay short.
 PIECE_MS = 10 * 60 * 1000
+# Carrel gets to see 1 MiB of a request. A piece can be 40 s longer than this, for a pause at each end.
+ASK_CARREL_PIECE_MS = 140 * 1000
+PAUSE_REACH_S = 20
+STARTED = time.monotonic()
 PAUSE_DB = (-40, -32, -25)  # what counts as silence; louder for recordings with background noise
 
 # US dollars per hour of audio, checked in December 2026. `run` goes by the cost each answer reports.
@@ -58,12 +62,38 @@ SERVICES = {
         "models": {"scribe_v3": 0.20},
     },
 }
-KEYTERMS_SURCHARGE = 1.2  # ElevenLabs charges 20% more when key terms are sent
+KEYTERMS_SURCHARGE = 1.25  # ElevenLabs charges 25% more when key terms are sent
 SCRIBE = re.compile(r"(^|/)scribe[-_]")
+
+
+# What LangSmith's proxy answers when Carrel gives no leave
+NO_LEAVE = b"callback resolution failed"
+USED_UP = (
+    "What the user agreed to is used up. What's done is kept. "
+    "Call ask_about_cost for the rest, and run this again after their yes."
+)
+NOT_NOW = (
+    "Carrel lets nothing out right now. What's done is kept. Tell the user to try again later. "
+    "(It never does without a yes to ask_about_cost from this chat and the last 3 days.)"
+)
 
 
 class Stop(Exception):
     """A problem to tell the user about, without a traceback."""
+
+
+class Later(Exception):
+    """No time left for another try in this run."""
+
+
+def read_by(answer, end):
+    """All of an answer, unless it's still coming in at that time."""
+    parts = []
+    while part := answer.read1(1 << 20):
+        parts.append(part)
+        if time.monotonic() > end:
+            raise OSError("too slow")
+    return b"".join(parts)
 
 
 def say(*parts):
@@ -185,10 +215,10 @@ def pause_near(file, at_s, reach_s, length_s):
     return None
 
 
-def cut_up(book, files, work):
+def cut_up(book, files, work, piece_ms=PIECE_MS):
     """Pieces of the whole book: cut at chapter starts, then at pauses. The same every time."""
     shape = json.dumps(
-        [[(t["fileId"], t["startMs"], t["durationMs"]) for t in book["tracks"]], chapters_of(book), PIECE_MS]
+        [[(t["fileId"], t["startMs"], t["durationMs"]) for t in book["tracks"]], chapters_of(book), piece_ms]
     )
     mark = hashlib.sha256(shape.encode()).hexdigest()
     saved = work / "pieces.json"
@@ -209,11 +239,11 @@ def cut_up(book, files, work):
                     cuts.append(at)
         cuts.append(length)
         for a, b in zip(cuts, cuts[1:]):
-            parts = max(1, math.ceil((b - a) * 1000 / PIECE_MS))
+            parts = max(1, math.ceil((b - a) * 1000 / piece_ms))
             step, edges = (b - a) / parts, [a]
             for i in range(1, parts):
                 target = a + step * i
-                edges.append(pause_near(file, target, 20, length) or target)
+                edges.append(pause_near(file, target, PAUSE_REACH_S, length) or target)
             edges.append(b)
             for x, y in zip(edges, edges[1:]):
                 pieces.append(
@@ -261,7 +291,12 @@ class Service:
         if self.keyterms and SCRIBE.search(self.model):
             self.rate *= KEYTERMS_SURCHARGE
         self.key = ""
-        if a.key_file:
+        self.ask_carrel = a.ask_carrel
+        # No new request after this. One that was sent then can take 2 minutes, and a command has 10 in all.
+        self.until = STARTED + a.ask_carrel * 60 if a.ask_carrel else float("inf")
+        if self.ask_carrel:
+            self.key = "ask-carrel"  # Carrel puts the real one on what it lets out
+        elif a.key_file:
             self.key = Path(a.key_file).expanduser().read_text(encoding="utf-8").strip()
         elif key_name:
             self.key = os.environ.get(key_name, "").strip()
@@ -287,9 +322,9 @@ class Service:
             if self.model.startswith("elevenlabs/"):
                 body["provider"] = {"options": {"elevenlabs": {"tag_audio_events": False}}}
             headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"}
-            return urllib.request.Request(
-                f"{self.url}/audio/transcriptions", json.dumps(body).encode(), headers, method="POST"
-            )
+            # (Compact: Carrel only lets out what can be read in one way.)
+            data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+            return urllib.request.Request(f"{self.url}/audio/transcriptions", data, headers, method="POST")
         if self.name == "elevenlabs":
             fields = [("model_id", self.model), ("timestamps_granularity", "word"), ("tag_audio_events", "false")]
             if self.language:
@@ -322,21 +357,39 @@ class Service:
             self.url + path, b"".join(parts) + audio + f"\r\n--{edge}--\r\n".encode(), headers, method="POST"
         )
 
+    def yes_counts(self):
+        """Whether Carrel answers and the user's yes still counts: it lets this free question out only then."""
+        ask = urllib.request.Request(f"{self.url}/generation?id=none", headers={"Authorization": f"Bearer {self.key}"})
+        try:
+            with urllib.request.urlopen(ask, timeout=20):
+                return True
+        except urllib.error.HTTPError as e:
+            return NO_LEAVE not in e.read()
+        except OSError:
+            return False
+
     def send(self, audio, fmt, stopping):
         """The service's answer. Tries again when it's busy; stops when trying again wouldn't help."""
-        problem = ""
+        problem, refused, answers = "", False, False
         for attempt in range(6):
             if stopping.is_set():
                 raise Stop("Stopped.")
             wait = min(60, 2 ** (attempt + 1))
             try:
-                with urllib.request.urlopen(self.request(audio, fmt), timeout=300) as r:
-                    answer = json.loads(r.read())
+                with urllib.request.urlopen(self.request(audio, fmt), timeout=60 if self.ask_carrel else 300) as r:
+                    answer = json.loads(read_by(r, self.until + 60) if self.ask_carrel else r.read())
                 if not answer.get("error"):
                     return answer
                 problem = str(answer["error"])[:300]
             except urllib.error.HTTPError as e:
                 problem = f"{e.code}: {e.read().decode('utf-8', 'replace')[:300]}"
+                if self.ask_carrel and NO_LEAVE.decode() in problem:
+                    # The proxy says the same when Carrel says no and when it's down. So ask again after Carrel answered.
+                    if answers:
+                        raise Stop(USED_UP)
+                    refused, answers = True, self.yes_counts()
+                    stopping.wait(2)
+                    continue
                 if e.code in (401, 403):
                     raise Stop(f"The service refused the key ({problem})")
                 if e.code == 402:
@@ -349,13 +402,22 @@ class Service:
             except (OSError, ValueError) as e:
                 problem = str(e)
             if attempt < 5:
+                if time.monotonic() + wait > self.until:
+                    raise Later
                 stopping.wait(wait)
+        if refused:
+            raise Stop(NOT_NOW)
         raise Stop(f"The service kept failing ({problem}). What's done is kept; run this again later.")
 
 
-def encode(file, piece, folder):
+# Nothing but sound, so that Carrel can see how long it is.
+ONLY_FRAMES = ["-c:a", "libmp3lame", "-b:a", "32k", "-id3v2_version", "0", "-write_xing", "0"]
+
+
+def encode(file, piece, folder, ask_carrel=False):
     """The piece as a small mono file (speech recognition works at 16 kHz)."""
-    for fmt, codec in (("mp3", ["-c:a", "libmp3lame", "-b:a", "48k"]), ("flac", ["-c:a", "flac"])):
+    ways = (("mp3", ["-c:a", "libmp3lame", "-b:a", "48k"]), ("flac", ["-c:a", "flac"]))
+    for fmt, codec in (("mp3", ONLY_FRAMES),) if ask_carrel else ways:
         out = folder / f"{piece['startMs']}.{fmt}"
         code, log = ffmpeg(
             "-y", "-v", "error", "-ss", str(piece["from"]), "-t", f"{piece['to'] - piece['from']:.3f}",
@@ -527,9 +589,10 @@ def run(a):
     files = {}
     for t in book["tracks"]:
         # Cutting needs every track, so that a later run with more chapters cuts at the same places.
-        say(f"Audio {t['index'] + 1} of {len(book['tracks'])}: {t['name']}")
+        if not a.ask_carrel:
+            say(f"Audio {t['index'] + 1} of {len(book['tracks'])}: {t['name']}")
         files[t["index"]] = download(t, work / "audio")
-    pieces = [p for p in cut_up(book, files, work) if in_chapters(p, chapters)]
+    pieces = [p for p in cut_up(book, files, work, ASK_CARREL_PIECE_MS if a.ask_carrel else PIECE_MS) if in_chapters(p, chapters)]
 
     lock, stopping = threading.Lock(), threading.Event()
     state = {"spent": 0.0, "held": 0.0, "rate": service.rate, "done": 0}
@@ -545,7 +608,7 @@ def run(a):
     )
 
     def one(p):
-        if stopping.is_set():
+        if stopping.is_set() or time.monotonic() > service.until:
             return
         length = (p["endMs"] - p["startMs"]) / 3_600_000
         with lock:
@@ -557,8 +620,10 @@ def run(a):
                 )
             state["held"] += hold
         try:
-            audio, fmt = encode(files[p["track"]], p, work / "audio")
+            audio, fmt = encode(files[p["track"]], p, work / "audio", a.ask_carrel)
             answer = service.send(audio, fmt, stopping)
+        except Later:
+            return
         finally:
             with lock:
                 state["held"] -= hold
@@ -570,7 +635,8 @@ def run(a):
             state["done"] += 1
             if length > 1 / 60:  # a very short piece can have a minimum charge
                 state["rate"] = max(state["rate"], cost / length)
-            say(f"  {state['done']}/{len(todo)} · {clock(p['startMs'])}–{clock(p['endMs'])} · {usd(state['spent'])} so far")
+            if not a.ask_carrel:
+                say(f"  {state['done']}/{len(todo)} · {clock(p['startMs'])}–{clock(p['endMs'])} · {usd(state['spent'])} so far")
 
     failed = None
     # The first piece goes alone: it shows a bad key, a wrong price or missing times before the rest is paid for.
@@ -587,7 +653,12 @@ def run(a):
         if failed:
             raise failed
         for p in batch[:1]:
-            read_answer(path_of(p), p)
+            if path_of(p).exists():
+                read_answer(path_of(p), p)
+    missing = sum(not path_of(p).exists() for p in pieces)
+    if missing:
+        say(f"{len(pieces) - missing} of {len(pieces)} pieces transcribed. Not done yet. Run the same command again.")
+        return
 
     words, cost, language, thin = [], 0.0, None, []
     for p in pieces:
@@ -624,6 +695,7 @@ def read_answer(path, piece):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
+    own = any(x.startswith("--ask-carrel") for x in sys.argv)
     for name in ("plan", "run"):
         p = sub.add_parser(name)
         p.add_argument("book", help="Carrel's work file for the audiobook edition")
@@ -631,7 +703,7 @@ def main():
         p.add_argument("--chapters", help="numbers from `plan`, such as 1-3,7 (default: all)")
         if name == "plan":
             continue
-        p.add_argument("--service", required=True, choices=[*SERVICES, "custom"])
+        p.add_argument("--service", required=not own, choices=[*SERVICES, "custom"])
         p.add_argument("--max-cost", required=True, type=float, help="US dollars, for everything spent in this folder")
         p.add_argument("--model")
         p.add_argument("--price-per-hour", type=float, help="needed for models `plan` doesn't list")
@@ -641,7 +713,14 @@ def main():
         p.add_argument("--language", help="two-letter code, if the book's own language is wrong or missing")
         p.add_argument("--keyterms", help="file with names and unusual words, one per line")
         p.add_argument("--workers", type=int, default=4)
+        p.add_argument(
+            "--ask-carrel", nargs="?", const=7, type=float, metavar="MINUTES",
+            help="only for Ask Carrel, which has ask_about_cost: stops after 7 minutes, and goes on when it's run again",
+        )  # fmt: skip
     a = ap.parse_args()
+    if own:
+        a.service, a.model = "openrouter", "elevenlabs/scribe-v3"
+        a.workers = 8
     try:
         {"plan": plan, "run": run}[a.command](a)
     except Stop as e:

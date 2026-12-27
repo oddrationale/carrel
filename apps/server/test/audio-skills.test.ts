@@ -12,6 +12,7 @@ import { strToU8, zipSync } from 'fflate';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import type { AppCtx } from '../src/services/context.js';
 import { ownDatabase } from './database.js';
+import { PaidGate } from './paid-gate.js';
 import { startSkillServer } from './skill-server.js';
 import { signLink } from '../src/services/tokens.js';
 
@@ -19,6 +20,7 @@ const own = ownDatabase('audio_skills');
 
 const SKILLS = path.resolve(import.meta.dirname, '../../../skills');
 const TRANSCRIBE = path.join(SKILLS, 'transcribe-audiobook/scripts/transcribe.py');
+const NARRATE = path.join(SKILLS, 'narrate-book/scripts/narrate.py');
 const SYNC = path.join(SKILLS, 'read-along/scripts/sync.py');
 
 /** What the book says, and what the narrator is heard to say (each chapter is one track). */
@@ -70,6 +72,7 @@ function makeEpub(file: string) {
 }
 
 let root = '';
+let gate: PaidGate;
 let ctx: AppCtx;
 let skill: Awaited<ReturnType<typeof startSkillServer>>;
 let call: (typeof skill)['call'];
@@ -152,6 +155,8 @@ beforeAll(async () => {
   speech = createServer((req, res) => {
     void (async () => {
       const body = await bodyOf(req);
+      if (!(await gate.lets(req, body, res))) return;
+      if (req.method === 'GET') return void res.writeHead(404).end();
       const type = req.headers['content-type'] ?? '';
       const auth = String(req.headers.authorization ?? req.headers['xi-api-key'] ?? '');
       sent.push({ path: req.url!, auth, type, body });
@@ -188,6 +193,7 @@ beforeAll(async () => {
 
   skill = await startSkillServer(own, root);
   ({ ctx, origin, call } = skill);
+  gate = new PaidGate(ctx);
   const books = (await call('GET', '/books')).json.items;
   expect(books).toHaveLength(1);
   const { editions } = (await call('GET', `/books/${books[0].id}`)).json;
@@ -305,6 +311,84 @@ describe('transcribe.py', () => {
     const all = t.segments.map((s: any) => s.text).join(' ');
     expect(all).toBe(CHAPTERS.map((c) => c.heard).join(' '));
     for (const s of t.segments) expect(s.wordsMs).toHaveLength(words(s.text).length);
+  });
+
+  it('Ask Carrel transcribes what was agreed to, and goes on after a stop', async () => {
+    const { file } = await workFile(audioId, 'ask.json');
+    const dir = path.join(root, 'ask');
+    const record = (minutes = '') =>
+      python(
+        TRANSCRIBE,
+        `run ${file} --work ${dir} --ask-carrel ${minutes} --base-url ${speechUrl} --max-cost 1`
+          .split(' ')
+          .filter(Boolean),
+        { OPENROUTER_API_KEY: '' },
+      );
+    const none = await record();
+    expect(none.code).toBe(1);
+    expect(none.out).toContain('Tell the user to try again later. (It never does without a yes');
+    expect(sent).toHaveLength(0);
+    await gate.agree('transcribe', 0.000001);
+    expect((await record()).out).toContain('used up');
+    await gate.agree('transcribe', 1);
+    gate.down = 2;
+    const first = await record('0.00001');
+    expect(first.code, first.out).toBe(0);
+    expect(first.out).toContain('0 of 2 pieces transcribed. Not done yet.');
+    expect(sent).toHaveLength(0);
+    const rest = await record();
+    expect(rest.code, rest.out).toBe(0);
+    expect(rest.out).toContain('2 of 2 chapters');
+    expect(sent).toHaveLength(2);
+    // As long as the audio is, a little rounded up
+    const listed = ((seconds(0) + seconds(1)) / 3600) * 0.2;
+    expect((await gate.spent()) / listed).toBeGreaterThan(0.99);
+    expect((await gate.spent()) / listed).toBeLessThan(1.05);
+  });
+
+  it('gives up on an answer that is still coming in when the time is up', () => {
+    for (const script of [TRANSCRIBE, NARRATE]) {
+      const code = `
+import importlib.util, io, sys, time
+spec = importlib.util.spec_from_file_location("script", sys.argv[1])
+script = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(script)
+class Slow(io.BytesIO):
+    def read1(self, n):
+        time.sleep(0.2)
+        return super().read1(10)
+print(script.read_by(Slow(b"x" * 15), time.monotonic() + 9).decode())
+try:
+    script.read_by(Slow(b"x" * 1000), time.monotonic() + 0.5)
+except OSError as e:
+    print(e)`;
+      const said = execFileSync('python3', ['-c', code, script], { encoding: 'utf8' });
+      expect(said).toBe(`${'x'.repeat(15)}\ntoo slow\n`);
+    }
+  });
+
+  it('cuts pieces for Ask Carrel that Carrel sees whole, wherever the pauses are', async () => {
+    const file = path.join(root, 'long.wav');
+    // 700 seconds, so 5 pieces, with pauses as far apart as they can be: 121 and 299 seconds in
+    const quiet = "volume=0:enable='between(t,120.5,121.5)+between(t,298.5,299.5)'";
+    const tone = 'sine=frequency=440:sample_rate=8000:duration=700';
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', tone, '-af', quiet, file]);
+    const track = { index: 0, fileId: 'a', startMs: 0, durationMs: 700_000 };
+    const code = [
+      'import base64, json, sys, pathlib',
+      `sys.path.insert(0, ${JSON.stringify(path.dirname(TRANSCRIBE))})`,
+      'import transcribe as t',
+      `work = pathlib.Path(${JSON.stringify(mkdtempSync(path.join(root, 'cut-')))})`,
+      `file, book = ${JSON.stringify(file)}, {'tracks': [${JSON.stringify(track)}], 'title': 'x', 'durationMs': 700000}`,
+      'pieces = t.cut_up(book, [file], work, t.ASK_CARREL_PIECE_MS)',
+      "print(max(p['to'] - p['from'] for p in pieces))",
+    ].join('\n');
+    const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
+    const said = execFileSync('python3', ['-c', code], { env }).toString();
+    const longest = Number(said.trim().split('\n').at(-1));
+    expect(longest).toBeCloseTo(178, 0);
+    // 32 kbit/s in base64, and 1,000 names to listen for
+    expect(((longest * 32_000) / 8) * (4 / 3) + 1000 * 53).toBeLessThan(1024 * 1024);
   });
 
   it('does chosen chapters, with ElevenLabs or a service like OpenAI’s', async () => {

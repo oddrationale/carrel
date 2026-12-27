@@ -89,6 +89,8 @@ const EVENTS: Record<string, (data: unknown) => unknown> = {
   },
 };
 
+const PAUSE = ':\n\n';
+
 function seenEvent(text: string, run: string | undefined): string {
   const field = (name: string) =>
     text
@@ -98,7 +100,7 @@ function seenEvent(text: string, run: string | undefined): string {
   const [event = ''] = field('event');
   const [id] = field('id');
   // (A comment keeps the connection open while nothing happens.)
-  if (!event) return text.startsWith(':') ? ':\n\n' : '';
+  if (!event) return text.startsWith(':') ? PAUSE : '';
   if (!Object.hasOwn(EVENTS, event)) return '';
   let seen: unknown;
   try {
@@ -117,21 +119,27 @@ function seenEvent(text: string, run: string | undefined): string {
   return `event: ${event}\ndata: ${JSON.stringify(seen)}\n${id ? `id: ${id}\n` : ''}\n`;
 }
 
-/** The events of an answer as they come. `run`: whose, for the log. */
+/**
+ * The events of an answer as they come. `run`: whose, for the log. `news` is what Carrel itself has to tell while
+ * nothing else comes. (LangGraph's client has a place for such an event, and leaves it out where nobody looks.)
+ */
 export function seenEvents(
   body: ReadableStream<Uint8Array>,
   run: string | undefined,
   release: () => void,
+  news: () => Promise<object | undefined>,
 ): ReadableStream<Uint8Array> {
   const from = new TextDecoder();
   const to = new TextEncoder();
   let rest = '';
   const filtered = new TransformStream<Uint8Array, Uint8Array>({
-    transform(bytes, out) {
+    async transform(bytes, out) {
       const events = (rest + from.decode(bytes, { stream: true })).split(/\r?\n\r?\n/);
       rest = events.pop()!;
       const text = events.map((e) => seenEvent(e, run)).join('');
       if (text) out.enqueue(to.encode(text));
+      const own = text === PAUSE && (await news().catch(() => undefined));
+      if (own) out.enqueue(to.encode(`event: custom\ndata: ${JSON.stringify(own)}\n\n`));
     },
   });
   // Both the end of the answer and a reader leaving (including sign-out) free the slot.

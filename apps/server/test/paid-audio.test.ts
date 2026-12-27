@@ -13,11 +13,13 @@ import {
   agreedInChat,
   askedFor,
   checkRequest,
+  audioProgress,
   openAllowance,
   proofFor,
   type AudioWork,
 } from '../src/services/paid-audio.js';
 import { removePerson, setAskCarrelAccess } from '../src/services/people.js';
+import { seenEvents } from '../src/services/own-agent-answers.js';
 import { createAccessToken } from '../src/services/tokens.js';
 import {
   connectAs,
@@ -253,6 +255,44 @@ it('a yes is for one kind of work, one chat, and the last book', async () => {
   expect(await gate(asked(speech('Hi')))).toEqual(OPEN);
   await ctx.sql`update audio_allowances set opened_at = opened_at - interval '3 days'`;
   expect(await gate(asked(speech('Hi')))).toEqual(SHUT);
+});
+
+it('tells the open chat how far it is, each time that it got further', async () => {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const from = writable.getWriter();
+  const news = audioProgress(owner.ctx, chat);
+  let told: Promise<unknown> | undefined;
+  const seen = seenEvents(
+    readable,
+    'r',
+    () => {},
+    () => (told = news()) as ReturnType<typeof news>,
+  ).getReader();
+  /** LangSmith sends a comment every few seconds while the agent works. */
+  const next = async () => {
+    void from.write(new TextEncoder().encode(': heartbeat\n\n'));
+    let said = '';
+    while (!said.startsWith(':\n\n')) said += new TextDecoder().decode((await seen.read()).value);
+    return said;
+  };
+  await agree(0.011);
+  await next();
+  await told;
+  const events: string[] = [];
+  const more = seen.read().then(({ value }) => events.push(new TextDecoder().decode(value)));
+  expect(await gate(asked(speech('x'.repeat(200))))).toEqual(OPEN);
+  void from.write(new TextEncoder().encode(': heartbeat\n\n'));
+  await more;
+  const own = new TextDecoder().decode((await seen.read()).value);
+  expect(events).toEqual([':\n\n']);
+  expect(own).toBe('event: custom\ndata: {"audio":{"work":"narrate","percent":30}}\n\n');
+  // Nothing new, and nothing of it for anyone else
+  const [mine, theirs] = [audioProgress(owner.ctx, chat), audioProgress(other.ctx, chat)];
+  for (const one of [mine, theirs]) expect(await one()).toBeUndefined();
+  expect(await mine()).toBeUndefined();
+  expect(await gate(asked(speech('x'.repeat(500))))).toEqual(OPEN);
+  expect(await mine()).toEqual({ audio: { work: 'narrate', percent: 99 } });
+  expect(await theirs()).toBeUndefined();
 });
 
 it('ends when Ask Carrel is turned off, or may only read', async () => {

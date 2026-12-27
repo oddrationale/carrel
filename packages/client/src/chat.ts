@@ -4,7 +4,7 @@
  * goes on after a lost connection. It talks to Carrel only (`/api/v1/agent`).
  */
 import type { BaseMessage } from '@langchain/core/messages';
-import { useStream } from '@langchain/react';
+import { useChannelEffect, useStream } from '@langchain/react';
 import type { ChatRun } from '@carrel/shared';
 import { useEffect, useRef, useState } from 'react';
 import { API_LEVEL_HEADER } from './index.js';
@@ -18,6 +18,10 @@ const callsOf = (m: BaseMessage | undefined) =>
 /** It runs a program on the chat's own computer (apps/agent/sandbox). */
 const withFiles = (m: BaseMessage | undefined) => callsOf(m).some((c) => c.name === 'execute');
 
+interface Audio {
+  work: 'narrate' | 'transcribe';
+  percent: number;
+}
 interface Problem {
   text: string;
   /** Nobody answered. The answer can still be on its way. */
@@ -135,6 +139,8 @@ export function useChat({
   whenBack: (back: () => void, sent: boolean) => (() => void) | undefined;
 }) {
   const [waits, setWaits] = useState(false);
+  /** How far a narration or transcript is, from Carrel, and in which step of the agent */
+  const [audio, setAudio] = useState<Partial<Audio> & { step?: string | undefined }>();
   /** The words when Stop was pressed. LangSmith forgets those of a cut answer, so Carrel puts them back. */
   const read = useRef('');
   const stopping = useRef<Promise<unknown>>(Promise.resolve());
@@ -178,6 +184,13 @@ export function useChat({
   const now = useRef(chat);
   now.current = chat;
   const { messages, isLoading } = chat;
+  const step = messages.findLast((m) => m.getType() === 'ai');
+  useChannelEffect(chat, ['custom'], {
+    onEvent: ({ method, params }) => {
+      if (method !== 'custom') return;
+      setAudio({ ...(params.data.payload as { audio?: Audio }).audio, step: step?.id });
+    },
+  });
   const last = messages.at(-1);
   /** What went wrong before the chat was loaded again, and with that. */
   const [over, setOver] = useState<{ before: unknown; now: unknown }>();
@@ -270,9 +283,11 @@ export function useChat({
           ? ''
           : isPerson(last)
             ? 'Thinking…'
-            : withFiles(messages.findLast((m) => m.getType() === 'ai'))
-              ? 'Working with files…'
-              : 'Working…',
+            : !withFiles(step)
+              ? 'Working…'
+              : audio?.work && audio.step === step?.id
+                ? `${audio.work === 'narrate' ? 'Narrating' : 'Transcribing'}… ${audio.percent}%`
+                : 'Working with files…',
     problem:
       problem?.text ??
       (open.some(cantOpen)

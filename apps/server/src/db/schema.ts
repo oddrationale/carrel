@@ -1070,3 +1070,35 @@ export const derivedVersions = pgTable(
   },
   (t) => [uniqueIndex('derived_versions_item_idx').on(t.itemId, t.version)],
 );
+
+/**
+ * What a person let Ask Carrel spend on one book's narration or transcript, once they were asked in the chat
+ * (services/paid-audio.ts). It belongs to the agent's access token: turning Ask Carrel off, or changing what it may do,
+ * deletes the token and ends it. In millionths of a US dollar.
+ */
+export const audioAllowances = pgTable(
+  'audio_allowances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tokenId: uuid('token_id')
+      .notNull()
+      .references(() => accessTokens.id, { onDelete: 'cascade' }),
+    editionId: uuid('edition_id')
+      .notNull()
+      .references(() => editions.id, { onDelete: 'cascade' }),
+    work: text('work').$type<'narrate' | 'transcribe'>().notNull(),
+    /** The question's own name. A yes counts for just this one, and once. */
+    mark: text('mark').notNull().unique(),
+    /** The chat in which the person said yes. None yet: they were only asked. */
+    chatId: uuid('chat_id'),
+    /** Since when it may be spent: once the agent went on after the yes */
+    openedAt: ts('opened_at'),
+    agreed: integer('agreed').notNull(),
+    spent: integer('spent').notNull().default(0),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('audio_allowances_chat_idx').on(t.chatId),
+    check('audio_allowances_spent', sql`${t.spent} between 0 and ${t.agreed}`),
+  ],
+);

@@ -153,6 +153,8 @@ describe('routes', () => {
       'POST /setup',
       'POST /auth/login',
       'POST /auth/code',
+      // (Only LangSmith's proxy, with a proof for one chat: paid-audio.test.ts)
+      'POST /agent/audio',
       'GET /.well-known/oauth-protected-resource',
       'GET /.well-known/oauth-protected-resource/mcp',
       'GET /.well-known/oauth-authorization-server',
@@ -426,6 +428,9 @@ describe('the viewer', () => {
         'oauth-clients.keepClient',
         'oauth-clients.oauthClient',
         'oauth-clients.registerClient',
+        // (The chat and its proof say whose money it is.)
+        'paid-audio.isOurProxy',
+        'paid-audio.checkRequest',
         'people.personById',
         'people.isHere',
         'invitations.acceptInvitation',

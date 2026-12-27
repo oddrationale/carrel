@@ -30,6 +30,8 @@ export interface ToolEnv {
   agent: string;
   server: McpServer;
   tasks: TasksExtension;
+  /** Carrel's own agent, and it has a key for paid audio (paid-audio.ts) */
+  paidAudio?: boolean;
 }
 
 /** The answer that is a question for the user (`mustAgree` in agree.ts). `mark` is what a yes to just this is sent as. */

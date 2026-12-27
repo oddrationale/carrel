@@ -55,6 +55,7 @@ interface ToolArguments {
   restore?: boolean;
   shared?: boolean;
   book_ids?: string[];
+  work?: 'narrate' | 'transcribe';
 }
 function questionOf({ id, value }: { id?: string; value?: unknown }): ChatQuestion[] {
   const {
@@ -81,6 +82,8 @@ export function actionOf(tool: string | undefined, args: ToolArguments | undefin
   if (tool === 'move_to_trash' && args) return args.restore ? 'Restore' : 'Move to trash';
   if (tool === 'set_sharing' && args?.book_ids && args.shared !== undefined)
     return args.shared ? 'Share' : 'Stop sharing';
+  if (tool === 'ask_about_cost' && args?.work)
+    return args.work === 'narrate' ? 'Narrate' : 'Transcribe';
   return 'Continue';
 }
 /** LangSmith has no access to the library for this person. */

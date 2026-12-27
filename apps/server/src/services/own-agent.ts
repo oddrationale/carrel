@@ -21,6 +21,7 @@ import type {
 import type { AgentConfig } from '../config.js';
 import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
 import { seenEvents, seenRuns, seenState } from './own-agent-answers.js';
+import { agreedInChat } from './paid-audio.js';
 import { createAccessToken, newAccessToken } from './tokens.js';
 import { conflict, HttpError, notFound } from '../lib/http.js';
 import { errorKind, log } from '../lib/log.js';
@@ -348,6 +349,11 @@ export async function sendToChat(
       const { status } = (await made.json()) as { status?: string };
       if (status === 'interrupted') await leaveWaiting(ctx, id);
     } else if (no.length) await leaveWaiting(ctx, id, no);
+    else {
+      const keys = Object.values(command!.resume).flatMap((q) => Object.keys(q.responses));
+      const marks = keys.map((k) => k.replace(/^agree_/, ''));
+      await agreedInChat(ctx, id, marks);
+    }
     return ask(ctx, 'POST', `/threads/${id}/runs/stream`, {
       body: {
         assistant_id: AGENT,

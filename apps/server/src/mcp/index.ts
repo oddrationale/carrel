@@ -19,6 +19,7 @@ import type { AppEnv } from '../api/common.js';
 import { clientName } from './format.js';
 import { registerBookTools } from './book-tools.js';
 import { registerApiReads } from './api-reads/tools.js';
+import { registerPaidAudio } from './paid-audio.js';
 import { registerReadTools } from './read-tools.js';
 import { registerSharingTools } from './sharing-tools.js';
 import { registerWriteTools } from './write-tools.js';
@@ -32,6 +33,7 @@ function instructions(
   app: AppCtx,
   { scope, ownAgent }: TokenIdentity,
   skills: { name: string; uri: string }[],
+  paidAudio: boolean,
 ) {
   return [
     `Carrel is the user’s own library of ebooks and audiobooks (${app.config.serverName}). These tools act as the user.`,
@@ -44,7 +46,13 @@ function instructions(
         (ownAgent
           ? 'Some changes need the user’s yes. Carrel asks them itself when you call the tool, so don’t ask first. '
           : 'Some changes need the user’s yes, and the tools say so: call them without a code before you ask. Nothing changes then, and the answer is what to show the user. Stop there, and send the code only after their yes. ') +
-        'Only the user can invite people, connect agents and change how they sign in, in the app. Before work that costs money, such as text-to-speech with a paid key, tell the user the estimate and wait for their yes. Record the cost in cost_usd.'
+        'Only the user can invite people, connect agents and change how they sign in, in the app. ' +
+        (ownAgent
+          ? paidAudio
+            ? 'Only ask_about_cost lets you spend money. '
+            : ''
+          : 'Before work that costs money, such as text-to-speech with a paid key, tell the user the estimate and wait for their yes. ') +
+        'Record the cost in cost_usd.'
       : ownAgent
         ? 'You can only read. To let you change things, the user chooses Full access in Settings → AI.'
         : 'This connection is Read only. To add flashcards or notes, the user must connect again and choose Full access (in Carrel: Settings → Connections).',
@@ -109,6 +117,7 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
       const who = authInfo!.extra!.who as TokenIdentity;
       const catalog = await skillCatalog(app);
       const agent = String(authInfo!.extra!.agent);
+      const paidAudio = !!who.ownAgent && !!authInfo!.extra!.audio;
       const tasks = tasksExtension(app, { who, agent });
       const server = new McpServer(
         { name: 'carrel', title: app.config.serverName, version: VERSION },
@@ -117,6 +126,7 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
             app,
             who,
             (catalog?.entries ?? []).map((s) => ({ name: s.frontmatter.name, uri: s.uri })),
+            paidAudio,
           ),
           extensions: [tasks, ...(catalog ? [catalog] : [])],
         },
@@ -127,11 +137,13 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
         agent,
         server,
         tasks,
+        paidAudio,
       };
       registerReadTools(env);
       registerWriteTools(env);
       registerBookTools(env);
       registerSharingTools(env);
+      registerPaidAudio(env);
       registerApiReads(env);
       return server;
     },
@@ -197,7 +209,13 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
         token: token!,
         clientId: `token:${who.tokenId}`,
         scopes: who.scope === 'write' ? ['read', 'write'] : ['read'],
-        extra: { userId: who.user.id, who, agent: who.lastClient ?? who.tokenName },
+        extra: {
+          userId: who.user.id,
+          who,
+          agent: who.lastClient ?? who.tokenName,
+          // (apps/agent/tools/mcp.ts adds it when the agent has a key.)
+          audio: c.req.query('audio') !== undefined,
+        },
       },
     });
     // Tool answers come at once; what an app keeps open to listen ends with its connection.

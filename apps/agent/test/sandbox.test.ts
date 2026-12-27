@@ -1,11 +1,12 @@
-import { afterEach, expect, it, vi } from 'vite-plus/test';
+import { afterAll, expect, it, vi } from 'vite-plus/test';
 
-afterEach(() => vi.unstubAllEnvs());
+vi.stubEnv('AGENT_IMAGE_ID', 'image');
+vi.stubEnv('CARREL_URL', 'https://carrel.example.com');
+afterAll(() => vi.unstubAllEnvs());
+// (Loaded here, because that takes seconds on a slow machine and would count as the test's time.)
+const { sandbox } = await import('../sandbox/index');
 
-it('gives each chat a computer that says whose it is, and reaches only the Carrel server', async () => {
-  vi.stubEnv('AGENT_IMAGE_ID', 'image');
-  vi.stubEnv('CARREL_URL', 'https://carrel.example.com');
-  const { sandbox } = await import('../sandbox/index');
+it('gives each chat a computer that says whose it is, and reaches only the Carrel server', () => {
   const made = sandbox.resolve?.({ thread: { id: 'chat' } } as never);
   expect(made?.options).toEqual({
     snapshotId: 'image',

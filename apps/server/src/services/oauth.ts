@@ -135,10 +135,19 @@ async function readRequest(
   };
 }
 
-/** What the approval page shows. */
-export async function describeRequest(app: AppCtx, request: string): Promise<OAuthRequestResponse> {
-  const r = await readRequest(app, request);
+/** What the approval page shows. For an app that is unknown and new to this person, Read only is picked at first. */
+export async function describeRequest(
+  ctx: PersonCtx,
+  request: string,
+): Promise<OAuthRequestResponse> {
+  const r = await readRequest(ctx, request);
   if ('redirectTo' in r) return { scopes: [], redirectTo: r.redirectTo };
+  const familiar =
+    r.client.known ||
+    (
+      await ctx.sql`select 1 from access_tokens
+        where client_id = ${r.client.id} and user_id = ${ctx.viewer.userId}::uuid limit 1`
+    ).length > 0;
   const returnHost = new URL(r.redirectUri).host;
   const host = r.client.host || returnHost;
   return {
@@ -149,7 +158,7 @@ export async function describeRequest(app: AppCtx, request: string): Promise<OAu
       local: isLoopback(r.redirectUri),
       ...(r.client.known ? {} : { unknown: true }),
     },
-    scopes: r.scopes,
+    scopes: familiar ? r.scopes : r.scopes.toSorted() /* read, write */,
   };
 }
 

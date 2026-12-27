@@ -863,6 +863,16 @@ describe('an app Carrel doesn’t know', () => {
     );
   });
 
+  it('is offered Read only first, until the person has connected it', async () => {
+    const over = { client_id: EDITOR, redirect_uri: EDITOR_BACK };
+    expect((await asked(over)).scopes).toEqual(['read', 'write']);
+    expect((await asked({ ...over, scope: 'read' })).scopes).toEqual(['read']);
+    expect((await asked({})).scopes).toEqual(['write', 'read']);
+    // Full access can still be picked. Then connecting it again is as with any other app.
+    expect((await exchange(await code(params(over)), over)).json.scope).toContain('write');
+    expect((await asked(over)).scopes).toEqual(['write', 'read']);
+  });
+
   it('can only register return addresses and ways to sign in that are safe', async () => {
     const redirect = async (redirect_uris: unknown) =>
       (await register({ ...GEMINI, redirect_uris })).json.error;

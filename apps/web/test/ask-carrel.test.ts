@@ -1,0 +1,295 @@
+import { chromium, type Browser, type Page } from 'playwright-core';
+import { createServer, type ViteDevServer } from 'vite-plus';
+import { afterAll, beforeAll, expect, test, vi, type TestContext } from 'vite-plus/test';
+import { BOOK, fakeCarrel } from './fake-chat';
+
+vi.setConfig({ testTimeout: 30_000 });
+
+let browser: Browser;
+let vite: ViteDevServer;
+
+const serve = async (target: string) => {
+  const server = await createServer({
+    server: { host: '127.0.0.1', port: 0, ws: false, proxy: { '/api': { target } } },
+  });
+  await server.listen();
+  const address = server.httpServer!.address();
+  if (!address || typeof address === 'string') throw new Error('The test server did not start');
+  return { server, url: `http://127.0.0.1:${address.port}` };
+};
+let url: string;
+let fake: Awaited<ReturnType<typeof fakeCarrel>>;
+
+beforeAll(async () => {
+  fake = await fakeCarrel();
+  ({ server: vite, url } = await serve(fake.url));
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || chromium.executablePath(),
+  });
+}, 30_000);
+afterAll(async () => {
+  await browser?.close();
+  await vite?.close();
+  fake?.stop();
+});
+
+async function open(
+  path: string,
+  onTestFinished: TestContext['onTestFinished'],
+  {
+    width = 1360,
+    ...how
+  }: { width?: number; role?: string; available?: boolean; on?: boolean } = {},
+) {
+  fake.chats.clear();
+  fake.sent = [];
+  fake.refuses = undefined;
+  fake.down = false;
+  fake.role = how.role ?? 'owner';
+  fake.agent = { available: how.available ?? true, on: how.on ?? true };
+  const context = await browser.newContext({ viewport: { width, height: 800 } });
+  onTestFinished(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(5_000);
+  await page.goto(url + path);
+  return page;
+}
+const button = (page: Page) => page.getByTestId('ask-button').filter({ visible: true });
+const box = (page: Page) => page.getByRole('textbox', { name: 'Message' });
+const messages = (page: Page) => page.getByTestId('ask-messages');
+const ask = async (page: Page, words = 'Where does it begin?') => {
+  await box(page).fill(words);
+  await box(page).press('Enter');
+  await expect.poll(() => fake.chat?.run?.open.size).toBe(1);
+};
+const answer = (page: Page, words: string) =>
+  messages(page).getByTestId('markdown').getByText(words, { exact: true });
+const reads = (page: Page, words: string) => answer(page, words).waitFor();
+const says = (page: Page, words: string) =>
+  messages(page).getByRole('status').getByText(words, { exact: true }).waitFor();
+const asked = () => fake.sent.filter((s) => s.path.endsWith('/runs/stream'));
+
+test('Settings turns it on and off, only for whoever runs a server that has it', async ({
+  onTestFinished,
+}) => {
+  const page = await open('/settings', onTestFinished, { on: false });
+  const ai = page.getByRole('region', { name: 'AI' });
+  await ai.getByText('LangSmith and Anthropic get what you ask').waitFor();
+  await ai.getByRole('radio', { name: 'Read only' }).click();
+  await expect.poll(() => fake.agent.on).toBe(true);
+  await expect
+    .poll(() => ai.getByRole('radio', { name: 'Read only' }).getAttribute('aria-checked'))
+    .toBe('true');
+  await ai.getByRole('radio', { name: 'Off' }).click();
+  await expect.poll(() => fake.agent.on).toBe(false);
+  for (const no of [{ role: 'member' }, { available: false, on: false }]) {
+    const other = await open('/settings', onTestFinished, no);
+    await other.getByRole('region', { name: 'App', exact: true }).waitFor();
+    expect(await other.getByRole('region', { name: 'AI' }).count()).toBe(0);
+  }
+});
+
+test('nothing of it shows or is loaded until it is on and opened', async ({ onTestFinished }) => {
+  const off = await open('/', onTestFinished, { on: false });
+  await off.getByTestId('library-search').waitFor();
+  expect(await off.getByTestId('ask-button').count()).toBe(0);
+  await off.goto(`${url}/ask`);
+  await off.getByText('Ask Carrel is off').waitFor();
+
+  const page = await open('/', onTestFinished);
+  const loaded: string[] = [];
+  page.on('request', (r) => void loaded.push(r.url()));
+  await button(page).waitFor();
+  expect(loaded.filter((u) => /langchain|AskCarrel/.test(u))).toEqual([]);
+  await button(page).click();
+  await box(page).waitFor();
+  expect(loaded.some((u) => u.includes('AskCarrel'))).toBe(true);
+  // From the keyboard: one can write at once, and closing leads back.
+  expect(await box(page).evaluate((el) => el === document.activeElement)).toBe(true);
+  await page.getByRole('button', { name: 'Close' }).click();
+  expect(await button(page).evaluate((el) => el === document.activeElement)).toBe(true);
+});
+
+test('an answer comes word by word, and says when it looks something up', async ({
+  onTestFinished,
+}) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page);
+  await says(page, 'Thinking…');
+  fake.lookUp();
+  await says(page, 'Looking in your library…');
+  fake.found();
+  fake.write('It begins ');
+  await reads(page, 'It begins');
+  fake.write('at **sea**.');
+  await messages(page).locator('strong', { hasText: 'sea' }).waitFor();
+  expect(await messages(page).innerText()).not.toMatch(/search_library|Found/);
+  // Nothing is sent while it answers.
+  await box(page).fill('And then?');
+  await box(page).press('Enter');
+  fake.end();
+  await page.getByRole('button', { name: 'Send' }).waitFor();
+  expect(asked()).toHaveLength(1);
+  // A screen reader hears the answer once, in one piece.
+  expect(await messages(page).getByRole('status').textContent()).toBe('Carrel: It begins at sea.');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect.poll(() => asked().length).toBe(2);
+  expect(asked()[1]!.body.input.messages[0].content).toBe('And then?');
+});
+
+test('Stop keeps the words, also for the agent', async ({ onTestFinished }) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page);
+  fake.write('It begins at');
+  await reads(page, 'It begins at');
+  await page.getByRole('button', { name: 'Stop' }).click();
+  await expect.poll(() => fake.sent.at(-1)?.path).toMatch(/\/stop$/);
+  expect(fake.sent.at(-1)!.body).toEqual({ text: 'It begins at' });
+  await page.getByRole('button', { name: 'Send' }).waitFor();
+  await page.waitForTimeout(300);
+  expect(await answer(page, 'It begins at').count()).toBe(1);
+  expect(await page.getByRole('alert').count()).toBe(0);
+});
+
+test('a reload and a lost connection go on by themselves', async ({ onTestFinished }) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page);
+  fake.write('One');
+  await reads(page, 'One');
+  await page.reload();
+  await reads(page, 'One');
+  fake.write(' two');
+  await reads(page, 'One two');
+  fake.down = true;
+  fake.cut();
+  await says(page, 'Waiting for connection…');
+  fake.down = false;
+  fake.write(' three');
+  await reads(page, 'One two three');
+  fake.end();
+  await page.getByRole('button', { name: 'Send' }).waitFor();
+  expect(await answer(page, 'One two three').count()).toBe(1);
+  expect(await messages(page).getByText('Where does it begin?').count()).toBe(1);
+  expect(asked()).toHaveLength(1);
+});
+
+test('what goes wrong is said in one line, and Try again asks once more', async ({
+  onTestFinished,
+}) => {
+  const page = await open('/', onTestFinished);
+  const alert = page.getByRole('alert');
+  const again = page.getByRole('button', { name: 'Try again' });
+  await button(page).click();
+  // Refused before it reached the agent.
+  fake.refuses = {
+    status: 409,
+    code: 'agent_off',
+    message: 'Turn on Ask Carrel in Settings first.',
+  };
+  await box(page).fill('Hello?');
+  await box(page).press('Enter');
+  await alert.getByText('Turn on Ask Carrel in Settings first.').waitFor();
+  fake.refuses = undefined;
+  await again.click();
+  await expect.poll(() => fake.chat?.run?.open.size).toBe(1);
+  // From the agent.
+  fake.fail('agent_limit', 'The spending limit is reached.');
+  await alert.getByText('The spending limit is reached.').waitFor();
+  // Nobody answers at all.
+  fake.down = true;
+  await again.click();
+  await alert.getByText('Can’t reach the server. Check your connection and try again.').waitFor();
+  fake.down = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(() => fake.chat.run!.open.size).toBe(1);
+  fake.write('Hello!');
+  fake.end();
+  await reads(page, 'Hello!');
+  expect(await alert.count()).toBe(0);
+  expect(await messages(page).getByText('Hello?').count()).toBe(1);
+  expect(fake.chat.messages.filter((m) => m.type === 'human')).toHaveLength(1);
+});
+
+test('nothing in an answer runs or loads, and a passage opens here', async ({ onTestFinished }) => {
+  const page = await open('/', onTestFinished);
+  const elsewhere: string[] = [];
+  page.on('request', (r) => {
+    if (!r.url().startsWith(url)) elsewhere.push(r.url());
+  });
+  await button(page).click();
+  await ask(page);
+  fake.write(
+    `<img src="https://evil.test/a.png" onerror="alert(1)"> ![x](https://evil.test/b.png)\n\n` +
+      `[bad](javascript:alert(1)) [away](https://away.test/?q=1)\n\n` +
+      `[Chapter 1](${url}/read/e1?href=c1.xhtml&q=It+was)`,
+  );
+  fake.end();
+  const passage = messages(page).getByRole('link', { name: 'Chapter 1' });
+  await passage.waitFor();
+  expect(await messages(page).locator('img, script, iframe').count()).toBe(0);
+  expect(await messages(page).getByRole('link', { name: 'bad' }).count()).toBe(0);
+  const away = messages(page).getByRole('link', { name: 'away' });
+  expect(await away.getAttribute('rel')).toContain('noreferrer');
+  await messages(page).getByTestId('markdown').getByText('(away.test)').waitFor();
+  expect(elsewhere).toEqual([]);
+  await passage.click();
+  await expect.poll(() => page.url()).toBe(`${url}/read/e1?href=c1.xhtml&q=It+was`);
+  await page.goBack();
+  await passage.waitFor();
+});
+
+test('chats are listed, opened, and deleted after a question', async ({ onTestFinished }) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page, 'First question');
+  fake.write('First answer');
+  fake.end();
+  await reads(page, 'First answer');
+  await page.getByRole('button', { name: 'New chat' }).click();
+  await answer(page, 'First answer').waitFor({ state: 'detached' });
+  await ask(page, 'Second question');
+  fake.write('Second answer');
+  fake.end();
+  await reads(page, 'Second answer');
+  await page.getByRole('button', { name: 'Chats' }).click();
+  await page.getByRole('button', { name: /^First question/ }).click();
+  await reads(page, 'First answer');
+
+  await page.getByRole('button', { name: 'Chats' }).click();
+  await page.getByRole('button', { name: 'Delete “First question”' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete this chat?' });
+  await dialog.getByText('“First question” is permanently deleted.').waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(fake.chats.size).toBe(2);
+  await page.getByRole('button', { name: 'Delete “First question”' }).click();
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  expect([...fake.chats.values()].map((c) => c.title)).toEqual(['Second question']);
+  // The one that was open is gone: the next is a new one.
+  await page.getByRole('button', { name: 'Chats' }).click();
+  await box(page).waitFor();
+  expect(await messages(page).innerText()).toBe('');
+});
+
+test('on a narrow window it is a page, and from a book it starts with the book', async ({
+  onTestFinished,
+}) => {
+  const page = await open(`/books/${BOOK}`, onTestFinished, { width: 390 });
+  await page.getByRole('button', { name: 'Ask about this book' }).click();
+  await expect.poll(() => page.url()).toBe(`${url}/ask`);
+  await page.getByRole('heading', { level: 1, name: 'Ask Carrel' }).waitFor();
+  expect(await box(page).inputValue()).toBe('About “A Made-up Voyage” by R. Example: ');
+  await box(page).press('End');
+  await box(page).pressSequentially('how does it end?');
+  await box(page).press('Enter');
+  await expect.poll(() => asked().length).toBe(1);
+  expect(asked()[0]!.body.input.messages[0].content).toBe(
+    'About “A Made-up Voyage” by R. Example: how does it end?',
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect.poll(() => page.url()).toBe(`${url}/books/${BOOK}`);
+});

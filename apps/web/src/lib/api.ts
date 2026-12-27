@@ -115,6 +115,8 @@ export const qk = {
   reports: ['reports'] as const,
   needs: ['needs-a-look'] as const,
   jobs: ['jobs'] as const,
+  ownAgent: ['agent'] as const,
+  chats: ['agent', 'chats'] as const,
   connections: ['connections'] as const,
   tokens: ['connections', 'tokens'] as const,
   tokenActivity: ['connections', 'activity'] as const,

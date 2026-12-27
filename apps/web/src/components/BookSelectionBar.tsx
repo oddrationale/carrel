@@ -100,7 +100,7 @@ function ActiveBar({
   return (
     <>
       <aside
-        className="fixed inset-x-4 z-30 mx-auto flex max-w-[780px] flex-wrap items-center gap-x-2 gap-y-1 rounded-[18px] border border-border bg-surface p-2 shadow-md"
+        className="fixed right-[calc(16px+var(--ask-w))] left-4 z-30 mx-auto flex max-w-[780px] flex-wrap items-center gap-x-2 gap-y-1 rounded-[18px] border border-border bg-surface p-2 shadow-md"
         style={{ bottom: 'var(--snack-bottom)' }}
         aria-label="Selected books"
         data-testid="selection-bar"

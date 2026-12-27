@@ -22,12 +22,12 @@ const PATIENCE_MS = 20_000;
 const UUID = '[0-9a-f-]{36}';
 
 function agentOf(app: AppCtx): AgentConfig {
-  if (!app.config.agent) throw notFound('Carrel AI isn’t set up on this server.');
+  if (!app.config.agent) throw notFound('Ask Carrel isn’t set up on this server.');
   return app.config.agent;
 }
 
 const unavailable = () =>
-  new HttpError(502, 'agent_unavailable', 'Carrel AI isn’t available. Try again later.');
+  new HttpError(502, 'agent_unavailable', 'Ask Carrel isn’t available. Try again later.');
 
 interface Request {
   method: string;
@@ -53,7 +53,7 @@ async function request(url: string, { method, headers, body, gone }: Request): P
       signal: gone ? AbortSignal.any([gone, patience.signal]) : patience.signal,
     });
   } catch (e) {
-    if (!gone?.aborted) log.warn('Carrel AI could not be reached', { what, error: errorKind(e) });
+    if (!gone?.aborted) log.warn('Ask Carrel could not be reached', { what, error: errorKind(e) });
     throw unavailable();
   } finally {
     clearTimeout(timer);
@@ -62,7 +62,7 @@ async function request(url: string, { method, headers, body, gone }: Request): P
   await res.body?.cancel();
   const chat = what.includes('/threads');
   if (chat && res.status === 404) throw notFound('Chat not found.');
-  log.warn('Carrel AI refused a request', { what, status: res.status });
+  log.warn('Ask Carrel refused a request', { what, status: res.status });
   // (409: somebody has a chat with this id. 422: the question isn't open any more.)
   if (chat && (res.status === 409 || res.status === 422))
     throw conflict('This chat has changed. Open it again.', 'chat_changed');
@@ -136,7 +136,11 @@ export async function setOwnAgent(ctx: PersonCtx, on: boolean): Promise<OwnAgent
     const token = newAccessToken();
     // Before LangSmith gets it: then whatever revokes it meanwhile is the last word, and nothing brings it back.
     if (on)
-      await createAccessToken(ctx, { name: 'Carrel AI', scope: 'read' }, { token, ownAgent: true });
+      await createAccessToken(
+        ctx,
+        { name: 'Ask Carrel', scope: 'read' },
+        { token, ownAgent: true },
+      );
     try {
       const secrets = await secretsOf(ctx);
       await secrets.forget();
@@ -219,7 +223,7 @@ export async function sendToChat(
   gone: AbortSignal,
 ): Promise<ChatStream> {
   agentOf(ctx);
-  if (!(await tokenRow(ctx))) throw conflict('Turn on Carrel AI in Settings first.', 'agent_off');
+  if (!(await tokenRow(ctx))) throw conflict('Turn on Ask Carrel in Settings first.', 'agent_off');
   const message = input?.messages[0];
   if (message) {
     const title = message.content.replace(/\s+/g, ' ').slice(0, 80);

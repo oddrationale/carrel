@@ -1,7 +1,8 @@
+import { lazy, Suspense } from 'react';
 import { LIBRARY_NAMES } from '@carrel/shared';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Layers, Settings as SettingsIcon } from 'lucide-react';
+import { Layers, Settings as SettingsIcon, X } from 'lucide-react';
 import { api, qk } from '../lib/api';
 import { LibraryGlyph, Wordmark } from './icons';
 import { HelpedNote } from './HelpedNote';
@@ -11,6 +12,9 @@ import { MiniPlayer } from '../audio/MiniPlayer';
 import { useAudio } from '../audio/engine';
 import { meQuery } from '../lib/places';
 import { readLeft, resume } from '../lib/where-left';
+import { setAsking, useAskBeside, useAsking, useOwnAgent } from '../lib/ask';
+
+const AskCarrel = lazy(() => import('./AskCarrel'));
 
 function useCounts() {
   const summary = useQuery({
@@ -135,19 +139,50 @@ function BottomNav() {
   );
 }
 
+/** The chat beside the page, on a wide window. */
+function AskPanel() {
+  const close = () => {
+    setAsking({ open: false });
+    // (The library has two: one shows, as the window is wide or not.)
+    const buttons = document.querySelectorAll<HTMLElement>('[data-testid="ask-button"]');
+    [...buttons].find((b) => b.checkVisibility())?.focus();
+  };
+  return (
+    <aside
+      className="sticky top-0 flex h-dvh w-[var(--ask-w)] flex-none flex-col border-l border-border bg-surface pt-[var(--safe-top)]"
+      aria-label="Ask Carrel"
+    >
+      <Suspense>
+        <AskCarrel
+          heading="h2"
+          after={
+            <button type="button" className="iconbtn" aria-label="Close" onClick={close}>
+              <X size={22} />
+            </button>
+          }
+        />
+      </Suspense>
+    </aside>
+  );
+}
+
 export function AppShell() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const a = useAudio();
   // Mini player: Library, Study, Settings, the deck and Sources. Not on the book page (it has its own row).
   const onBook = path.startsWith('/books/');
   const showMini = !!a.editionId && !onBook;
+  const beside = useAskBeside();
+  const { open } = useAsking();
+  const agent = useOwnAgent();
+  const asks = open && beside && !!agent?.on;
   const bottomPad = showMini
     ? 'pb-[calc(var(--nav-h)+100px)] lg:pb-[calc(112px+var(--safe-bottom))]'
     : 'pb-[calc(var(--nav-h)+24px)] lg:pb-[calc(40px+var(--safe-bottom))]';
   return (
     <div className="safe-x flex min-h-dvh">
       {/* On :root, so the snackbar (rendered outside the shell) sits above the nav bar and the mini player. */}
-      <style>{`:root{--nav-h:calc(64px + max(16px, var(--safe-bottom)));--mini-h:76px;--snack-bottom:${showMini ? 'calc(var(--mini-h) + var(--nav-h) + 16px)' : 'calc(var(--nav-h) + 16px)'}}@media (min-width:1024px){:root{--nav-h:0px;--mini-h:calc(84px + var(--safe-bottom))}}`}</style>
+      <style>{`:root{--ask-w:${asks ? 400 : 0}px;--nav-h:calc(64px + max(16px, var(--safe-bottom)));--mini-h:76px;--snack-bottom:${showMini ? 'calc(var(--mini-h) + var(--nav-h) + 16px)' : 'calc(var(--nav-h) + 16px)'}}@media (min-width:1024px){:root{--nav-h:0px;--mini-h:calc(84px + var(--safe-bottom))}}`}</style>
       <a
         href="#main"
         className="sr-only-focusable fixed top-2 left-2 z-[70] rounded-md bg-surface px-3 py-2 shadow"
@@ -166,6 +201,7 @@ export function AppShell() {
         </main>
         {showMini && <MiniPlayer />}
       </div>
+      {asks && <AskPanel />}
       <BottomNav />
     </div>
   );

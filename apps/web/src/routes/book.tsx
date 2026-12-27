@@ -55,13 +55,14 @@ import { BookFiles, useOpenFile } from '../components/BookFiles';
 import { BookPicker } from '../components/BookPicker';
 import { MergeDialog } from '../components/MergeDialog';
 import { SharingDialog } from '../components/SharingDialog';
+import { AskButton } from '../components/AskButton';
 import { MenuButton } from '../components/Menu';
 import { Dialog } from '../components/Dialog';
 import { useSnack } from '../components/Snackbar';
 import { EmptyState, PageLoading, ProgressBar, Spinner } from '../components/ui';
 import { PlayGlyph } from '../components/icons';
 import { audio, chapterInfo, useAudio } from '../audio/engine';
-import { left, pct, plural } from '../lib/format';
+import { authorLine, left, pct, plural } from '../lib/format';
 import { readerRoute } from '../router';
 import { SharedMark } from '../components/SharedMark';
 import { WhoSees } from '../components/WhoSees';
@@ -175,55 +176,60 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
         <button type="button" className="iconbtn" onClick={onBack} aria-label="Back">
           <ChevronLeft size={24} />
         </button>
-        <MenuButton label="More actions" icon={<Ellipsis size={24} />}>
-          {(close) => (
-            <>
-              <button role="menuitem" type="button" onClick={() => (close(), setDialog('shelf'))}>
-                <LibraryBig size={20} strokeWidth={1.75} /> Add to shelf
-              </button>
-              <button role="menuitem" type="button" onClick={() => (close(), setDialog('add'))}>
-                <Plus size={20} strokeWidth={1.75} /> Add file…
-              </button>
-              {mine && (
-                <>
-                  <button
-                    role="menuitem"
-                    type="button"
-                    disabled={sure !== 'now'}
-                    onClick={() => (close(), setDialog('share'))}
-                    data-testid="share-book"
-                  >
-                    <Users size={20} strokeWidth={1.75} />
-                    {book.shared ? 'Stop sharing…' : 'Share with everyone…'}
-                  </button>
-                  <button
-                    role="menuitem"
-                    type="button"
-                    onClick={() => (close(), setDialog('merge'))}
-                  >
-                    <FolderInput size={20} strokeWidth={1.75} /> Merge into another book…
-                  </button>
-                  <button
-                    role="menuitem"
-                    type="button"
-                    onClick={() => (close(), setDialog('edit'))}
-                  >
-                    <Pencil size={20} strokeWidth={1.75} /> Edit details
-                  </button>
-                  <div className="divider !my-1" />
-                  <button
-                    role="menuitem"
-                    type="button"
-                    className="danger"
-                    onClick={() => (close(), setDialog('delete'))}
-                  >
-                    <Trash2 size={20} strokeWidth={1.75} /> Move to trash
-                  </button>
-                </>
-              )}
-            </>
-          )}
-        </MenuButton>
+        <div className="flex items-center">
+          <AskButton
+            about={`About “${book.title}”${authorLine(book.authors) && ` by ${authorLine(book.authors)}`}: `}
+          />
+          <MenuButton label="More actions" icon={<Ellipsis size={24} />}>
+            {(close) => (
+              <>
+                <button role="menuitem" type="button" onClick={() => (close(), setDialog('shelf'))}>
+                  <LibraryBig size={20} strokeWidth={1.75} /> Add to shelf
+                </button>
+                <button role="menuitem" type="button" onClick={() => (close(), setDialog('add'))}>
+                  <Plus size={20} strokeWidth={1.75} /> Add file…
+                </button>
+                {mine && (
+                  <>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      disabled={sure !== 'now'}
+                      onClick={() => (close(), setDialog('share'))}
+                      data-testid="share-book"
+                    >
+                      <Users size={20} strokeWidth={1.75} />
+                      {book.shared ? 'Stop sharing…' : 'Share with everyone…'}
+                    </button>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => (close(), setDialog('merge'))}
+                    >
+                      <FolderInput size={20} strokeWidth={1.75} /> Merge into another book…
+                    </button>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => (close(), setDialog('edit'))}
+                    >
+                      <Pencil size={20} strokeWidth={1.75} /> Edit details
+                    </button>
+                    <div className="divider !my-1" />
+                    <button
+                      role="menuitem"
+                      type="button"
+                      className="danger"
+                      onClick={() => (close(), setDialog('delete'))}
+                    >
+                      <Trash2 size={20} strokeWidth={1.75} /> Move to trash
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </MenuButton>
+        </div>
       </div>
 
       <div className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-5 gap-y-6 md:grid-cols-[220px_minmax(0,1fr)] md:gap-x-12">

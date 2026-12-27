@@ -1,4 +1,4 @@
-/** Carrel AI: turning it on and off, whose chats are whose, and that no secret gets out. LangSmith is a fake one. */
+/** Ask Carrel: turning it on and off, whose chats are whose, and that no secret gets out. LangSmith is a fake one. */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
@@ -65,7 +65,7 @@ describe('turning it on and off', () => {
     expect((await call('PUT', '', { on: true })).json).toEqual({ available: true, on: true });
     const [token] = kept();
     expect(await checkAccessToken(ctx, token!)).toMatchObject({
-      tokenName: 'Carrel AI',
+      tokenName: 'Ask Carrel',
       scope: 'read',
       user: { id: owner.id },
     });
@@ -73,7 +73,7 @@ describe('turning it on and off', () => {
       headers: { authorization: `Bearer ${owner.session}` },
     });
     expect(((await listed.json()) as any).items).toContainEqual(
-      expect.objectContaining({ name: 'Carrel AI', scope: 'read' }),
+      expect.objectContaining({ name: 'Ask Carrel', scope: 'read' }),
     );
     expect(told).not.toContain(token);
   });
@@ -170,7 +170,7 @@ describe('turning it on and off', () => {
     const more = { ownAgent: true };
     const { token } = await createAccessToken(
       other.ctx,
-      { name: 'Carrel AI', scope: 'read' },
+      { name: 'Ask Carrel', scope: 'read' },
       more,
     );
     await removePerson(owner.ctx, other.id);
@@ -275,6 +275,22 @@ describe('a chat', () => {
       { name: 'end', data: { run_id }, id: undefined },
     ]);
     expect(res.text).toContain(':\n\n');
+  });
+
+  it('says in Carrel’s words that the limit is reached, or that something went wrong', async () => {
+    for (const [message, error] of [
+      [
+        '402 {"type":"error","error":{"message":"request blocked by gateway policies: A limit"}}',
+        'agent_limit',
+      ],
+      [`500 ${SECRET}`, 'agent_failed'],
+    ] as const) {
+      fake.fails = { error: 'APIError', message };
+      const last = events((await send(randomUUID())).text).at(-1)!;
+      expect(last).toMatchObject({ name: 'error', data: { error } });
+      expect(last.data.message).not.toMatch(/gateway|500/);
+    }
+    expect(told).not.toContain(SECRET);
   });
 
   it('never repeats a secret, in no answer and not in the log', async () => {

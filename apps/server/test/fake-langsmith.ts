@@ -36,6 +36,8 @@ export class FakeLangSmith {
   broken: { at: RegExp; status: number } | undefined;
   /** Keeps answers going until they are stopped */
   slow = false;
+  /** What answers end with instead */
+  fails: object | undefined;
   /** Secrets are only stored once this is done */
   waits: Promise<void> | undefined;
   private server = createServer((req, res) => void this.answer(req, res));
@@ -55,6 +57,7 @@ export class FakeLangSmith {
     this.broken = undefined;
     this.slow = false;
     this.waits = undefined;
+    this.fails = undefined;
   }
   config(): AgentConfig {
     const url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
@@ -177,6 +180,10 @@ export class FakeLangSmith {
     res.write(': heartbeat\n\n');
     res.write(`event: constructor\ndata: {"a":"${SECRET}"}\n\n`);
     res.write(`event: values\ndata: ${SECRET}\n\n`);
+    if (this.fails) {
+      event('error', this.fails);
+      return res.end();
+    }
     // In pieces, and in the middle of a letter
     const last = Buffer.from(
       `event: values\r\ndata: ${JSON.stringify({ messages: [...thread.messages, HELLO], __interrupt__: [{ ...QUESTION, config }], config })}\r\n\r\n`,

@@ -470,6 +470,12 @@ importers:
       '@fontsource-variable/literata':
         specifier: ^5.3.1
         version: 5.3.1
+      '@langchain/core':
+        specifier: ^1.5.4
+        version: 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/react':
+        specifier: ^2.1.1
+        version: 2.1.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@tanstack/react-query':
         specifier: ^5.108.9
         version: 5.108.9(@types/react@19.3.4)(react@19.3.0)
@@ -1773,6 +1779,12 @@ packages:
 
   '@langchain/protocol@0.0.21':
     resolution: {integrity: sha512-HJS8Cd5GJ437MIrCnbrPHx0FJcluyOk5HdZzD081ap4SBzfWpAj/6AtI7fqpNSMo6VZEoEdaN9fIts8R0XR1AQ==}
+
+  '@langchain/react@2.1.1':
+    resolution: {integrity: sha512-QJq4HUMw9WYlWr4wAj2zN0itNu/orFlB7wQU6zamF7zBZZpcgIv9T4xF/AuRBd817q1uyohUuLEnKcoz4FUoFA==}
+    peerDependencies:
+      '@langchain/core': ^1.1.48
+      react: ^18 || ^19
 
   '@modelcontextprotocol/client@2.6.0':
     resolution: {integrity: sha512-I7lOxh0EitQQ8NkzuA7uQ5iF2adnJerxi0TVoLm5ARl7SnlrzpxeO6oH5QjedITWgndGT/j1gJJeUDLbqPOY3A==}
@@ -6679,6 +6691,14 @@ snapshots:
       zod: 4.6.7
 
   '@langchain/protocol@0.0.21': {}
+
+  '@langchain/react@2.1.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+    dependencies:
+      '@langchain/core': 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/langgraph-sdk': 1.18.3(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      react: 19.3.0
+    transitivePeerDependencies:
+      - react-dom
 
   '@modelcontextprotocol/client@2.6.0':
     dependencies:

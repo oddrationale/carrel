@@ -1,5 +1,5 @@
 /**
- * Carrel AI, the chat with Carrel's own agent (services/own-agent.ts). For whoever runs the server, signed in: never with
+ * Ask Carrel, the chat with Carrel's own agent (services/own-agent.ts). For whoever runs the server, signed in: never with
  * an access token, so the agent can't talk to itself. Who asks comes from the session only.
  *
  * The chats have LangGraph's paths, so that the apps can use its client (`useStream`). But this isn't a way through to
@@ -26,7 +26,7 @@ import * as agent from '../services/own-agent.js';
 
 const refused = {
   ...errors,
-  409: json(ApiErrorBody, 'Carrel AI is off (`agent_off`), or the chat has changed'),
+  409: json(ApiErrorBody, 'Ask Carrel is off (`agent_off`), or the chat has changed'),
   502: json(ApiErrorBody, 'LangSmith can’t be reached or refuses (`agent_unavailable`)'),
 };
 const stream = {
@@ -53,7 +53,7 @@ export function ownAgentRoutes() {
   thin(r, OWNER, 'get /agent', {
     ...common,
     operationId: 'getOwnAgent',
-    summary: 'Get whether Carrel AI is set up and on',
+    summary: 'Get whether Ask Carrel is set up and on',
     'x-carrel': { ...reads, peopleOnly: 'A setting of the app.' },
     responses: { 200: json(OwnAgent), 401: errors[401] },
     run: (ctx) => agent.getOwnAgent(ctx),
@@ -62,14 +62,14 @@ export function ownAgentRoutes() {
   thin(r, OWNER, 'put /agent', {
     ...common,
     operationId: 'setOwnAgent',
-    summary: 'Turn Carrel AI on or off',
+    summary: 'Turn Ask Carrel on or off',
     'x-carrel': {
       effect: 'change',
       idempotent: true,
       peopleOnly: 'Gives an agent access to the library, or ends it.',
     },
     description:
-      'On makes a Read only access token named “Carrel AI” and gives it to LangSmith, where the agent runs. It isn’t ' +
+      'On makes a Read only access token named “Ask Carrel” and gives it to LangSmith, where the agent runs. It isn’t ' +
       'returned. Off revokes it. Turning it on again makes a new one.',
     request: bodyOf(SetOwnAgentRequest),
     responses: { 200: json(OwnAgent), ...refused },
@@ -79,7 +79,7 @@ export function ownAgentRoutes() {
   thin(r, OWNER, 'get /agent/threads', {
     ...common,
     operationId: 'listChats',
-    summary: 'List the chats with Carrel AI, the last used first',
+    summary: 'List the chats with Ask Carrel, the last used first',
     'x-carrel': reads,
     responses: { 200: json(ChatsResponse), ...refused },
     run: async (ctx) => ({ items: await agent.listChats(ctx) }),
@@ -111,7 +111,7 @@ export function ownAgentRoutes() {
       method: 'post',
       path: '/agent/threads/{id}/runs/stream',
       operationId: 'sendToChat',
-      summary: 'Send a message to Carrel AI, or answer its question',
+      summary: 'Send a message to Ask Carrel, or answer its question',
       'x-carrel': { effect: 'add', idempotent: false, peopleOnly: 'A person asks, and it costs.' },
       description:
         'The app makes the id of a new chat. The answer goes on when the app closes: see `joinChat`.',

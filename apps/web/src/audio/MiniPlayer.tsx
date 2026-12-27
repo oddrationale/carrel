@@ -19,7 +19,7 @@ export function MiniPlayer() {
   const sub =
     s.error ?? (s.reconnecting ? WAITING_FOR_CONNECTION : button.loading ? 'Loading…' : position);
   return (
-    <div className="fixed right-[var(--safe-right)] bottom-[var(--nav-h)] left-[var(--safe-left)] z-20 px-2 pb-2 lg:left-[calc(248px+var(--safe-left))] lg:px-10 lg:pb-[calc(16px+var(--safe-bottom))]">
+    <div className="fixed right-[calc(var(--ask-w)+var(--safe-right))] bottom-[var(--nav-h)] left-[var(--safe-left)] z-20 px-2 pb-2 lg:left-[calc(248px+var(--safe-left))] lg:px-10 lg:pb-[calc(16px+var(--safe-bottom))]">
       <div
         className="relative mx-auto flex h-[68px] max-w-[1120px] items-center gap-3 overflow-hidden rounded-[18px] border border-border bg-surface pr-1 pl-3 lg:h-[72px]"
         style={{ boxShadow: 'var(--shadow-sheet)' }}

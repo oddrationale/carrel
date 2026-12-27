@@ -17,6 +17,7 @@ import {
   Users,
   Flag,
   Inbox,
+  Sparkles,
 } from 'lucide-react';
 import {
   otherTimeZone,
@@ -27,6 +28,7 @@ import {
   type Theme,
 } from '@carrel/shared';
 import { ABOUT } from '../lib/about';
+import { setAsking, useOwnAgent } from '../lib/ask';
 import { api, errorMessage, qk } from '../lib/api';
 import { useRunsServer } from '../lib/me';
 import { applyTheme } from '../lib/theme';
@@ -107,6 +109,41 @@ function TimeZoneRow({ zone, onChange }: { zone: string; onChange: (zone: string
   );
 }
 
+/** Turning Ask Carrel on and off, for whoever runs a server that has its settings. */
+function AiSection() {
+  const qc = useQueryClient();
+  const say = useSnack();
+  const agent = useOwnAgent();
+  const set = useMutation({
+    mutationFn: api.setOwnAgent,
+    onError: (e) => say(errorMessage(e)),
+    // (When it fails, it can be off now.)
+    onSettled: () =>
+      Promise.all([qk.ownAgent, qk.tokens].map((queryKey) => qc.invalidateQueries({ queryKey }))),
+  });
+  if (!agent?.available) return null;
+  return (
+    <Section title="AI">
+      <Row
+        icon={<Sparkles size={22} strokeWidth={1.75} />}
+        title="Ask Carrel"
+        sub="Answers questions about your books. Each question costs money. LangSmith and Anthropic get what you ask and what it reads."
+      >
+        <Segmented<'off' | 'read'>
+          label="Ask Carrel"
+          className="w-full flex-none sm:w-[220px]"
+          value={(set.isPending ? set.variables : agent.on) ? 'read' : 'off'}
+          onChange={(v) => !set.isPending && set.mutate(v === 'read')}
+          options={[
+            { value: 'off', label: 'Off' },
+            { value: 'read', label: 'Read only' },
+          ]}
+        />
+      </Row>
+    </Section>
+  );
+}
+
 export function SettingsPage() {
   const [installing, setInstalling] = useState(false);
   const settings = useQuery({ queryKey: qk.settings, queryFn: api.settings });
@@ -153,6 +190,7 @@ export function SettingsPage() {
     onSettled: async () => {
       audio.close(false);
       signedOut();
+      setAsking({ open: false, chat: null });
       sender.forget();
       qc.clear();
       await navigate({ to: '/login', search: { redirect: undefined } });
@@ -308,6 +346,8 @@ export function SettingsPage() {
           <ChevronRight size={20} className="text-text-muted" />
         </Link>
       </Section>
+
+      <AiSection />
 
       <Section title="App">
         <Row icon={<Palette size={22} strokeWidth={1.75} />} title="Appearance">

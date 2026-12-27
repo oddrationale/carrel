@@ -240,7 +240,7 @@ describe('shelves', () => {
 
   test('say who sees them, and what deleting one means', () => {
     expect(shelfSharedLine(sea)).toBeUndefined();
-    expect(shelfSharedLine(ours)).toBe('Shared · Made by Pip');
+    expect(shelfSharedLine(ours)).toBe('Shared · Created by Pip');
     expect(deleteShelfText(sea)).toBe('The books stay in your library.');
     expect(deleteShelfText(ours)).toMatch(/^Everyone loses this shelf\./);
   });

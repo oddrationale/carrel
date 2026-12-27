@@ -147,7 +147,7 @@ export function PeoplePage() {
                   <p className="text-caption text-text-muted">
                     {new Date(p.keptUntil!) > new Date()
                       ? `Permanently deleted on ${day(p.keptUntil!)}`
-                      : 'Being permanently deleted'}
+                      : 'Pending permanent deletion'}
                   </p>
                 </div>
                 {new Date(p.keptUntil!) > new Date() && (
@@ -331,7 +331,7 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
           submit();
         }}
       >
-        <p className="text-body">They get their own library and can open shared books.</p>
+        <p className="text-body">They can open shared books.</p>
         <div className="field">
           <label htmlFor="invite-name">Name</label>
           <input
@@ -430,11 +430,9 @@ function RemoveDialog({ person, onClose }: { person: PersonOnServer | null; onCl
       }
     >
       <div className="flex flex-col gap-3 text-body">
-        <p>You can restore them until {until}.</p>{' '}
         <p>
-          {' '}
-          Then their account, private books, notes and cards are permanently deleted. Their shared
-          books become yours.{' '}
+          They lose access now. On {until}, their account and private books, notes and cards are
+          permanently deleted. Their shared books become yours.
         </p>
         {person?.onlyTheirs && (
           <p data-testid="only-theirs">{onlyTheirsLine(person.name, person.onlyTheirs)}</p>
@@ -466,7 +464,7 @@ function TakeBackDialog({
     <Dialog
       open={!!invitation}
       onClose={onClose}
-      title={`Delete invitation for ${invitation?.name ?? ''}?`}
+      title={`Permanently delete invitation for ${invitation?.name ?? ''}?`}
       footer={
         <>
           <span className="flex-1" />
@@ -539,7 +537,7 @@ function HelpDialog({ person: p, onClose }: { person: PersonOnServer; onClose: (
         </>
       ) : (
         <div className="flex flex-col gap-3 text-body">
-          <p>Anyone with this link can sign in as {p.name} once and set a new password.</p>
+          <p>Anyone with the link or code can sign in as {p.name} and reset their password.</p>
           {error && (
             <p className="text-caption text-danger" role="alert">
               {error}

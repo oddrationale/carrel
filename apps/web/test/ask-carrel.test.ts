@@ -74,7 +74,7 @@ test('Settings turns it on and off, only for whoever runs a server that has it',
 }) => {
   const page = await open('/settings', onTestFinished, { on: false });
   const ai = page.getByRole('region', { name: 'AI' });
-  await ai.getByText('LangSmith and Anthropic get what you ask').waitFor();
+  await ai.getByText('LangSmith and Anthropic receive your question').waitFor();
   await ai.getByRole('radio', { name: 'Read only' }).click();
   await expect.poll(() => fake.agent.on).toBe(true);
   await expect
@@ -325,7 +325,7 @@ test('chats are listed, opened, and deleted after a question', async ({ onTestFi
 
   await page.getByRole('button', { name: 'Chats' }).click();
   await page.getByRole('button', { name: 'Delete “First question”' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Delete “First question”?' });
+  const dialog = page.getByRole('dialog', { name: 'Permanently delete chat “First question”?' });
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   expect(fake.chats.size).toBe(2);
   await page.getByRole('button', { name: 'Delete “First question”' }).click();
@@ -359,8 +359,11 @@ test('on a narrow window it is a page, and from a book it starts with the book',
 });
 
 const WORDS = '“A Made-up Voyage” leaves your library.\nYou can restore it for 30 days.';
-const yes = (page: Page) => messages(page).getByRole('button', { name: 'Yes' });
-const no = (page: Page) => messages(page).getByRole('button', { name: 'No' });
+const yes = (page: Page) =>
+  messages(page).getByRole('button', {
+    name: /^(Delete|Move to trash|Restore|Share|Stop sharing|Move|Continue)$/,
+  });
+const no = (page: Page) => messages(page).getByRole('button', { name: 'Cancel' });
 
 test('Carrel’s question has Yes and No, also after a reload, and the answer goes on', async ({
   onTestFinished,

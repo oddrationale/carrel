@@ -46,7 +46,6 @@ export function DevicesPage() {
           ))}
           {items.length > 1 && (
             <div className="flex min-h-[72px] items-center gap-4 py-3 pr-3 pl-4">
-              <span className="flex-1" />
               <button
                 type="button"
                 className="btn btn-sm flex-none"
@@ -62,7 +61,7 @@ export function DevicesPage() {
 
       <section aria-labelledby="another-h">
         <h2 id="another-h" className="group-label">
-          Sign in another device
+          Sign in on another device
         </h2>
         <div className="card flex flex-col gap-3 px-4 py-4">
           <p className="text-body">
@@ -114,10 +113,12 @@ function Line({
 }) {
   return (
     <div className="flex min-h-[72px] flex-wrap items-center gap-x-4 gap-y-2 py-3 pr-3 pl-4">
-      <div className="min-w-0 flex-[1_1_240px]">
-        {title && <p className="text-body break-words">{title}</p>}
-        {text && <p className="text-caption text-text-muted">{text}</p>}
-      </div>
+      {(title || text) && (
+        <div className="min-w-0 flex-[1_1_240px]">
+          {title && <p className="text-body break-words">{title}</p>}
+          {text && <p className="text-caption text-text-muted">{text}</p>}
+        </div>
+      )}
       {button && (
         <button
           type="button"
@@ -158,7 +159,7 @@ function EmailSection({ settings: s }: { settings: SignInSettings }) {
             <Line
               title={s.email}
               text={s.emailConfirmed ? 'Confirmed' : 'Not confirmed'}
-              button="Send test email"
+              button={s.emailConfirmed ? 'Send test email' : 'Confirm email'}
               onClick={() => setSending('test')}
               testid="test-email"
             />
@@ -173,6 +174,7 @@ function EmailSection({ settings: s }: { settings: SignInSettings }) {
       {s.canSend && (sending || pending) && (
         <EmailDialog
           own={s.email}
+          confirmed={s.emailConfirmed}
           change={pending ? pending.email !== s.email.toLowerCase() : sending === 'change'}
           pending={pending}
           onPending={setPending}
@@ -188,12 +190,14 @@ function EmailSection({ settings: s }: { settings: SignInSettings }) {
 
 function EmailDialog({
   own,
+  confirmed,
   change,
   pending,
   onPending,
   onClose,
 }: {
   own: string;
+  confirmed: boolean;
   change: boolean;
   pending: ReturnType<typeof usePendingEmail>[0];
   onPending: ReturnType<typeof usePendingEmail>[1];
@@ -243,7 +247,15 @@ function EmailDialog({
     <Dialog
       open
       onClose={onClose}
-      title={pending ? 'Check your email' : change ? 'Change address' : 'Send test email'}
+      title={
+        pending
+          ? 'Check your email'
+          : change
+            ? 'Change address'
+            : confirmed
+              ? 'Send test email'
+              : 'Confirm email'
+      }
       footer={
         <>
           <span className="flex-1" />
@@ -574,7 +586,7 @@ function PasswordDialog({ onClose }: { onClose: () => void }) {
           value={next}
           onChange={setNext}
           error={err.next}
-          hint="At least 10 characters."
+          hint="At least 10 characters. Signs out other devices."
         />
         <AgentsToo value={agentsToo} onChange={setAgentsToo} />
       </form>

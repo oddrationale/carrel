@@ -94,11 +94,6 @@ export function BackupsPage() {
               <p className="text-body">
                 {data?.offsite ? 'Uploaded to your storage bucket' : 'Only on this server'}
               </p>
-              {!data?.offsite && (
-                <p className="text-caption text-text-muted">
-                  Download them, or set up a storage bucket.
-                </p>
-              )}
             </div>
           </div>
         </div>

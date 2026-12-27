@@ -55,7 +55,7 @@ export default function PeopleScreen() {
     const until = day(new Date(Date.now() + 30 * 86_400_000).toISOString());
     Alert.alert(
       `Remove ${p.name}?`,
-      `You can restore them until ${until}.\n\nThen their account, private books, notes and cards are permanently deleted. Their shared books become yours.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
+      `They lose access now. On ${until}, their account and private books, notes and cards are permanently deleted. Their shared books become yours.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -67,7 +67,7 @@ export default function PeopleScreen() {
     );
   };
   const takeBack = (i: Invitation) =>
-    Alert.alert(`Delete invitation for ${i.name}?`, undefined, [
+    Alert.alert(`Permanently delete invitation for ${i.name}?`, undefined, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -165,7 +165,7 @@ export default function PeopleScreen() {
                   caption={
                     kept
                       ? `Permanently deleted on ${day(p.keptUntil!)}`
-                      : 'Being permanently deleted'
+                      : 'Pending permanent deletion'
                   }
                   leading={<Icon name="person" size={22} color={colors['text-muted']} />}
                   trailing={
@@ -331,7 +331,7 @@ function InviteSheet({
         keyboardShouldPersistTaps="handled"
         contentContainerClassName="gap-4"
       >
-        <Text className="px-6">They get their own library and can open shared books.</Text>
+        <Text className="px-6">They can open shared books.</Text>
         <View className="px-6">
           <TextField
             label="Name"
@@ -441,7 +441,9 @@ function HelpSheet({ person: p, onClose }: { person: PersonOnServer; onClose: ()
         </View>
       ) : (
         <View className="gap-3 px-6">
-          <Text>Anyone with this link can sign in as {p.name} once and set a new password.</Text>
+          <Text>
+            Anyone with the link or code can sign in as {p.name} and reset their password.
+          </Text>
           {error ? (
             <Text variant="caption" tone="danger" accessibilityLiveRegion="polite">
               {error}

@@ -47,6 +47,7 @@ export interface ChatQuestion {
   id: string;
   key: string;
   words: string;
+  /** What the button for yes says */ action: string;
   deletes: boolean;
 }
 function questionOf({ id, value }: { id?: string; value?: unknown }): ChatQuestion[] {
@@ -58,12 +59,26 @@ function questionOf({ id, value }: { id?: string; value?: unknown }): ChatQuesti
   } = (value ?? {}) as {
     type?: string;
     tool?: string;
-    arguments?: { restore?: boolean };
+    arguments?: { restore?: boolean; shared?: boolean };
     requests?: Record<string, { message: string }>;
   };
   const [first] = type === 'mcp_elicitation' ? Object.entries(requests ?? {}) : [];
-  const deletes = tool === 'delete_for_good' || (tool === 'move_to_trash' && !args?.restore);
-  return id && first ? [{ id, key: first[0], words: first[1].message, deletes }] : [];
+  const action =
+    tool === 'delete_for_good'
+      ? 'Delete'
+      : tool === 'move_to_trash'
+        ? args?.restore
+          ? 'Restore'
+          : 'Move to trash'
+        : tool === 'set_sharing'
+          ? args?.shared === false
+            ? 'Stop sharing'
+            : 'Share'
+          : tool === 'move_files'
+            ? 'Move'
+            : 'Continue';
+  const deletes = action === 'Delete' || action === 'Move to trash';
+  return id && first ? [{ id, key: first[0], words: first[1].message, action, deletes }] : [];
 }
 /** LangSmith has no access to the library for this person. */
 const cantOpen = ({ value }: { value?: unknown }) =>

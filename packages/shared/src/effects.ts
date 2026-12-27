@@ -385,9 +385,10 @@ function editionWords(e: DeleteEditionEffects): Draft {
   ].filter(Boolean);
   const who = e.seenBy === 'sharer' ? `“${e.sharer}”` : 'Everyone else';
   return {
-    title: `Delete this ${edition.kind}?`,
+    title: `Permanently delete this ${edition.kind}?`,
     paragraphs: [
-      `${name} is permanently deleted from ${bookName(e.book)}${goes.length ? `, with ${goes.join('; ')}` : ''}.`,
+      `${name} in ${bookName(e.book)}.`,
+      goes.length > 0 && `Also deleted: ${goes.join('; ')}.`,
       !!move &&
         `Your ${plural(move.count, 'highlight')} in it ${move.count === 1 ? 'moves' : 'move'} to “${move.to.title}” (${move.to.label}).`,
       e.seenBy !== 'you' && `${who} loses it, with their place and read-alongs.`,
@@ -404,9 +405,9 @@ function replacedWords({ book, edition, files }: DeleteReplacedAudioEffects): Dr
   const size = fileSize(files.reduce((n, f) => n + f.sizeBytes, 0));
   const what = `${files.length} older audio ${one ? 'file' : 'files'} of “${edition.title}” in ${bookName(book)} (${size})`;
   return {
-    title: 'Delete the older audio?',
+    title: 'Permanently delete the older audio?',
     paragraphs: files.length
-      ? [`${what} ${one ? 'is' : 'are'} permanently deleted:`, ...files.map((f) => `“${f.name}”`)]
+      ? [`${what}:`, ...files.map((f) => `“${f.name}”`)]
       : [`“${edition.title}” has no older audio.`],
     done: files.length ? `Deleted ${what}` : `“${edition.title}” has no older audio`,
   };
@@ -720,7 +721,7 @@ function booksWords(books: OfBooks[]): Draft {
   return {
     title: `Permanently delete ${named(all)}?`,
     paragraphs: [
-      `${named(all)} and ${its} files, places, notes and cards are deleted. This can’t be undone.`,
+      `${named(all)} and ${its} files, places, notes and cards are permanently deleted.`,
       ...list(all, 'you shared it'),
       shared.length > 0 && `You shared ${share}. ${OTHERS_KEEP}`,
       'Original files in watched folders stay.',

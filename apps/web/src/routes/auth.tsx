@@ -284,8 +284,8 @@ function CheckEmail({
       title="Check your email"
       sub={
         <>
-          If <span className="break-words text-text">{pending.email}</span> has an account, we sent
-          a code to it.
+          If there’s an account for <span className="break-words text-text">{pending.email}</span>,
+          we sent a code.
         </>
       }
     >
@@ -391,7 +391,11 @@ export function CodePage() {
   return (
     <AuthFrame
       title={fromLink ? 'Sign in to Carrel' : 'Use a one-time code'}
-      sub={fromLink ? undefined : 'Get one on a device where you’re signed in, or from your admin.'}
+      sub={
+        fromLink
+          ? undefined
+          : 'On a signed-in device, open Settings → Devices and password. Or ask your admin.'
+      }
     >
       <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
         <div className="field">

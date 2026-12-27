@@ -54,7 +54,7 @@ export function formatTokens(tokens: AccessToken[]): string {
     .map((t) => {
       const used = t.lastUsedAt
         ? `last used ${t.lastUsedAt.slice(0, 16).replace('T', ' ')}${t.lastClient ? ` by ${t.lastClient}` : ''}`
-        : 'not used yet';
+        : 'never used';
       return `${shortId(t.id)}  ${t.name}  ${t.scope === 'write' ? 'full access' : 'read only'}, ${used}`;
     })
     .join('\n');

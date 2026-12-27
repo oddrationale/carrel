@@ -205,8 +205,9 @@ describe('the trash', () => {
       what: 'books',
       book_ids: [library.trashed],
     });
-    expect(words).toContain(`${LOST} and its files, places, notes and cards are deleted`);
-    expect(words).toContain('This can’t be undone.');
+    expect(words).toContain(
+      `${LOST} and its files, places, notes and cards are permanently deleted`,
+    );
 
     // A book in the library is never deleted like this, nor anything else along with it.
     const before = await rows();
@@ -247,7 +248,7 @@ describe('editions', () => {
     expect(words).toContain(
       `your place; its read-along with “${MARK} Nights by ear”; your study material for its chapters: “The first chapter” (Summary)`,
     );
-    expect(words).toContain('is permanently deleted');
+    expect(words).toContain('Permanently delete this ebook?');
     expect(words).not.toContain('Everyone else');
 
     const said = await agreed('delete_for_good', { what: 'edition', edition_id: library.ebook });

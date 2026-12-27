@@ -78,7 +78,7 @@ export default function ShelvesScreen() {
               title={item.name}
               caption={[
                 plural(item.bookCount, 'book'),
-                item.madeBy && `Made by ${item.madeBy.name}`,
+                item.madeBy && `Created by ${item.madeBy.name}`,
               ]
                 .filter(Boolean)
                 .join(' · ')}

@@ -1163,7 +1163,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
       <Dialog
         open={confirm && !!shelf}
         onClose={() => setConfirm(false)}
-        title={`Delete “${name ?? ''}”?`}
+        title={`Permanently delete shelf “${name ?? ''}”?`}
         footer={
           <>
             <span className="flex-1" />
@@ -1339,7 +1339,7 @@ function ShelvesView({ whose }: { whose?: ShelfLibrary }) {
                     <span className="truncate">{s.name}</span>
                     {s.madeBy && (
                       <span className="truncate text-caption text-text-muted">
-                        Made by {s.madeBy.name}
+                        Created by {s.madeBy.name}
                       </span>
                     )}
                   </span>

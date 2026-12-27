@@ -21,6 +21,7 @@ import {
   useMe,
   useQueryKey,
   useTokenActivity,
+  useUpdateServer,
 } from '@/api/queries';
 import { Button } from '@/components/Button';
 import { Code } from '@/components/Code';
@@ -46,6 +47,7 @@ function usedLine(t: AccessToken): string {
 /** Settings → Connections: the MCP address, signed-in apps, access tokens, and what agents changed. */
 export default function ConnectionsScreen() {
   const insets = useSafeAreaInsets();
+  const updateServer = useUpdateServer();
   const { colors } = useTheme();
   const { client } = useSession();
   const snack = useSnackbar();
@@ -97,23 +99,19 @@ export default function ConnectionsScreen() {
   };
   const revoke = (t: AccessToken) => {
     const app = t.kind === 'app';
-    Alert.alert(
-      app ? `Disconnect ${t.name}?` : `Revoke “${t.name}”?`,
-      app ? undefined : 'Agents that use it lose access.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: app ? 'Disconnect' : 'Revoke',
-          style: 'destructive',
-          onPress: () =>
-            void client
-              .revokeAccessToken(t.id)
-              .then(refresh)
-              .then(() => snack.show(app ? `Disconnected ${t.name}.` : `Revoked “${t.name}”.`))
-              .catch(failed),
-        },
-      ],
-    );
+    Alert.alert(app ? `Disconnect ${t.name}?` : `Revoke token “${t.name}”?`, undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: app ? 'Disconnect' : 'Revoke',
+        style: 'destructive',
+        onPress: () =>
+          void client
+            .revokeAccessToken(t.id)
+            .then(refresh)
+            .then(() => snack.show(app ? `Disconnected ${t.name}.` : `Revoked “${t.name}”.`))
+            .catch(failed),
+      },
+    ]);
   };
   const loadError = info.error ?? tokens.error;
   const signIn = !!info.data?.signIn;
@@ -126,7 +124,7 @@ export default function ConnectionsScreen() {
           <View className="gap-3 px-4 pt-6">
             <Text tone="danger">
               {'status' in loadError && loadError.status === 404
-                ? 'Update your Carrel server.'
+                ? `${updateServer}.`
                 : loadError.message}
             </Text>
           </View>
@@ -159,9 +157,7 @@ export default function ConnectionsScreen() {
             ))}
 
             <GroupLabel>Access tokens</GroupLabel>
-            <Text variant="caption" muted className="px-4 pb-1">
-              For scripts and agents that can’t sign in.
-            </Text>
+
             {items.map((t) => (
               <ListRow
                 key={t.id}

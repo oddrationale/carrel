@@ -14,15 +14,11 @@ export async function askToNotify() {
     // It can't be remembered. Better not to ask than to ask each time.
     return;
   }
-  Alert.alert(
-    'Show downloads as a notification?',
-    'You can see progress and cancel while Carrel is closed.',
-    [
-      { text: 'Not now', style: 'cancel' },
-      {
-        text: 'Continue',
-        onPress: () => void PermissionsAndroid.request(PERMISSION).catch(() => {}),
-      },
-    ],
-  );
+  Alert.alert('Show download notifications?', undefined, [
+    { text: 'Not now', style: 'cancel' },
+    {
+      text: 'Continue',
+      onPress: () => void PermissionsAndroid.request(PERMISSION).catch(() => {}),
+    },
+  ]);
 }

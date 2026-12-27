@@ -21,6 +21,7 @@ import {
   type BookDetail,
   type DerivedItemDetail,
   dayAndYear,
+  deleteItemTitle,
 } from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { useHowSure } from '../lib/how-sure';
@@ -232,7 +233,7 @@ function NotesView({
       <Dialog
         open={confirm}
         onClose={() => setConfirm(false)}
-        title={`Delete “${item.title}”?`}
+        title={deleteItemTitle(item)}
         footer={
           <>
             <span className="flex-1" />
@@ -255,12 +256,7 @@ function NotesView({
           </>
         }
       >
-        <p className="text-body">
-          {item.versions > 1
-            ? `All ${item.versions} versions are permanently deleted.`
-            : 'It is permanently deleted.'}{' '}
-          {readByOthers && 'Others lose it too.'}
-        </p>
+        {readByOthers && <p className="text-body">Others lose it too.</p>}
       </Dialog>
     </article>
   );

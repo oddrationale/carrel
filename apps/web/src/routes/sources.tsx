@@ -449,7 +449,7 @@ function AddSourceDialog({
         <input
           id="src-label"
           className="input"
-          placeholder={segs.length ? segs[segs.length - 1] : 'Sources'}
+          placeholder={segs.length ? segs[segs.length - 1] : 'Sources folder'}
           value={label}
           onChange={(e) => setLabel(e.target.value)}
         />

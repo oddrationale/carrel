@@ -30,7 +30,9 @@ export function DeviceCode() {
           <div className="w-full" data-testid="device-code">
             <CodeBox code={made.code} label="the code" />
           </div>
-          <p className="text-caption text-text-muted">Works once, for 15 minutes.</p>
+          <p className="text-caption text-text-muted">
+            Expires in 15 minutes. Don’t share this code.
+          </p>
         </>
       )}
       {make.isError && (

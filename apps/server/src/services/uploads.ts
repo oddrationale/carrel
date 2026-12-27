@@ -192,7 +192,7 @@ function memberLimits(ctx: PersonCtx, dir: string) {
         throw new HttpError(
           413,
           'too_much_waiting',
-          'Too many files aren’t added yet. Add some, or try again tomorrow.',
+          'Too many pending uploads. Try again tomorrow.',
         );
       await disk.take(bytes);
     },

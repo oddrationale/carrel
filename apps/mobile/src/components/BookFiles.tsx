@@ -113,7 +113,7 @@ export function BookFiles({
   const remove = (e: Edition, older?: ReturnType<typeof olderAudio>) => {
     close();
     void removeFile(e.id, {
-      title: older?.title ?? `Delete this ${e.kind}?`,
+      title: older?.title ?? `Permanently delete this ${e.kind}?`,
       done: older?.done ?? `Deleted ${nameOf(e)}.`,
       older: !!older,
     });

@@ -97,7 +97,7 @@ export function BookPage() {
           </Link>
         }
       >
-        {nf ? 'It may be deleted or no longer shared.' : errorMessage(book.error)}
+        {nf ? null : errorMessage(book.error)}
       </EmptyState>
     );
   }

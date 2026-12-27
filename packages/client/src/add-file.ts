@@ -117,7 +117,7 @@ export function createFileAdder<F extends { name: string; size: number }>(
       notShared === 'refused'
         ? 'Added, but not shared.'
         : notShared
-          ? 'Added, but it may not be shared.'
+          ? 'Added. Check who can see it on the book page.'
           : !theirs && !book.shared
             ? 'Added.'
             : share

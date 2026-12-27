@@ -161,6 +161,7 @@ export default function DevicesScreen() {
       {settings && emailing ? (
         <EmailSheet
           own={settings.email}
+          confirmed={settings.emailConfirmed}
           change={emailing === 'change'}
           onClose={() => {
             setEmailing(null);
@@ -222,7 +223,7 @@ function AnotherDevice({ host }: { host: string }) {
   };
   return (
     <>
-      <GroupLabel>Sign in another device</GroupLabel>
+      <GroupLabel>Sign in on another device</GroupLabel>
       <View className="gap-3 px-4 pb-4">
         <Text variant="caption" muted>
           On the other device, open {host}, choose “Use a one-time code” and enter it.
@@ -231,7 +232,7 @@ function AnotherDevice({ host }: { host: string }) {
           <>
             <Code label="the code">{code}</Code>
             <Text variant="caption" muted>
-              Works once, for 15 minutes.
+              Expires in 15 minutes. Don’t share this code.
             </Text>
           </>
         ) : null}
@@ -270,7 +271,11 @@ function EmailGroup({
         <>
           <Text className="px-4 pb-1">{s.email}</Text>
           <Note text={s.emailConfirmed ? 'Confirmed' : 'Not confirmed'}>
-            <Button label="Send test email" size="sm" onPress={() => onSend('test')} />
+            <Button
+              label={s.emailConfirmed ? 'Send test email' : 'Confirm email'}
+              size="sm"
+              onPress={() => onSend('test')}
+            />
             <Button label="Change address" size="sm" onPress={() => onSend('change')} />
           </Note>
         </>
@@ -336,11 +341,13 @@ function SignOutSheet({
 /** Sends a code to one's own address as a test, or to a new one, and takes it. */
 function EmailSheet({
   own,
+  confirmed,
   change,
   onClose,
   onConfirmed,
 }: {
   own: string;
+  confirmed: boolean;
   change: boolean;
   onClose: () => void;
   onConfirmed: (done: string) => void;
@@ -377,7 +384,15 @@ function EmailSheet({
     <Sheet
       visible
       onClose={onClose}
-      title={sent ? 'Check your email' : change ? 'Change address' : 'Send test email'}
+      title={
+        sent
+          ? 'Check your email'
+          : change
+            ? 'Change address'
+            : confirmed
+              ? 'Send test email'
+              : 'Confirm email'
+      }
       closeButton={false}
       footer={
         <>

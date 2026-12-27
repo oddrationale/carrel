@@ -15,7 +15,8 @@ import { useSnackbar } from '@/ui/Snackbar';
 function daysLeft(iso: string | undefined): string {
   if (!iso) return '';
   const days = Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
-  return days <= 1 ? 'Permanently deleted in 1 day' : `Permanently deleted in ${days} days`;
+  if (days <= 0) return 'Pending permanent deletion';
+  return days === 1 ? 'Permanently deleted in 1 day' : `Permanently deleted in ${days} days`;
 }
 
 export default function TrashScreen() {
@@ -37,36 +38,43 @@ export default function TrashScreen() {
   };
 
   const open = (b: TrashItem) =>
-    Alert.alert(b.title, undefined, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete permanently',
-        style: 'destructive',
-        onPress: () =>
-          Alert.alert(
-            `Permanently delete “${b.title}”?`,
-            `Its files, places, notes and cards are deleted too.${b.shared ? `\n\n${OTHERS_KEEP}` : ''}`,
-            [
-              { text: 'Cancel', style: 'cancel' },
-              {
-                text: 'Delete',
-                style: 'destructive',
-                onPress: () =>
-                  void act(() => client.deleteFromTrash(b.id), `Permanently deleted “${b.title}”.`),
-              },
-            ],
-          ),
-      },
-      {
-        text: 'Restore',
-        onPress: () => void act(() => client.restoreBook(b.id), `Restored “${b.title}”.`),
-      },
-    ]);
+    Alert.alert(
+      b.title,
+      b.shared ? 'If you restore it, everyone on this server can open it again.' : undefined,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete permanently',
+          style: 'destructive',
+          onPress: () =>
+            Alert.alert(
+              `Permanently delete “${b.title}”?`,
+              `Its files, places, notes and cards are deleted too.${b.shared ? `\n\n${OTHERS_KEEP}` : ''}`,
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Delete',
+                  style: 'destructive',
+                  onPress: () =>
+                    void act(
+                      () => client.deleteFromTrash(b.id),
+                      `Permanently deleted “${b.title}”.`,
+                    ),
+                },
+              ],
+            ),
+        },
+        {
+          text: 'Restore',
+          onPress: () => void act(() => client.restoreBook(b.id), `Restored “${b.title}”.`),
+        },
+      ],
+    );
 
   const emptyAll = () =>
     Alert.alert(
-      'Empty trash?',
-      `${plural(items.length, 'book')} and their files, places, notes and cards are permanently deleted.${items.some((b) => b.shared) ? `\n\n${OTHERS_KEEP}` : ''}`,
+      `Permanently delete ${plural(items.length, 'book')}?`,
+      `${items.length === 1 ? 'Its' : 'Their'} files, places, notes and cards are deleted too.${items.some((b) => b.shared) ? `\n\n${OTHERS_KEEP}` : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -90,7 +98,7 @@ export default function TrashScreen() {
           renderItem={({ item }) => (
             <BookRow
               book={item}
-              caption={[authorLine(item.authors), daysLeft(item.deleteAfter)]
+              caption={[daysLeft(item.deleteAfter), authorLine(item.authors)]
                 .filter(Boolean)
                 .join(' · ')}
               onPress={() => open(item)}

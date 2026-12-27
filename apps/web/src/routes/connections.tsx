@@ -32,7 +32,7 @@ export function connectionsLine(tokens: AccessToken[] | undefined): string {
     .filter((t): t is string => !!t)
     .sort()
     .at(-1);
-  return `${plural(tokens.length, 'connection')} · ${last ? `used ${ago(last)}` : 'not used yet'}`;
+  return `${plural(tokens.length, 'connection')} · ${last ? `used ${ago(last)}` : 'never used'}`;
 }
 
 /** Settings → Connections: the MCP address, signed-in apps, access tokens, and what agents changed. */
@@ -92,10 +92,7 @@ export function ConnectionsPage() {
           {items.map((t) => (
             <ConnectionRow key={t.id} item={t} onRevoke={() => setRevoking(t)} />
           ))}
-          <div className="flex min-h-[72px] items-center gap-4 py-3 pr-3 pl-4">
-            <p className="min-w-0 flex-1 text-caption text-text-muted">
-              For scripts and agents that can’t sign in.
-            </p>
+          <div className="py-3 pl-4">
             <button
               type="button"
               className="btn btn-sm flex-none"
@@ -158,7 +155,7 @@ function ConnectionRow({ item: t, onRevoke }: { item: AccessToken; onRevoke: () 
 }
 
 function usedLine(t: AccessToken): string {
-  if (!t.lastUsedAt) return 'not used yet';
+  if (!t.lastUsedAt) return 'never used';
   const by = t.kind !== 'app' && t.lastClient ? ` by ${t.lastClient}` : '';
   return `used ${ago(t.lastUsedAt)}${by}`;
 }
@@ -359,7 +356,7 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
     <Dialog
       open={!!token}
       onClose={onClose}
-      title={app ? `Disconnect ${token.name}?` : `Revoke “${token?.name ?? ''}”?`}
+      title={app ? `Disconnect ${token.name}?` : `Revoke token “${token?.name ?? ''}”?`}
       footer={
         <>
           <span className="flex-1" />
@@ -377,8 +374,6 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
           </button>
         </>
       }
-    >
-      {!app && <p className="text-body">Agents that use it lose access.</p>}
-    </Dialog>
+    ></Dialog>
   );
 }

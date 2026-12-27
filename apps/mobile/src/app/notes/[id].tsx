@@ -1,4 +1,5 @@
 import {
+  deleteItemTitle,
   derivedKindLabel,
   derivedSeenBy,
   derivedSharing,
@@ -23,6 +24,7 @@ import { Text } from '@/components/Text';
 import { WhoSees } from '@/components/WhoSees';
 import { useWhoSees } from '@/components/WhoSeesSheet';
 import { dayAndYear } from '@/lib/format';
+
 import { useHowSure } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
@@ -60,12 +62,10 @@ export default function NotesScreen() {
     setMenuOpen(false);
     if (!d) return;
     Alert.alert(
-      `Delete “${d.title}”?`,
-      `${d.versions > 1 ? `All ${d.versions} versions are permanently deleted.` : 'It is permanently deleted.'}${
-        !sure || (d.shared && (book.data?.shared || book.data?.sharedBy))
-          ? ' Others lose it too.'
-          : ''
-      }`,
+      deleteItemTitle(d),
+      !sure || (d.shared && (book.data?.shared || book.data?.sharedBy))
+        ? 'Others lose it too.'
+        : undefined,
       [
         { text: 'Cancel', style: 'cancel' },
         {

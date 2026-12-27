@@ -148,7 +148,7 @@ function highlightEdit(existing: Row, req: PutHighlightRequest, at: Date) {
   const sync = existing.highlight_sync!;
   if (sync.changes.includes(req.changeId)) return;
   if (req.baseVersion === null || req.baseVersion > sync.version)
-    throw conflict('Get the latest highlight before changing it.', 'highlight_version');
+    throw conflict('This highlight changed. Open it again.', 'highlight_version');
 
   let note = existing.note;
   if (req.note !== undefined && req.note !== note) {

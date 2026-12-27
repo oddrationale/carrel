@@ -233,19 +233,18 @@ export default function StudyScreen() {
               />
             </View>
           </View>
-        ) : (
+        ) : items.length ? (
           <View className="gap-1 rounded-lg bg-tonal p-5">
+            {' '}
             <Text variant="title">No cards due</Text>
             {s.soon ? (
               <Text variant="caption" muted>
-                {' '}
-                {`${plural(s.soon.count, `${s.soon.bookTitle} card`)} in ${s.soon.inLabel}`}{' '}
+                {`${plural(s.soon.count, 'card')} due in ${s.soon.inLabel} · ${s.soon.bookTitle}`}
               </Text>
-            ) : null}
+            ) : null}{' '}
           </View>
-        )}
-      </View>
-
+        ) : null}{' '}
+      </View>{' '}
       {items.length ? (
         <>
           <GroupLabel>{`Your decks · ${plural(totalCards, 'card')}`}</GroupLabel>
@@ -256,10 +255,9 @@ export default function StudyScreen() {
       ) : decks.isSuccess ? (
         <View className="gap-1 px-4 pt-6">
           <Text variant="heading">No flashcards yet</Text>
-          <Text muted>To add one, open a book and tap Flashcards.</Text>
+          <Text muted>Open a book and tap Flashcards.</Text>
         </View>
       ) : null}
-
       {stats.data ? (
         <>
           <GroupLabel>Your study</GroupLabel>

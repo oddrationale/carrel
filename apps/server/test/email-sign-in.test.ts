@@ -493,7 +493,7 @@ describe('asking again and again', () => {
     expect(await many(20, stranger)).toBe(3);
     const refused = await askFor(owner.email, stranger(50));
     expect(refused).toMatchObject({ status: 429, code: 'too_many_emails' });
-    expect(refused.message).toContain('Use the newest one');
+    expect(refused.message).toContain('Use the latest code');
     expect((await askFor(owner.email, { ...stranger(51), cookie })).status).toBe(200);
     await call('GET', 'me', undefined, { ...as(), from: '192.0.2.1' });
     expect((await askFor(owner.email, { from: '192.0.2.1' })).status).toBe(200);

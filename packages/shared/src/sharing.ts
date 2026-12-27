@@ -325,7 +325,7 @@ export type ShelfLibrary = keyof typeof SHELF_LIBRARIES;
 /** Under a shared shelf's name. Nothing for one's own. */
 export const shelfSharedLine = (shelf: Pick<Shelf, 'shared' | 'madeBy'>): string | undefined =>
   shelf.shared
-    ? ['Shared', shelf.madeBy && `Made by ${shelf.madeBy.name}`].filter(Boolean).join(' · ')
+    ? ['Shared', shelf.madeBy && `Created by ${shelf.madeBy.name}`].filter(Boolean).join(' · ')
     : undefined;
 
 export interface ShelfGroup {
@@ -356,7 +356,9 @@ export const shelvesFor = (
 
 /** What deleting a shelf means, before it happens. */
 export const deleteShelfText = (shelf: Pick<Shelf, 'shared'>): string =>
-  shelf.shared ? 'Everyone loses this shelf. The books stay.' : 'The books stay in your library.';
+  shelf.shared
+    ? 'Everyone loses this shelf. The books stay in the library.'
+    : 'The books stay in your library.';
 
 /** So many go in one request: few enough to say how far it is, and to stop in between. */
 export const SHARE_AT_ONCE = 100;

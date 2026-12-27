@@ -169,11 +169,11 @@ export default function SignInScreen() {
 
         {mode === 'code' ? (
           <Text muted className="mt-4">
-            Get one on a device where you’re signed in, or from your admin.
+            On a signed-in device, open Settings → Devices and password. Or ask your admin.
           </Text>
         ) : mode === 'email' ? (
           <Text muted className="mt-4">
-            If {pending?.email} has an account, we sent a code to it.
+            If there’s an account for {pending?.email}, we sent a code.
           </Text>
         ) : null}
 

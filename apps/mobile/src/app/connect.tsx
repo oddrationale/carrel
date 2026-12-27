@@ -74,7 +74,7 @@ export default function ConnectScreen() {
       >
         <Logo size={56} />
         <Text variant="display" accessibilityRole="header" className="mt-8">
-          Connect to your server
+          Connect to the server
         </Text>
 
         <View className="mt-8 gap-6">
@@ -100,8 +100,7 @@ export default function ConnectScreen() {
 
           {phase.kind === 'setupNeeded' ? (
             <View className="gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
-              <Text variant="heading">This server isn’t set up yet</Text>{' '}
-              <Text muted>Create the admin account in a browser.</Text>
+              <Text variant="heading">Create the admin account</Text>
               <View className="mt-3 flex-row flex-wrap gap-3">
                 <Button
                   label="Open in browser"
@@ -121,11 +120,6 @@ export default function ConnectScreen() {
             />
           )}
         </View>
-
-        <View className="flex-1" />
-        <Text variant="caption" muted className="mt-8">
-          No server yet? Carrel is free to run on your own computer.
-        </Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );

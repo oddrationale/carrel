@@ -149,6 +149,10 @@ export function copyWords(
       };
 }
 
+/** What it says before a summary, notes or a transcript is deleted. */
+export const deleteItemTitle = (item: { title: string; versions: number }) =>
+  `Permanently delete ${item.versions > 1 ? `all ${item.versions} versions of ` : ''}“${item.title}”?`;
+
 /** The server's own words for `changed` are for agents. */
 export const NOT_DELETED = 'The book has changed. Nothing was deleted.';
 
@@ -159,7 +163,7 @@ export function olderAudio(e: Edition) {
   const files = count(old.length, 'file');
   return {
     label: `Delete older audio (${files}, ${fileSize(old.reduce((n, f) => n + f.sizeBytes, 0))})…`,
-    title: 'Delete the older audio?',
+    title: 'Permanently delete the older audio?',
     done: 'Deleted the older audio.',
   };
 }

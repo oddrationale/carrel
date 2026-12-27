@@ -45,7 +45,7 @@ export function ShelfMenu({ shelf, onDeleted }: { shelf: Shelf; onDeleted: () =>
   const { id, name } = shelf;
   const remove = () => {
     setOpen(null);
-    Alert.alert(`Delete “${name}”?`, deleteShelfText(shelf), [
+    Alert.alert(`Permanently delete shelf “${name}”?`, deleteShelfText(shelf), [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',

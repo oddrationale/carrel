@@ -66,14 +66,12 @@ export const signInMail = (config: For, m: { code: string; link: string; minutes
     subject: `Your Carrel verification code: ${m.code}`,
     intro: 'Your verification code to sign in to Carrel:',
     code: m.code,
-    what: 'Or use this link:',
     link: { label: 'Sign in to Carrel', url: m.link },
     notes: [
-      `Works once, for ${m.minutes} minutes. Don’t share it.`,
+      `Use the code or link once within ${m.minutes} minutes. Don’t share either.`,
       'Didn’t ask for this? Ignore this email.',
     ],
   });
-
 export const confirmMail = (config: For, m: { code: string; minutes: number }) =>
   compose(config, {
     about: 'address',

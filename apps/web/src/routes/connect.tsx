@@ -70,16 +70,15 @@ export function ConnectPage() {
   // After approving, keep the buttons off while the browser leaves.
   const busy = decide.isPending || decide.isSuccess || switchAccount.isPending;
 
-  const named = app.name !== app.host ? `It calls itself “${app.name}”` : '';
-  const from = app.host !== app.returnHost ? ` (${app.host})` : '';
-
   return (
     <AuthFrame
-      title={`${app.unknown ? 'An unknown app' : app.name} wants to use your library`}
+      title={`${app.unknown ? 'An unverified app' : app.name} wants to use your library`}
       sub={
-        app.unknown
-          ? `${named ? `${named}${from}. ` : ''}Carrel can’t confirm who made it.`
-          : `From ${app.host}`
+        !app.unknown
+          ? app.host
+          : app.name === app.host
+            ? undefined
+            : `Calls itself “${app.name}”${app.host === app.returnHost ? '' : ` (${app.host})`}`
       }
     >
       <div className="flex flex-col gap-5">
@@ -98,32 +97,16 @@ export function ConnectPage() {
             Switch
           </button>
         </div>
-        {app.unknown && (
-          <div className="rounded-[12px] border border-border px-4 py-2" data-testid="connect-goes">
-            <p className="text-caption text-text-muted">
-              {app.local ? 'Gives access to a program on this computer' : 'Gives access to'}
-            </p>
-            <p className="text-body font-bold break-all">{app.returnHost}</p>
-          </div>
-        )}
+        <div className="rounded-[12px] border border-border px-4 py-2" data-testid="connect-goes">
+          <p className="text-caption text-text-muted">
+            {app.local ? 'Sends your data to a program on this computer' : 'Sends your data to'}
+          </p>
+          <p className="text-body font-bold break-all">{app.returnHost}</p>
+        </div>
         <ScopeChoice scopes={asked.data!.scopes} value={scope} onChange={setPicked} />
         <p className="text-caption text-text-muted" data-testid="connect-return">
-          {app.unknown ? (
-            <>
-              Only allow this if you started it yourself, and you trust{' '}
-              {app.local ? 'the program' : 'this address'}. What it reads is sent there.
-            </>
-          ) : app.local ? (
-            <>
-              Only allow this if you started it yourself on this computer. What it reads is sent to
-              a program here (<b>{app.returnHost}</b>).
-            </>
-          ) : (
-            <>
-              Only allow this if you started it yourself. What it reads is sent to{' '}
-              <b>{app.returnHost}</b>.
-            </>
-          )}
+          Allow only if you started this connection
+          {app.unknown && ` and trust ${app.local ? 'the program' : 'this address'}`}.
         </p>
         {decide.isError && <FormError>{errorMessage(decide.error)}</FormError>}
         <div className="flex gap-3">

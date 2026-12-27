@@ -199,7 +199,7 @@ export function useDeleteView(onDeleted: (view: SavedView) => void) {
     snack.show(`Deleted “${view.name}”.`);
   };
   return (view: SavedView) =>
-    Alert.alert(`Delete “${view.name}”?`, undefined, [
+    Alert.alert(`Permanently delete view “${view.name}”?`, undefined, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => void remove(view) },
     ]);

@@ -115,7 +115,6 @@ export default function PlayerScreen() {
         </View>
         <View className="gap-2 px-6 pt-10">
           <Text variant="heading">Nothing playing</Text>
-          <Text muted>Open a book and tap Listen.</Text>
         </View>
       </View>
     );

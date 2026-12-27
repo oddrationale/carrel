@@ -9,13 +9,14 @@ import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
 import { useSnack } from '../components/Snackbar';
 import { EmptyState, PageLoading } from '../components/ui';
-import { ago, authorLine, plural } from '../lib/format';
+import { authorLine, plural } from '../lib/format';
 
 /** "Permanently deleted in 12 days" */
 export function deleteAfterLabel(iso: string | undefined, now = Date.now()): string {
   if (!iso) return '';
   const days = Math.ceil((new Date(iso).getTime() - now) / 86_400_000);
-  if (days <= 1) return 'Permanently deleted in 1 day';
+  if (days <= 0) return 'Pending permanent deletion';
+  if (days === 1) return 'Permanently deleted in 1 day';
   return `Permanently deleted in ${days} days`;
 }
 
@@ -34,7 +35,7 @@ export function TrashPage() {
     mutationFn: (b: TrashItem) => api.restoreBook(b.id),
     onSuccess: (_r, b) => {
       refresh();
-      say(`Restored “${b.title}”.`);
+      say(`Restored “${b.title}”.${b.shared ? ' Everyone on this server can open it again.' : ''}`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -85,9 +86,9 @@ export function TrashPage() {
                   <p className="truncate text-body">{b.title}</p>
                   <p className="truncate text-caption text-text-muted">
                     {[
-                      authorLine(b.authors),
-                      `Deleted ${ago(b.trashedAt)}`,
                       b.deleteAfter && deleteAfterLabel(b.deleteAfter),
+                      b.shared && 'Shared',
+                      authorLine(b.authors),
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -162,7 +163,7 @@ export function TrashPage() {
       <Dialog
         open={emptying}
         onClose={() => setEmptying(false)}
-        title="Empty trash?"
+        title={`Permanently delete ${plural(items.length, 'book')}?`}
         footer={
           <>
             <span className="flex-1" />
@@ -186,8 +187,7 @@ export function TrashPage() {
         }
       >
         <p className="text-body">
-          {plural(items.length, 'book')} and their files, places, notes and cards are permanently
-          deleted.
+          {items.length === 1 ? 'Its' : 'Their'} files, places, notes and cards are deleted too.
         </p>
         {items.some((b) => b.shared) && <p className="mt-3 text-body">{OTHERS_KEEP}</p>}
       </Dialog>

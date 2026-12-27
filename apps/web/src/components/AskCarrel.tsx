@@ -130,7 +130,9 @@ function DeleteChat({
     <Dialog
       open
       onClose={onClose}
-      title={`Delete “${chat.title || 'Chat'}”?`}
+      title={
+        chat.title ? `Permanently delete chat “${chat.title}”?` : 'Permanently delete this chat?'
+      }
       width={440}
       footer={
         <>
@@ -242,7 +244,8 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
                   aria-describedby={question.key}
                   onClick={() => reply(question, 'decline')}
                 >
-                  No
+                  {' '}
+                  Cancel{' '}
                 </button>
                 <button
                   type="button"
@@ -250,7 +253,8 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
                   aria-describedby={question.key}
                   onClick={() => reply(question, 'accept')}
                 >
-                  Yes
+                  {' '}
+                  {question.action}{' '}
                 </button>
               </div>
             </div>

@@ -256,7 +256,7 @@ export function SavedViewBar() {
       <Dialog
         open={deleting}
         onClose={() => setDeleting(false)}
-        title={`Delete “${view.name}”?`}
+        title={`Permanently delete view “${view.name}”?`}
         footer={
           <>
             <span className="flex-1" />

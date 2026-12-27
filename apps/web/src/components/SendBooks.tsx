@@ -41,7 +41,7 @@ export function SendBooks() {
     <section aria-label="From this device" className="mt-4 flex flex-col gap-4">
       <p className="text-body">EPUBs, PDFs or audiobooks</p>
       <p className="text-caption text-text-muted">
-        Add one audiobook at a time, with all its files.
+        Upload one audiobook at a time. Select all its files.
       </p>
       <input
         ref={input}

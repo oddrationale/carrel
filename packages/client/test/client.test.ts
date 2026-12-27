@@ -114,7 +114,7 @@ describe('createClient', () => {
       await expect(ask(MIN_SERVER_API_LEVEL - 1)).rejects.toMatchObject({
         status: 0,
         code: 'server_too_old',
-        message: 'Update your Carrel server.',
+        message: 'Update the server.',
       });
       expect(heard).toEqual([]);
       const now = await ask(MIN_SERVER_API_LEVEL).catch((e: ApiError) => e.status);

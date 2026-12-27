@@ -77,7 +77,7 @@ export function InvitePage() {
 
   if (draft) return <Accept draft={draft} onDraft={keep} onUseless={refused} />;
   return (
-    <AuthFrame title="You’re invited to Carrel" sub="Your ebooks and audiobooks, on any device.">
+    <AuthFrame title="You’re invited to Carrel">
       <form className="flex flex-col gap-5" onSubmit={look} noValidate>
         {!(fromLink && !error) && (
           <div className="field">
@@ -388,41 +388,37 @@ export function WelcomePage() {
         {isIOS && !isStandalone ? (
           <>
             <section className="flex flex-col gap-3">
-              <h2 className="text-heading">Add Carrel to your home screen</h2>
+              <h2 className="text-heading">Add to Home Screen</h2>
 
               <InstallSteps />
             </section>
             <section className="flex flex-col gap-3">
               <h2 className="text-heading">Sign in</h2>
-              <p className="text-body">
-                Create a code here and copy it. Open Carrel from the new icon, choose “Use a
-                one-time code” and paste it.
-              </p>
               <DeviceCode />
+              <p className="text-body">
+                Open Carrel from the new icon. Choose “Use a one-time code” and paste the code.
+              </p>
             </section>
           </>
         ) : android ? (
           <>
             <section className="flex flex-col items-start gap-3">
               <h2 className="text-heading">Get the Android app</h2>
-              <p className="text-body">
-                Under Assets, tap the file that ends in .apk. Then open it.
-              </p>
               <a className="btn btn-sm" href={APP} target="_blank" rel="noreferrer">
                 <ExternalLink size={18} /> Download page
               </a>
               <p className="text-body">
-                If Android blocks it, tap Settings and turn on Allow from this source.
+                Under Assets, open the file that ends in .apk. If asked, turn on Allow from this
+                source.
               </p>
             </section>
             <section className="flex flex-col gap-3">
               <h2 className="text-heading">Sign in</h2>
-              <p className="text-body">Enter this address in the app.</p>
               <Address />
-              <p className="text-body">
-                Create a code here. In the app, choose “Use a one-time code” and enter it.
-              </p>
               <DeviceCode />
+              <p className="text-body">
+                In the app, choose “Use a one-time code” and enter the code.
+              </p>
             </section>
           </>
         ) : (
@@ -436,10 +432,10 @@ export function WelcomePage() {
               .
             </p>
             <Address />
-            <p className="text-body">
-              To sign in, choose “Use a one-time code” and enter a code from here.
-            </p>
             <DeviceCode />
+            <p className="text-body">
+              To sign in, choose “Use a one-time code” and enter the code.
+            </p>
           </section>
         )}
         <Link to="/" search={{}} className="btn btn-primary btn-block">

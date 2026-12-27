@@ -361,7 +361,7 @@ export async function redeemCode(
     badRequest(
       /^\d{3}\s?\d{3}$/.test(typed)
         ? 'Enter this code where you asked for it, or open the link in the email.'
-        : 'Wrong or expired code.',
+        : 'Wrong or expired code. Check it or get a new one.',
       'bad_code',
     );
   const [found] = await app.sql<{ id: string; user_id: string; kind: string }[]>`

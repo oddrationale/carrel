@@ -197,7 +197,7 @@ export function BookFiles({
       <RemoveEditionDialog
         editionId={e.id}
         olderAudio={!!only}
-        title={only?.title ?? `Delete this ${e.kind}?`}
+        title={only?.title ?? `Permanently delete this ${e.kind}?`}
         busy={remove.isPending}
         problem={remove.error ? removalError(remove.error) : undefined}
         onRemove={(mark) => remove.mutate({ e, mark, older: only?.done })}

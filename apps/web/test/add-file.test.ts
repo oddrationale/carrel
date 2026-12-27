@@ -73,7 +73,7 @@ describe('adding a file to a book', () => {
     });
     // It's there, only not shared.
     expect((await adding(undefined, { failing: ['share e'] })).said).toEqual([
-      'Added, but it may not be shared.',
+      'Added. Check who can see it on the book page.',
     ]);
     const error = new ApiError(403, 'forbidden', 'No.');
     expect((await adding(undefined, { failing: ['share e'], error })).said).toEqual([

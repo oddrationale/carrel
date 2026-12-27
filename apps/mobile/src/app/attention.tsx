@@ -45,7 +45,7 @@ export default function AttentionScreen() {
     if (!bookId || !editionId) return;
     setBusy(id);
     await removeFile(editionId, {
-      title: 'Delete this copy?',
+      title: 'Permanently delete this copy?',
       done: 'Deleted the copy.',
       more: async () => {
         const copies = copyWords(await client.book(bookId), editionId);

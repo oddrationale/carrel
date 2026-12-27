@@ -179,9 +179,9 @@ function LibraryContent() {
   return (
     <div className={`flex flex-col gap-6 ${active ? 'pb-36' : offer ? 'pb-24' : ''}`}>
       <header className="flex flex-col gap-5">
-        <div className="flex items-start justify-between gap-2 lg:hidden">
+        <div className="flex items-start justify-between gap-2 lg:contents">
           <PlaceHeading />
-          <AskButton />
+          <AskButton className="lg:hidden" />
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <form

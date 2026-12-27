@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.0](https://github.com/oddrationale/carrel/compare/v0.38.0...v0.39.0) (2026-12-27)
+
+
+### New
+
+* **android:** Highlight text and write notes in PDFs ([#434](https://github.com/oddrationale/carrel/issues/434)) ([d8151f9](https://github.com/oddrationale/carrel/commit/d8151f92987ce131523c6166e963f2b81cbd573f))
+
 ## [0.38.0](https://github.com/oddrationale/carrel/compare/v0.37.0...v0.38.0) (2026-12-27)
 
 

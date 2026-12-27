@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.5](https://github.com/oddrationale/carrel/compare/v0.45.4...v0.45.5) (2026-12-27)
+
+
+### Fixed
+
+* Limit open Ask Carrel streams and check the chat on reconnect ([#474](https://github.com/oddrationale/carrel/issues/474)) ([2cbf648](https://github.com/oddrationale/carrel/commit/2cbf648295def146dd13e95b44608bed2d480fda))
+
 ## [0.45.4](https://github.com/oddrationale/carrel/compare/v0.45.3...v0.45.4) (2026-12-27)
 
 

@@ -140,7 +140,8 @@ function ConnectionRow({ item: t, onRevoke }: { item: AccessToken; onRevoke: () 
         <Icon size={22} strokeWidth={1.75} />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-body">{t.name}</p>
+        {/* Never cut off: the end says where access went. */}
+        <p className="text-body [overflow-wrap:anywhere]">{t.name}</p>
         <p className="text-caption text-text-muted">
           {connectedBy(t.kind)} · {scopeLabel(t.scope)} · {usedLine(t)}
         </p>

@@ -8,6 +8,8 @@ import { Text, type TextTone } from './Text';
 
 export interface ListRowProps {
   title: string;
+  /** 0: all of it, however long */
+  titleLines?: number;
   caption?: ReactNode;
   /** Muted value shown before the chevron (e.g. "20", "System"). */
   value?: string;
@@ -29,6 +31,7 @@ export interface ListRowProps {
 /** List row (prototype `.row`): 56dp (tall 72), 16dp inset, body-strong title + caption. */
 export function ListRow({
   title,
+  titleLines = 2,
   caption,
   value,
   trailing,
@@ -47,7 +50,7 @@ export function ListRow({
     <>
       {leading ? <View className="w-10 items-center">{leading}</View> : null}
       <View className="min-w-0 flex-1">
-        <Text variant="body-strong" tone={tone} numberOfLines={2}>
+        <Text variant="body-strong" tone={tone} numberOfLines={titleLines}>
           {title}
         </Text>
         {typeof caption === 'string' ? (

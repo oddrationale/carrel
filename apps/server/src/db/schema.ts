@@ -206,6 +206,8 @@ export const oauthTokens = pgTable(
     expiresAt: ts('expires_at').notNull(),
     /** A refresh token: when it was spent. An access token: its first use */
     usedAt: ts('used_at'),
+    /** A spent refresh token: something that came after it was used, so whoever sends it again has a copy */
+    replaced: boolean('replaced').notNull().default(false),
   },
   (t) => [index('oauth_tokens_connection_idx').on(t.connectionId)],
 );

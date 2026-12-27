@@ -42,7 +42,7 @@ const REFRESH_TTL_S = 90 * 24 * 60 * 60;
 /**
  * An app that sent two refreshes at once can use the old token again this soon after. (A copy used within the window
  * goes unnoticed; the owner can still disconnect it.) Later, it depends: when nothing that came after it was ever
- * used, the app lost the answer and gets another. Otherwise the token was copied, and that ends the connection.
+ * used (`replaced`), the app lost the answer and gets another. Otherwise it's a copy, and that ends the connection.
  */
 const REUSE_GRACE_S = 30;
 
@@ -153,10 +153,10 @@ export async function describeRequest(app: AppCtx, request: string): Promise<OAu
   };
 }
 
-/** What the connection is called from then on. For an app that isn't known, never without where it is. */
+/** What the connection is called from then on. For an app that isn't known, never without where access went. */
 function connectionName({ client, redirectUri }: AuthRequest): string {
   if (client.known) return client.name;
-  const where = client.host || new URL(redirectUri).hostname;
+  const where = new URL(redirectUri).hostname;
   return client.name ? `${client.name} (${where})` : where;
 }
 
@@ -284,6 +284,15 @@ async function exchangeCode(
   return made;
 }
 
+/**
+ * The app has used something newer, so the answers to its spent refresh tokens arrived. This is kept with those
+ * tokens: what was used can be cleaned up before they expire.
+ */
+async function replaceSpent(tx: Tx, connectionId: string): Promise<void> {
+  await tx`update oauth_tokens set replaced = true
+    where connection_id = ${connectionId}::uuid and kind = 'refresh' and used_at is not null`;
+}
+
 /** Swap a refresh token for new tokens. The old one is spent, unless the app has a secret. */
 async function refresh(
   app: AppCtx,
@@ -301,20 +310,19 @@ async function refresh(
         connection_id: string;
         client_id: string;
         scope: TokenScope;
+        spent: boolean;
         reused: boolean;
-        followed: boolean;
+        replaced: boolean;
       }[]
     >`
-      select o.connection_id, t.client_id, t.scope,
-        coalesce(o.used_at < now() - make_interval(secs => ${REUSE_GRACE_S}), false) as reused,
-        exists (select 1 from oauth_tokens n
-          where n.connection_id = o.connection_id and n.used_at > o.used_at) as followed
+      select o.connection_id, t.client_id, t.scope, o.replaced, o.used_at is not null as spent,
+        coalesce(o.used_at < now() - make_interval(secs => ${REUSE_GRACE_S}), false) as reused
       from oauth_tokens o join access_tokens t on t.id = o.connection_id
       where o.token_hash = ${hash} and o.kind = 'refresh'
         and o.expires_at > now() for update of o`;
     if (!r || r.client_id !== client.id) return null;
     if (client.secret) return issue(tx, r.connection_id, r.scope, given);
-    if (r.reused && r.followed) {
+    if (r.reused && r.replaced) {
       await tx`delete from access_tokens where id = ${r.connection_id}::uuid`;
       return null;
     }
@@ -323,6 +331,7 @@ async function refresh(
       await tx`update oauth_tokens n set used_at = o.used_at from oauth_tokens o
         where o.token_hash = ${hash} and n.connection_id = o.connection_id
           and n.kind = 'refresh' and n.used_at is null`;
+    if (!r.spent) await replaceSpent(tx, r.connection_id);
     await tx`update oauth_tokens set used_at = coalesce(used_at, now())
       where token_hash = ${hash}`;
     return issue(tx, r.connection_id, r.scope);
@@ -369,10 +378,13 @@ export async function checkOAuthToken(app: AppCtx, token: string): Promise<Token
     where o.token_hash = ${hashToken(token)} and o.kind = 'access' and o.expires_at > now()
       and ${isHere(app, 'u')}`;
   if (!r) return null;
-  // Its first use shows that the answer it came in arrived (refresh).
   if (r.fresh)
-    await app.sql`update oauth_tokens set used_at = now()
-      where token_hash = ${hashToken(token)} and used_at is null`;
+    await app.sql.begin(async (tx) => {
+      // (The connection first, as in `refresh`.)
+      await tx`select 1 from access_tokens where id = ${r.token_id}::uuid for update`;
+      await replaceSpent(tx, r.token_id);
+      await tx`update oauth_tokens set used_at = now() where token_hash = ${hashToken(token)}`;
+    });
   touch(app, r.token_id);
   return { ...identity(r), unknownApp: !isKnownApp(r.client_id) };
 }

@@ -50,7 +50,11 @@ const docs: Record<string, object> = {
     redirect_uris: [CHATGPT_BACK],
     token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
   },
-  [EDITOR]: { client_id: EDITOR, client_name: 'Some Editor', redirect_uris: [EDITOR_BACK] },
+  [EDITOR]: {
+    client_id: EDITOR,
+    client_name: 'Some Editor',
+    redirect_uris: [EDITOR_BACK, 'http://127.0.0.1/callback'],
+  },
   'https://claude.ai/oauth/liar': {
     client_id: CLAUDE,
     client_name: 'Claude',
@@ -610,6 +614,40 @@ describe('tokens', () => {
     expect(await connections()).toEqual([]);
   });
 
+  it('end when somebody uses an old copy, also after clean-ups', async () => {
+    const age = (hours: number) => ctx.sql`
+      update oauth_tokens set used_at = used_at - make_interval(hours => ${hours}),
+        expires_at = expires_at - make_interval(hours => ${hours})`;
+    // What the app did last with the newer tokens: used them, or renewed them without that.
+    for (const use of [
+      (t: { access_token: string }) => ping(t.access_token),
+      (t: { refresh_token: string }) => renew(t.refresh_token),
+    ]) {
+      for (const days of [1, 80]) {
+        const t = await connection();
+        const next = (await renew(t.refresh_token)).json;
+        expect((await use(next)).status).toBe(200);
+        for (let i = 0; i < 2; i++) {
+          await age(days * 12);
+          await pruneOAuth(system(ctx));
+        }
+        expect(await ctx.sql`select 1 from oauth_tokens where kind = 'access'`).toHaveLength(0);
+        expect((await renew(t.refresh_token)).json.error).toBe('invalid_grant');
+        expect(await connections()).toEqual([]);
+      }
+    }
+    // An answer nobody used is still a lost one the day after.
+    const t = await connection();
+    await renew(t.refresh_token);
+    await age(24);
+    await pruneOAuth(system(ctx));
+    const r = await renew(t.refresh_token);
+    expect((await ping(r.json.access_token)).status).toBe(200);
+    await later();
+    expect((await renew(t.refresh_token)).json.error).toBe('invalid_grant');
+    expect(await connections()).toEqual([]);
+  });
+
   it('end when somebody uses a stolen one, whoever comes first', async () => {
     const t = await connection();
     const mine = (await renew(t.refresh_token)).json;
@@ -971,6 +1009,10 @@ describe('an app Carrel doesn’t know', () => {
     const t = await exchange(await code(params(over)), over);
     expect(t.status).toBe(200);
     expect(await connections()).toMatchObject([{ name: 'Some Editor (editor.example)' }]);
+    // It's called after where access goes, not where its document is.
+    const redirect_uri = 'http://127.0.0.1:4000/callback';
+    await exchange(await code(params({ ...over, redirect_uri })), { ...over, redirect_uri });
+    expect((await connections()).map((c) => c.name)).toContain('Some Editor (127.0.0.1)');
     expect((await asked({ ...over, redirect_uri: CLAUDE_BACK })).error.code).toBe('bad_redirect');
     expect((await asked({ ...over, client_id: `${EDITOR}x` })).error.code).toBe(
       'client_unavailable',
@@ -1091,14 +1133,28 @@ describe('someone who is removed', () => {
   });
 });
 
-it('taking the migration back and applying it again works', async () => {
+it('the migration keeps connections, and taking it back and applying it again works', async () => {
+  const OLD = '00000000-0000-4000-8000-000000000001';
   const old = oldServer('oauth-clients');
   try {
-    const { sql } = await old.at(27);
+    const { sql } = await old.at(26);
+    await sql`insert into users (id, name, email, password_hash, role)
+      values (${OLD}, 'Ada', 'ada@example.com', 'x', 'owner')`;
+    await sql`insert into access_tokens (id, user_id, name, hint, client_id)
+      values (${OLD}, ${OLD}, 'Claude', '', ${CLAUDE})`;
+    await sql`insert into oauth_tokens (token_hash, connection_id, kind, expires_at, used_at) values
+      ('spent', ${OLD}, 'refresh', now(), now()), ('new', ${OLD}, 'refresh', now(), null)`;
+    await old.to(27);
+    // What was spent before counts as a copy, as it did.
+    expect(await sql`select token_hash, replaced from oauth_tokens order by replaced`).toEqual([
+      { token_hash: 'new', replaced: false },
+      { token_hash: 'spent', replaced: true },
+    ]);
     await sql.unsafe(readFileSync(new URL('../drizzle/undo/0027.sql', import.meta.url), 'utf8'));
     await expect(sql`select 1 from oauth_clients`).rejects.toThrow('does not exist');
     await old.to(27);
     expect(await sql`select 1 from oauth_clients`).toEqual([]);
+    expect(await sql`select 1 from oauth_tokens`).toHaveLength(2);
   } finally {
     await old.close();
   }

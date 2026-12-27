@@ -1,5 +1,5 @@
 {
-  "id": "c832da19-7101-42f0-9d79-8e48ab30cda1",
+  "id": "2797a0d3-0a65-4249-8919-35e17456f27c",
   "prevId": "308d08e2-9698-47f1-a87a-e311ff24ca7c",
   "version": "7",
   "dialect": "postgresql",
@@ -2773,6 +2773,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "replaced": {
+          "name": "replaced",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {

@@ -265,16 +265,17 @@ export async function askingClient(
   let secret = f.get('client_secret');
   const basic = /^basic +(\S+)$/i.exec(authorization ?? '')?.[1];
   if (basic) {
-    const [, user = '', password = ''] =
+    const [, basicId = '', basicSecret = ''] =
       /^([^:]*):(.*)$/s.exec(Buffer.from(basic, 'base64').toString('utf8')) ?? [];
     const decoded = (s: string) => new URLSearchParams(`v=${s}`).get('v');
-    id = decoded(user);
-    secret = decoded(password);
+    id = decoded(basicId);
+    secret = decoded(basicSecret);
   }
   if (!id) throw new OAuthProblem('invalid_client', 'client_id is missing.');
   // (An app with a document has no secret, and shows that it's the one that asked with PKCE.)
   if (!id.startsWith(APP_PREFIX)) return { id, secret: false };
   const r = await registered(app, id);
+  // (registerClient made the secret, of 256 random bits. Nobody chooses one, so it needs no slow hash.)
   if (!r || (r.secret_hash && r.secret_hash !== hashToken(secret ?? '')))
     throw new OAuthProblem('invalid_client', 'Unknown client_id or wrong client_secret.');
   return { id, secret: !!r.secret_hash };

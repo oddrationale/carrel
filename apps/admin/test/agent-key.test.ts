@@ -57,9 +57,9 @@ it('isn’t content with answers that say nothing', async () => {
     [/GET/, 'find it'],
   ] as const) {
     const { ask } = langsmith();
-    const empty: typeof fetch = async (url, init) =>
-      at.test(`${init?.method} ${String(url)}`) ? Response.json({ items: [] }) : ask(url, init);
-    const steps = await checkKey(env, empty);
+    const empty = async (url: string, init?: RequestInit) =>
+      at.test(`${init?.method} ${url}`) ? Response.json({ items: [] }) : ask(url, init);
+    const steps = await checkKey(env, empty as typeof fetch);
     expect(steps.find((s) => !s.ok)?.what).toBe(what);
   }
 });

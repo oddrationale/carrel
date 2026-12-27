@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
-import { ApiError, newHighlight, type Highlight, type HighlightColor } from '@carrel/client';
-import type { CarrelClient, PutHighlightRequest } from '@carrel/client';
+import {
+  ApiError,
+  highlightsToDraw,
+  newHighlight,
+  type Highlight,
+  type HighlightColor,
+} from '@carrel/client';
+import type { CarrelClient, PlaceHighlightRequest, PutHighlightRequest } from '@carrel/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import { openPhone, type Phone } from '../../mobile/src/offline/phone';
 import { folderDisk, type FolderDisk, type Trouble } from './folder-disk';
@@ -20,7 +26,7 @@ interface Sync {
 }
 let bodies: PutHighlightRequest[];
 /** What happens to the next requests: they never arrive, or the answer to a change gets lost. */
-let trouble: null | 'offline' | 'lost' | 'hidden' | 'old server';
+let trouble: null | 'offline' | 'lost' | 'hidden' | 'old server' | 'no places';
 /** Called while a change is on its way. */
 let meanwhile: (() => void) | null;
 
@@ -40,15 +46,17 @@ function put(id: string, { userId, changeId, baseVersion, ...body }: PutHighligh
     if (baseVersion === null || baseVersion > old.version)
       throw new ApiError(409, 'highlight_version', 'Get the latest.');
     old.changes.push(changeId);
-    old.version++;
-    if (body.changedAt > old.changedAt) old.changedAt = body.changedAt;
+    const before = `${old.color} ${old.note}`;
     if (body.color !== undefined && at > old.colorAt)
       Object.assign(old, { color: body.color, colorAt: at });
-    if (body.note !== undefined && body.note !== old.note) {
-      const joins = baseVersion < old.noteVersion;
+    const joins = baseVersion < old.noteVersion;
+    const changesNote = body.note !== undefined && body.note !== old.note;
+    if (changesNote)
       old.note = joins ? [old.note, body.note].filter(Boolean).join(LINE) : body.note;
-      old.noteVersion = old.version;
-    }
+    if (before === `${old.color} ${old.note}`) return answer(old);
+    old.version++;
+    if (changesNote) old.noteVersion = old.version;
+    if (body.changedAt > old.changedAt) old.changedAt = body.changedAt;
   }
   return answer(server.get(id)!);
 }
@@ -75,6 +83,20 @@ const client = {
     await Promise.resolve();
     if (trouble === 'lost') throw offline();
     return saved;
+  },
+  /** As `placeHighlight` in apps/server/src/services/marks.ts. */
+  async placeHighlight(id: string, { userId, editionId, place }: PlaceHighlightRequest) {
+    reach();
+    expect(userId).toBe(phone.userId);
+    if (trouble === 'no places') throw new ApiError(404, 'server_too_old', 'Update.');
+    const old = server.get(id);
+    if (old === null) throw new ApiError(410, 'deleted', 'Deleted.');
+    if (old?.editionId !== editionId) throw new ApiError(404, 'not_found', 'Not found.');
+    if (place && old.moved) {
+      Object.assign(old, place);
+      delete old.moved;
+    } else if (old.moved) old.moved = 'not_found';
+    return structuredClone(answer(old));
   },
   async deleteHighlight(id: string) {
     reach();
@@ -270,6 +292,86 @@ it('one that was deleted elsewhere goes here too', async () => {
   server.set('a', null);
   await connect();
   expect([here(), phone.highlights.unsent]).toEqual([[], 0]);
+});
+
+/** The ebook that `a` was in is deleted, and the phone knows. */
+const move = async (editionId = 'moby-2') => {
+  Object.assign(server.get('a')!, { editionId, moved: 'unchecked' });
+  await connect();
+};
+const place = { locator: { cfi: 'epubcfi(/6/8!/4/2,/1:0,/1:7)' }, fraction: 0.3, label: 'One' };
+const drawn = () =>
+  highlightsToDraw(phone.highlights.all as Highlight[]).map((h) => 'cfi' in h && h.cfi);
+
+it('draws one that moved where it was found, also offline, and tells the server later', async () => {
+  add('a', 'Who?');
+  await connect();
+  await move();
+  expect(drawn()).toEqual([]);
+  await connect('offline');
+  phone.highlights.found('moby-2', [{ id: 'a', place }]);
+  expect(drawn()).toEqual([place.locator.cfi]);
+  restart();
+  await connect('offline');
+  expect(drawn()).toEqual([place.locator.cfi]);
+  const { version } = server.get('a')!;
+  await connect();
+  expect(server.get('a')).toMatchObject({ ...place, note: 'Who?', version });
+  expect(server.get('a')!.moved).toBeUndefined();
+  expect([drawn(), phone.highlights.unsent]).toEqual([[place.locator.cfi], 0]);
+  expect(JSON.stringify(bodies)).not.toContain('placed');
+});
+
+it('keeps a place and a note that were both made offline, whichever came first', async () => {
+  add('a', 'One');
+  await connect();
+  await move();
+  const seen = mine();
+  await connect('offline');
+  edit('One two');
+  phone.highlights.found('moby-2', [{ id: 'a', place }]);
+  edit('One two three', 'pink', seen);
+  expect([here(), drawn()]).toEqual([['pink One two three'], [place.locator.cfi]]);
+  restart();
+  await connect();
+  expect(server.get('a')).toMatchObject({ ...place, note: 'One two three', color: 'pink' });
+  expect([drawn(), phone.highlights.unsent]).toEqual([[place.locator.cfi], 0]);
+});
+
+it('says which text isn’t in the book, unless another device found it', async () => {
+  add('a');
+  await connect();
+  await move();
+  await connect('offline');
+  phone.highlights.found('moby-2', [{ id: 'a', place: null }]);
+  expect([mine().moved, drawn()]).toEqual(['not_found', []]);
+  await connect();
+  expect([mine().moved, server.get('a')!.moved]).toEqual(['not_found', 'not_found']);
+  await move();
+  await connect('offline');
+  phone.highlights.found('moby-2', [{ id: 'a', place: null }]);
+  Object.assign(server.get('a')!, place, { moved: undefined });
+  await connect();
+  expect(drawn()).toEqual([place.locator.cfi]);
+});
+
+it('drops a place that no longer fits, and holds up nothing else', async () => {
+  add('a', 'One');
+  await connect();
+  for (const why of ['moved again', 'no places', 'deleted'] as const) {
+    await move();
+    trouble = 'offline';
+    phone.highlights.found('moby-2', [{ id: 'a', place }]);
+    add(why);
+    if (why === 'moved again') server.get('a')!.editionId = 'moby-3';
+    if (why === 'deleted') server.set('a', null);
+    await connect(why === 'no places' ? why : null);
+    expect(server.has(why), why).toBe(true);
+    expect(phone.highlights.unsent, why).toBe(0);
+    // (It is looked for again the next time.)
+    expect(mine()?.moved, why).toBe(why === 'deleted' ? undefined : 'unchecked');
+  }
+  expect(mine()).toBeUndefined();
 });
 
 it('a server from before highlights is left alone, and gets them once it is new', async () => {

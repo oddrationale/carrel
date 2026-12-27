@@ -4,16 +4,28 @@ import {
   type CarrelClient,
   type HighlightDraft,
   type HighlightLook,
+  type PlaceHighlightRequest,
   type SentHighlight,
 } from '@carrel/client';
 
 import { createMarks } from './marks';
 import type { OwnDb } from './own-db';
 
-export type HighlightAsks = Pick<CarrelClient, 'highlights' | 'putHighlight' | 'deleteHighlight'>;
+export type HighlightAsks = Pick<
+  CarrelClient,
+  'highlights' | 'putHighlight' | 'placeHighlight' | 'deleteHighlight'
+>;
+type Placed = Omit<PlaceHighlightRequest, 'userId'>;
+export type FoundPlace = { id: string; place: Placed['place'] };
 
-/** `unsent`: what they changed, as the server gave it, and the change that was sent without an answer so far. */
-type Kept = HighlightDraft & { unsent?: { from: HighlightDraft; sent?: SentHighlight } };
+/**
+ * `unsent`: what they changed, as the server gave it, and the change that was sent without an answer so far. `placed`:
+ * where this phone found one that moved, until the server has it.
+ */
+type Kept = HighlightDraft & {
+  unsent?: { from: HighlightDraft; sent?: SentHighlight };
+  placed?: Placed;
+};
 
 /** Someone's highlights. Notes from two devices are joined on the server, by the version that each had seen. */
 export function createHighlights({
@@ -31,9 +43,9 @@ export function createHighlights({
     ...options,
     table: 'highlights',
     there: (client, check) => ({
-      put({ unsent, ...h }, note) {
+      async put({ unsent, placed, ...h }, note) {
         const { from, sent } = unsent!;
-        return saveHighlight(from, lookOf(h), {
+        const saved = await saveHighlight(from, lookOf(h), {
           at: Date.parse(h.changedAt),
           newId,
           sent: sent ?? null,
@@ -51,6 +63,16 @@ export function createHighlights({
             note({ unsent: { from } });
           throw error;
         });
+        if (!placed) return saved;
+        check();
+        return client
+          .placeHighlight(h.id, { ...placed, userId: person })
+          .catch((error: { code?: unknown }) => {
+            // It moved again, or the server is an older one. The next time the book is opened, it is looked for again.
+            if (error.code === 'server_too_old' || (isRefused(error) && error.code !== 'deleted'))
+              return saved;
+            throw error;
+          });
       },
       remove: (id) => client.deleteHighlight(id, person),
       async all(tag) {
@@ -62,13 +84,26 @@ export function createHighlights({
   return Object.assign(marks, {
     /** `seen`: as it was when they changed it. Since then it may have been sent, or changed elsewhere. */
     save(seen: HighlightDraft, look: HighlightLook) {
-      const { unsent: _, ...h }: Kept = seen;
+      const { unsent: _, placed: _p, ...h }: Kept = seen;
       marks.edit(h.id, (here) => {
         // (With the version of a note that they haven't seen, theirs would take its place.)
         const sameNote = here && lookOf(here).note === lookOf(h).note;
         const version = sameNote ? here.version : (h.version ?? (here ? 1 : null));
-        return { ...h, ...look, unsent: here?.unsent ?? { from: { ...h, version } } };
+        const unsent = here?.unsent ?? { from: { ...h, version } };
+        // (Its place can have been found since they opened it.)
+        return { ...(here ?? h), ...look, version: h.version, unsent };
       });
+    },
+    /** What the reader says of those that moved to this ebook. Sent as a change that changes nothing else. */
+    found(editionId: string, found: FoundPlace[]) {
+      for (const { id, place: at } of found) {
+        const h = marks.all.find((x) => x.id === id && x.editionId === editionId);
+        if (h?.moved !== 'unchecked') continue;
+        const place = at && { ...at, label: at.label.slice(0, 500) }; // the most the server takes
+        const { unsent = { from: h }, ...was } = h;
+        const moved = place ? undefined : 'not_found';
+        marks.edit(id, () => ({ ...was, ...place, moved, unsent, placed: { editionId, place } }));
+      }
     },
   });
 }

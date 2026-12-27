@@ -56,6 +56,7 @@ import { useReadingAwake } from '@/lib/awake';
 import { percent } from '@/lib/format';
 import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
+import type { FoundPlace } from '@/offline/highlights';
 import {
   answerReader,
   loadPhoneReader,
@@ -215,7 +216,7 @@ export default function ReaderScreen() {
   /** The bookmark that is named or deleted. */
   const [editing, setEditing] = useState('');
   const highlights = useHighlights(editionId);
-  const { drawn } = highlights;
+  const { drawn, moved } = highlights;
   /** The highlight that is changed or deleted, or that gets its first note. */
   const [highlight, setHighlight] = useState<HighlightDraft | null>(null);
   const editHighlight = (h: HighlightDraft) => {
@@ -357,6 +358,12 @@ export default function ReaderScreen() {
   useEffect(() => {
     if (ready) send({ type: 'setHighlights', highlights: drawn });
   }, [ready, drawn, send]);
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!ready || looked.current || !moved.length) return;
+    looked.current = true;
+    send({ type: 'findHighlights', passages: moved });
+  }, [ready, moved, send]);
 
   const ra = useReadAlong({ book: book.data, ebookEditionId: editionId, send, ready });
   const playerState = usePlayerState();
@@ -594,6 +601,13 @@ export default function ReaderScreen() {
         if (tapped) editHighlight(tapped);
         break;
       }
+      case 'highlightsFound':
+        try {
+          phone.highlights.found(editionId, msg.found as FoundPlace[]);
+        } catch {
+          // The phone is full. The next time the book is opened, they are looked for again.
+        }
+        break;
       case 'error':
         setError(typeof msg.message === 'string' ? msg.message : 'Can’t open this book.');
         if (local) setRemedy('again');

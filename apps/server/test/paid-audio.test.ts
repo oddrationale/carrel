@@ -133,43 +133,49 @@ const spent = async () => {
   return a!.spent as number;
 };
 
-it.each(['revoke', 'remove'])('ends a member’s audio allowance on %s', async (action) => {
-  const agent = {
-    url: 'http://x',
-    api: 'http://x',
-    secret: SECRET,
-    key: 'k',
-    workspace: 'w',
-    members: true,
-  };
-  const config = { ...ctx.config, agent };
-  const admin = { ...owner.ctx, config };
-  const member = { ...other.ctx, config };
-  await setAskCarrelAccess(admin, other.id, true);
-  const { item } = await createAccessToken(
-    member,
-    { name: 'Ask Carrel', scope: 'write' },
-    { ownAgent: true },
-  );
-  const mark = randomUUID();
-  await askedFor(member, item.id, { edition: library.ebook, work: 'narrate', usd: 1, mark });
-  await agreedInChat(member, chat, [mark]);
-  expect(await openAllowance(member, item.id, mark)).toBe(true);
+it.each(['revoke', 'remove'])(
+  'refuses member audio even with an allowance and clears it on %s',
+  async (action) => {
+    const agent = {
+      url: 'http://x',
+      api: 'http://x',
+      secret: SECRET,
+      key: 'k',
+      workspace: 'w',
+      members: true,
+    };
+    const config = { ...ctx.config, agent };
+    const admin = { ...owner.ctx, config };
+    const member = { ...other.ctx, config };
+    await setAskCarrelAccess(admin, other.id, true);
+    const { item, token } = await createAccessToken(
+      member,
+      { name: 'Ask Carrel', scope: 'write' },
+      { ownAgent: true },
+    );
+    const client = await connectAs(token, undefined, '?audio=1', createApp({ ...ctx, config }));
+    const tools = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(tools).not.toContain('ask_about_cost');
 
-  const pay = asked(speech('Hello.'));
-  const receipt = asked({}, `${AT}/generation?id=example`, { method: 'GET' });
-  for (const request of [pay, receipt]) {
-    expect(await checkRequest(member, chat, JSON.stringify(request))).toBe(true);
-    // Same database with member access switched off server-wide.
-    expect(await gate(request)).toEqual(SHUT);
-  }
-  if (action === 'remove') await removePerson(admin, other.id);
-  else await setAskCarrelAccess(admin, other.id, false);
-  expect(await checkRequest(member, chat, JSON.stringify(pay))).toBe(false);
-  expect(
-    await ctx.sql`select 1 from audio_allowances where token_id = ${item.id}::uuid`,
-  ).toHaveLength(0);
-});
+    // Even if an earlier version issued an allowance, it must not authorize a request.
+    const mark = randomUUID();
+    await askedFor(member, item.id, { edition: library.ebook, work: 'narrate', usd: 1, mark });
+    await agreedInChat(member, chat, [mark]);
+    expect(await openAllowance(member, item.id, mark)).toBe(true);
+
+    const pay = asked(speech('Hello.'));
+    const receipt = asked({}, `${AT}/generation?id=example`, { method: 'GET' });
+    for (const request of [pay, receipt])
+      expect(await checkRequest(member, chat, JSON.stringify(request))).toBe(false);
+    expect(await spent()).toBe(0);
+    if (action === 'remove') await removePerson(admin, other.id);
+    else await setAskCarrelAccess(admin, other.id, false);
+    expect(await checkRequest(member, chat, JSON.stringify(pay))).toBe(false);
+    expect(
+      await ctx.sql`select 1 from audio_allowances where token_id = ${item.id}::uuid`,
+    ).toHaveLength(0);
+  },
+);
 
 it('nothing goes out without a yes', async () => {
   expect(await gate(asked(speech('Hello.')))).toEqual(SHUT);

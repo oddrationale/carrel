@@ -117,7 +117,7 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
       const who = authInfo!.extra!.who as TokenIdentity;
       const catalog = await skillCatalog(app);
       const agent = String(authInfo!.extra!.agent);
-      const paidAudio = !!who.ownAgent && !!authInfo!.extra!.audio;
+      const paidAudio = who.user.role === 'owner' && !!who.ownAgent && !!authInfo!.extra!.audio;
       const tasks = tasksExtension(app, { who, agent });
       const server = new McpServer(
         { name: 'carrel', title: app.config.serverName, version: VERSION },

@@ -13,7 +13,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { AppCtx, PersonCtx } from './context.js';
-import { canAsk } from './people.js';
 import { mp3Seconds } from '../lib/mp3.js';
 import { errorKind, log } from '../lib/log.js';
 
@@ -75,7 +74,7 @@ async function spend(app: AppCtx, chat: string, work: AudioWork, cost: number): 
     where spent + ${cost} <= agreed and id = (
       select a.id from audio_allowances a join access_tokens t on t.id = a.token_id
       join users u on u.id = t.user_id
-      where ${canAsk(app)} and a.chat_id = ${chat}::uuid and a.work = ${work} and t.own_agent and t.scope = 'write'
+      where u.role = 'owner' and a.chat_id = ${chat}::uuid and a.work = ${work} and t.own_agent and t.scope = 'write'
         and a.opened_at > now() - ${VALID}::interval
       order by a.opened_at desc limit 1)
     returning id`;
@@ -87,7 +86,7 @@ async function hasAllowance(app: AppCtx, chat: string): Promise<boolean> {
   const found = await app.sql`
     select 1 from audio_allowances a join access_tokens t on t.id = a.token_id
     join users u on u.id = t.user_id
-    where ${canAsk(app)} and a.chat_id = ${chat}::uuid and t.own_agent and t.scope = 'write'
+    where u.role = 'owner' and a.chat_id = ${chat}::uuid and t.own_agent and t.scope = 'write'
       and a.opened_at > now() - ${VALID}::interval limit 1`;
   return found.length > 0;
 }

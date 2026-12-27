@@ -12,6 +12,7 @@ import {
   createAccessToken,
   signLink,
 } from '../src/services/tokens.js';
+import { deleteLeftPeople } from '../src/services/leaving.js';
 import { deleteLostComputers } from '../src/services/own-agent.js';
 import { removePerson } from '../src/services/people.js';
 import { asSystem } from '../src/services/system-viewer.js';
@@ -210,6 +211,46 @@ describe('turning it on and off', () => {
     expect(await checkAccessToken(ctx, token)).toBeNull();
     expect(await tokens()).toEqual([]);
   });
+});
+
+describe('when a removed account expires', () => {
+  const clean = () =>
+    deleteLeftPeople(
+      asSystem({ ...ctx, config: { ...ctx.config, agent: fake.config() } }, 'clean-up'),
+    );
+  const remains = async () =>
+    (await ctx.sql`select 1 from users where id = ${other.id}::uuid`).length;
+
+  beforeEach(async () => {
+    await removePerson(owner.ctx, other.id);
+    await ctx.sql`update users set removed_at = now() - interval '31 days' where id = ${other.id}::uuid`;
+  });
+
+  it('deletes an account with no chats', async () => {
+    expect(await clean()).toBe(1);
+    expect(await remains()).toBe(0);
+  });
+
+  it('keeps the id on failure and resumes through the last page with member access off', async () => {
+    const mine = randomUUID();
+    fake.threads.set(mine, { owner: owner.id, title: '', messages: [] });
+    const ids = Array.from({ length: 103 }, () => randomUUID());
+    for (const id of ids) {
+      const name = `carrel--${id}`;
+      fake.boxes.set(name, { created_at: new Date().toISOString() });
+      fake.threads.set(id, { owner: other.id, title: '', messages: [], boxes: [name] });
+    }
+    fake.broken = { at: new RegExp(`DELETE /threads/${ids[1]}`), status: 503 };
+    expect(await clean()).toBe(0);
+    expect(await remains()).toBe(1);
+    expect(fake.threads.has(ids[0]!)).toBe(false);
+    expect(fake.threads.has(ids[1]!)).toBe(true);
+    fake.broken = undefined;
+    expect(await clean()).toBe(1);
+    expect(await remains()).toBe(0);
+    expect([...fake.threads.keys()]).toEqual([mine]);
+    expect(fake.boxes.size).toBe(0);
+  }, 30000);
 });
 
 describe('who may use it', () => {

@@ -51,6 +51,8 @@ export const DeleteEditionEffects = z.object({
     ),
     /** Addition (level 37), only when there are any: how many highlights of theirs */
     highlights: z.number().optional(),
+    /** Addition (level 39), only when there are any: how many bookmarks of theirs */
+    bookmarks: z.number().optional(),
   }),
   /** Addition (level 38), only when there are any: how many highlights of theirs move, and to which ebook */
   highlightsMove: z
@@ -374,6 +376,7 @@ function editionWords(e: DeleteEditionEffects): Draft {
   const name = `“${edition.title}” (${edition.label}, ${fileSize(edition.sizeBytes)})`;
   const goes = [
     lost.place && `your ${edition.kind === 'audiobook' ? 'listening' : 'reading'} place in it`,
+    lost.bookmarks && `your bookmarks in it (${lost.bookmarks})`,
     lost.highlights && `your highlights in it (${lost.highlights}), with their notes`,
     lost.readAlongWith.length > 0 && `its read-along with ${quoted(lost.readAlongWith)}`,
     lost.transcript && 'its transcript',

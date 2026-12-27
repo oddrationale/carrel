@@ -178,6 +178,36 @@ describe('a preview', () => {
     );
   });
 
+  it('counts the bookmarks that go with it, only their own', async () => {
+    const add = (as: typeof asOwner, userId: string, editionId: string, locator: object) =>
+      as('PUT', `/bookmarks/${randomUUID()}`, {
+        userId,
+        editionId,
+        locator: { editionId, ...locator },
+        fraction: 0.4,
+        label: 'Chapter four',
+        name: null,
+        createdAt: '2025-01-01T00:00:00.000Z',
+        changedAt: '2025-01-01T00:00:00.000Z',
+      });
+    await shareBook(owner.ctx, library.book);
+    for (const [edition, locator] of [
+      [library.ebook, { cfi: 'epubcfi(/6/2!/4/2)' }],
+      [library.audiobook, { audioMs: 1000 }],
+    ] as const) {
+      await add(asOther, other.id, edition, locator);
+      expect((await preview(edition)).body.effects.lost).not.toHaveProperty('bookmarks');
+      await add(asOwner, owner.id, edition, locator);
+      await add(asOwner, owner.id, edition, locator);
+      const { effects } = (await preview(edition)).body;
+      expect(effects.lost.bookmarks).toBe(2);
+      expect(effects.lost).not.toHaveProperty('highlights');
+      const [what, ...rest] = effectWords(effects).paragraphs;
+      expect(what).toContain('your bookmarks in it (2)');
+      expect(rest.join()).not.toContain('bookmarks');
+    }
+  });
+
   it('fails as the change would', async () => {
     const { editions } = await asOwner('GET', `/books/${library.other}`);
     expect((await preview(editions[0].id)).body.error.code).toBe('last_edition');

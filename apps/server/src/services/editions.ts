@@ -48,7 +48,7 @@ import {
   remapAudioDerived,
 } from './derived.js';
 import { begins, holdAsker, mustBeAgreed, namedBook, noteDone, type How } from './effects.js';
-import { countHighlights, moveHighlights, nextHomeOf } from './marks.js';
+import { countMarks, moveHighlights, nextHomeOf } from './marks.js';
 import { bookDetail, getEdition, stateOfBooks, summariesByIds } from './books.js';
 import { badRequest, conflict } from '../lib/http.js';
 import { publish, type Audience } from '../lib/events.js';
@@ -798,7 +798,8 @@ async function effectsOfRemoving(
   const e = await getEdition(now, editionId);
   const items = await itemsWithEdition(now, editionId);
   const pairs = items.filter((d) => d.kind === 'read_along').flatMap((d) => d.sources);
-  const highlights = await countHighlights(now, editionId);
+  const bookmarks = await countMarks(now, 'bookmark', editionId);
+  const highlights = await countMarks(now, 'highlight', editionId);
   const next = highlights ? await nextHomeOf(now, editionId) : undefined;
   const to = book.editions.find((x) => x.id === next);
   const seenBy = within(audience, onlyMe(now))
@@ -841,6 +842,7 @@ async function effectsOfRemoving(
           })),
       ),
       ...(highlights && !to ? { highlights } : {}),
+      ...(bookmarks ? { bookmarks } : {}),
     },
     ...(to
       ? {

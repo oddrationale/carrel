@@ -37,7 +37,7 @@ itself.
 - **Read along.** Follow the highlighted text as the narration plays. Tap a sentence to jump the audio
   there.
 - **Use it from your own AI agent (optional).** Carrel is an [MCP](https://modelcontextprotocol.io) server.
-  Connect Claude, ChatGPT, Claude Code or Codex and ask it to find a passage, make flashcards or write
+  Connect Claude, ChatGPT, Gemini, Claude Code or Codex and ask it to find a passage, make flashcards or write
   chapter notes that stop where you are in the book. It comes with [skills](skills) for doing these well.
 - **Remember what you read.** Spaced-repetition flashcards (FSRS) for each book, with calm stats:
   no streaks, no nagging.

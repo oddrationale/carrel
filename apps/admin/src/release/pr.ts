@@ -30,6 +30,7 @@ export const SENSITIVE: { why: string; paths: string[] }[] = [
       'apps/server/src/lib/known-browser.ts',
       'apps/server/src/lib/one-time-code.ts',
       'apps/server/src/lib/origin.ts',
+      'apps/server/src/lib/public-json.ts',
       'apps/server/src/services/email-codes.ts',
       'apps/server/src/services/mail.ts',
       'apps/server/src/services/oauth-clients.ts',

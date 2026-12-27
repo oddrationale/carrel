@@ -94,6 +94,8 @@ export interface TokenIdentity {
   tokenName: string;
   scope: TokenScope;
   lastClient: string | null;
+  /** An app Carrel doesn't know signed in with it. It goes by the token's name, whatever else it calls itself. */
+  unknownApp?: boolean;
   user: Person;
 }
 

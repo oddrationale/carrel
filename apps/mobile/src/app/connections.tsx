@@ -151,6 +151,7 @@ export default function ConnectionsScreen() {
               <ListRow
                 key={t.id}
                 title={t.name}
+                titleLines={0}
                 caption={`${connectedBy(t.kind)} · ${scopeLabel(t.scope)} · ${usedLine(t)}`}
                 trailing={
                   <Text variant="caption" tone="danger">

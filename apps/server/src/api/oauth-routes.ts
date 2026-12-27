@@ -1,4 +1,5 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 import {
   ApiErrorBody,
   OAuthDecisionRequest,
@@ -15,9 +16,9 @@ import {
   issuerOf,
   mcpUrlOf,
   oauthAvailable,
-  OAuthProblem,
   tokenRequest,
 } from '../services/oauth.js';
+import { AUTH_METHODS, OAuthProblem, registerClient } from '../services/oauth-clients.js';
 import { callerKey } from './auth.js';
 import { ANYONE, IN_APP, needs, route } from './needs.js';
 import { bodyOf, errors, json, newRouter, ctxOf, type AppEnv } from './common.js';
@@ -25,12 +26,13 @@ import { bodyOf, errors, json, newRouter, ctxOf, type AppEnv } from './common.js
 const MAX_QUERY = 8 * 1024;
 
 /**
- * What the apps talk to: discovery, the start of the sign-in, and the token endpoint. The part the
+ * What the apps talk to: discovery, registering, the start of the sign-in, and the token endpoint. The part the
  * user sees is the web app's /connect page, on top of oauthApiRoutes below.
  */
 export function oauthRoutes(app: AppCtx) {
   const r = new OpenAPIHono<AppEnv>();
   const tokenLimiter = new RateLimiter(60, 60_000);
+  const registerLimiter = new RateLimiter(20, 60 * 60_000);
   if (!oauthAvailable(app)) return r;
   const issuer = issuerOf(app);
 
@@ -53,10 +55,11 @@ export function oauthRoutes(app: AppCtx) {
     issuer,
     authorization_endpoint: `${issuer}/oauth/authorize`,
     token_endpoint: `${issuer}/oauth/token`,
+    registration_endpoint: `${issuer}/oauth/register`,
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
-    token_endpoint_auth_methods_supported: ['none'],
+    token_endpoint_auth_methods_supported: AUTH_METHODS,
     code_challenge_methods_supported: ['S256'],
     scopes_supported: ['read', 'write', 'offline_access'],
     client_id_metadata_document_supported: true,
@@ -72,24 +75,42 @@ export function oauthRoutes(app: AppCtx) {
     return c.redirect(`/connect?request=${Buffer.from(query).toString('base64url')}`, 302);
   });
 
+  const tooMany = (c: Context<AppEnv>, seconds: number) => {
+    c.header('Retry-After', String(seconds));
+    return c.json({ error: 'temporarily_unavailable', error_description: 'Too many tries.' }, 429);
+  };
+  /** Answers with what went wrong, for the app. */
+  const refuse = (c: Context<AppEnv>, e: unknown) => {
+    if (!(e instanceof OAuthProblem)) throw e;
+    const body = { error: e.code, error_description: e.message };
+    if (e.code !== 'invalid_client') return c.json(body, 400);
+    c.header('WWW-Authenticate', 'Basic realm="Carrel"');
+    return c.json(body, 401);
+  };
+
+  r.post('/oauth/register', needs(ANYONE), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!registerLimiter.hit(callerKey(app, c))) return tooMany(c, 3600);
+    const metadata: unknown = await c.req.json().catch(() => null);
+    try {
+      return c.json(await registerClient(app, metadata), 201);
+    } catch (e) {
+      return refuse(c, e);
+    }
+  });
+
   r.post('/oauth/token', needs(ANYONE), async (c) => {
     c.header('Cache-Control', 'no-store');
-    if (!tokenLimiter.hit(callerKey(app, c))) {
-      c.header('Retry-After', '60');
-      return c.json(
-        { error: 'temporarily_unavailable', error_description: 'Too many tries.' },
-        429,
-      );
-    }
+    if (!tokenLimiter.hit(callerKey(app, c))) return tooMany(c, 60);
     const type = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
     const body = type === 'application/x-www-form-urlencoded' ? await c.req.text() : null;
     try {
       if (body === null)
         throw new OAuthProblem('invalid_request', 'Send a form (x-www-form-urlencoded).');
-      return c.json(await tokenRequest(app, new URLSearchParams(body)));
+      const form = new URLSearchParams(body);
+      return c.json(await tokenRequest(app, form, c.req.header('authorization')));
     } catch (e) {
-      if (!(e instanceof OAuthProblem)) throw e;
-      return c.json({ error: e.code, error_description: e.message }, 400);
+      return refuse(c, e);
     }
   });
 

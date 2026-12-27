@@ -401,7 +401,7 @@ function AnswerLink({ href, children }: { href: string; children: ReactNode }) {
     await playBook({ client, phone }, await client.book(bookId!), {
       editionId: page.edition,
       autoplay: false,
-      ...(page.at >= 0 ? { startAtMs: page.at } : {}),
+      ...(page.at >= 0 ? { startAtMs: page.at, visit: true } : {}),
     });
     router.push('/player');
   };

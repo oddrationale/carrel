@@ -321,12 +321,13 @@ function phoneCopy({ downloads }: Phone, editionId: string): AudioResponse | nul
 /**
  * Load a book's audiobook into the player (`editionId`, else `listenEdition`). Resumes from
  * `startAtMs`, else that edition's saved listening place. If it is already loaded, it only seeks/plays.
+ * `visit`: just to look at `startAtMs`. It is paused there, and the saved place stays until they play.
  * The first argument is the session of whoever listens (useSession).
  */
 export async function playBook(
   { client: c, phone: whose }: { client: CarrelClient; phone: Phone },
   book: PlayableBook,
-  opts: { autoplay?: boolean; startAtMs?: number; editionId?: string } = {},
+  opts: { autoplay?: boolean; startAtMs?: number; editionId?: string; visit?: boolean } = {},
 ) {
   // (They asked for it before someone else signed in.)
   if (whose.closed) return;
@@ -334,9 +335,11 @@ export async function playBook(
     ? book.editions.find((e) => e.id === opts.editionId && e.kind === 'audiobook')
     : listenEdition(book);
   if (!edition) throw new Error('This book has no audiobook.');
-  const autoplay = opts.autoplay ?? true;
+  const autoplay = !opts.visit && (opts.autoplay ?? true);
+  // (Its place is kept by that. And to seek would save the new one, so it is loaded anew.)
+  if (opts.visit) player.pause();
   // Already loaded: only seek/play. After a playback error, load it again (a new player).
-  if (store.book?.editionId === edition.id && !player.getState().idle) {
+  else if (store.book?.editionId === edition.id && !player.getState().idle) {
     const seek = opts.startAtMs !== undefined ? player.seekTo(opts.startAtMs) : undefined;
     if (autoplay) player.play();
     await seek;

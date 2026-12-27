@@ -420,6 +420,7 @@ describe('the viewer', () => {
       [
         // Before it's known who asks.
         'oauth.checkOAuthToken',
+        'oauth.describeRequest',
         'oauth.tokenRequest',
         'oauth-clients.askingClient',
         'oauth-clients.keepClient',

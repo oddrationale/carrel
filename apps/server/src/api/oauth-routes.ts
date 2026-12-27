@@ -139,7 +139,7 @@ export function oauthApiRoutes(app: AppCtx) {
     }),
     async (c) => {
       c.header('Cache-Control', 'no-store');
-      return c.json(await describeRequest(ctxOf(c), c.req.valid('query').request), 200);
+      return c.json(await describeRequest(app, c.req.valid('query').request), 200);
     },
   );
 

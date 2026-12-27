@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/oddrationale/carrel/compare/v0.36.0...v0.37.0) (2026-12-27)
+
+
+### New
+
+* **android:** Highlight text and write notes in EPUB books ([#427](https://github.com/oddrationale/carrel/issues/427)) ([bbeffe9](https://github.com/oddrationale/carrel/commit/bbeffe933e368eca3cacdab8f00244dea412b68b))
+
 ## [0.36.0](https://github.com/oddrationale/carrel/compare/v0.35.0...v0.36.0) (2026-12-26)
 
 

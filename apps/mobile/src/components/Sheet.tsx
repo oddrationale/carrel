@@ -172,7 +172,12 @@ export function Sheet(props: SheetProps) {
               style={{ backgroundColor: colors.outline }}
             />
             {scroll && !list ? (
-              <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>{said}</ScrollView>
+              <ScrollView
+                style={{ flexGrow: 0, flexShrink: 1 }}
+                keyboardShouldPersistTaps="handled"
+              >
+                {said}
+              </ScrollView>
             ) : (
               said
             )}

@@ -280,6 +280,17 @@ describe('a chat', () => {
     expect(JSON.stringify(fake.asked)).not.toContain(owner.session);
   });
 
+  it('does not open an answer stream for HEAD', async () => {
+    const path = `/threads/${randomUUID()}/runs/${randomUUID()}/stream`;
+    const res = await app.request('/api/v1/agent' + path, {
+      method: 'HEAD',
+      headers: { authorization: `Bearer ${owner.session}` },
+    });
+    expect(res.status).toBe(405);
+    expect(res.headers.get('allow')).toBe('GET');
+    expect(fake.asked).toEqual([]);
+  });
+
   it('streams the answer, with only what an app needs', async () => {
     const id = randomUUID();
     const res = await send(id);
@@ -306,7 +317,7 @@ describe('a chat', () => {
       [
         '402 {"type":"error","error":{"message":"request blocked by gateway policies: A limit"}}',
         'agent_limit',
-        'The AI spending limit is reached.',
+        'AI spending limit reached. Try again next month.',
       ],
       [`500 ${SECRET}`, 'agent_failed', 'Something went wrong. Try again.'],
       [

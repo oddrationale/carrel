@@ -19,6 +19,7 @@ type Request = {
   messages: { role: string; content: string | Block[] }[];
 };
 
+const person = randomUUID();
 /** What each request to Anthropic came to: refused, or the reasoning it still had */
 let asked: (string[] | 'refused')[];
 /** What Claude does next */
@@ -47,7 +48,8 @@ beforeEach(() => {
   asked = [];
   next = [];
   refuses = undefined;
-  vi.stubGlobal('fetch', async (_: string, init: { body: string }) => {
+  vi.stubGlobal('fetch', async (_: string, init: { body: string; headers: Headers }) => {
+    expect(init.headers.get('X-Gateway-Carrel-Person')).toBe(person);
     const { had, signature } = signed(JSON.parse(init.body) as Request);
     asked.push(had && !refuses ? had : 'refused');
     if (!had || refuses) {
@@ -93,7 +95,10 @@ function chat() {
   const checkpointer = new MemorySaver();
   return async (its: typeof READ_ONLY, what: string | Command) => {
     const agent = createDeepAgent({ model, middleware, checkpointer, ...its });
-    const config = { configurable: { thread_id: 'chat' }, streamMode: ['messages', 'values'] };
+    const config = {
+      configurable: { thread_id: 'chat', langgraph_auth_user: { mda_user_id: person } },
+      streamMode: ['messages', 'values'],
+    };
     const input = typeof what === 'string' ? { messages: [{ role: 'user', content: what }] } : what;
     let last: any;
     const events: AsyncIterable<any> = await agent.stream(input as never, config as never);

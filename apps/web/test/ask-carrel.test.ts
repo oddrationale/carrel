@@ -352,6 +352,11 @@ test('two questions are answered one by one', async ({ onTestFinished }) => {
   fake.lookUp();
   fake.ask('The first one goes.', 'The second one goes.');
   await expect.poll(() => yes(page).count()).toBe(2);
+  // (The second one brings something back.)
+  const red = await yes(page).evaluateAll((all) =>
+    all.map((b) => b.classList.contains('btn-danger-outline')),
+  );
+  expect(red).toEqual([true, false]);
   await no(page).first().click();
   await expect.poll(() => asked().length).toBe(2);
   expect(asked()[1]!.body.command.resume).toEqual({

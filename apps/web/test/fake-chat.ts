@@ -116,6 +116,7 @@ export async function fakeCarrel() {
           type: 'mcp_elicitation',
           server: 'carrel',
           tool: 'move_to_trash',
+          arguments: { book_ids: ['b1'], ...(i ? { restore: true } : {}) },
           requests: { [`agree_${i}`]: { mode: 'form', message, requestedSchema: {} } },
         },
       }));

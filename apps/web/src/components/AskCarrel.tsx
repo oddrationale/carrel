@@ -190,14 +190,23 @@ interface Question {
   id: string;
   key: string;
   words: string;
+  deletes: boolean;
 }
 function questionOf({ id, value }: { id?: string; value?: unknown }): Question[] {
-  const { type, requests } = (value ?? {}) as {
+  const {
+    type,
+    tool,
+    arguments: args,
+    requests,
+  } = (value ?? {}) as {
     type?: string;
+    tool?: string;
+    arguments?: { restore?: boolean };
     requests?: Record<string, { message: string }>;
   };
   const [first] = type === 'mcp_elicitation' ? Object.entries(requests ?? {}) : [];
-  return id && first ? [{ id, key: first[0], words: first[1].message }] : [];
+  const deletes = tool === 'delete_for_good' || (tool === 'move_to_trash' && !args?.restore);
+  return id && first ? [{ id, key: first[0], words: first[1].message, deletes }] : [];
 }
 /** LangSmith has no access to the library for this person. */
 const cantOpen = ({ value }: { value?: unknown }) =>
@@ -368,7 +377,7 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
                 </button>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className={`btn ${q.deletes ? 'btn-danger-outline' : 'btn-primary'}`}
                   aria-describedby={q.key}
                   onClick={() => reply(q, 'accept')}
                 >

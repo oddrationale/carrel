@@ -123,13 +123,7 @@ export function ReportsPage() {
             </button>
           </>
         }
-      >
-        <p className="text-body">
-          {deleting?.screenshot
-            ? 'The report and its screenshot are permanently deleted.'
-            : 'The report is permanently deleted.'}
-        </p>
-      </Dialog>
+      />
     </div>
   );
 }

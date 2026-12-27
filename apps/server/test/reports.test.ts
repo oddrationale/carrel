@@ -148,7 +148,7 @@ describe('sending and reading', () => {
     const big = Buffer.concat([PNG, Buffer.alloc(MAX_SCREENSHOT_BYTES)]);
     for (const [screenshot, message] of [
       [await uploadAs(asOther, page, 'x.png'), 'Choose a PNG'],
-      [await uploadAs(asOther, big), 'too large'],
+      [await uploadAs(asOther, big), 'under 10 MB'],
       [await uploadAs(asThird, PNG), '404'],
       [randomUUID(), '404'],
     ] as const)

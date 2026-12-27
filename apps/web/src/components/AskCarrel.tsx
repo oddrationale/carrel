@@ -130,7 +130,7 @@ function DeleteChat({
     <Dialog
       open
       onClose={onClose}
-      title="Delete this chat?"
+      title={`Delete “${chat.title || 'Chat'}”?`}
       width={440}
       footer={
         <>
@@ -148,9 +148,8 @@ function DeleteChat({
         </>
       }
     >
-      <p className="break-words">“{chat.title || 'Chat'}” is permanently deleted.</p>
       {del.isError && (
-        <p className="mt-3 text-danger" role="alert">
+        <p className="text-danger" role="alert">
           {errorMessage(del.error)}
         </p>
       )}

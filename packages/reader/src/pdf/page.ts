@@ -256,7 +256,7 @@ export class PdfPage {
     const box = (this.#leftOut = document.createElement('div'));
     box.className = 'left-out';
     const words = document.createElement('p');
-    words.textContent = 'This picture is too large to show on this device.';
+    words.textContent = 'This picture is too large to show.';
     box.append(words);
     const { onDownload } = this.ctx;
     if (onDownload) {

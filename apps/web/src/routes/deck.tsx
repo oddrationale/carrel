@@ -48,9 +48,7 @@ export function DeckPage() {
             Go to Study
           </Link>
         }
-      >
-        The book may be deleted.
-      </EmptyState>
+      />
     );
   }
 

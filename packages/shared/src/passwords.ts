@@ -7,15 +7,15 @@ export function passwordsLine(
   if (s.passwordsOff)
     return {
       text: s.passwords
-        ? 'Passwords are off, but they work until this server can send email again.'
-        : 'Passwords are off. Everyone signs in with a code by email.',
+        ? 'Off. Passwords still work while this server can’t send email.'
+        : 'Off. Everyone signs in with a code by email.',
       turn: s.owner ? 'on' : undefined,
     };
   if (!s.owner || !s.canSend) return undefined;
   // (Whoever turns them off has shown that they can sign in without one.)
   return s.emailConfirmed && s.emailUsed
-    ? { text: 'Everyone can sign in with a code by email instead.', turn: 'off' }
-    : { text: 'To turn off passwords for this server, sign in with a code by email once.' };
+    ? { text: 'Everyone can sign in with a code by email.', turn: 'off' }
+    : { text: 'To turn off passwords, first sign in with a code by email.' };
 }
 
 /** The question before passwords are turned off. It names everyone who couldn't sign in any more. */
@@ -23,9 +23,9 @@ export function passwordsOffWords(people: PersonOnServer[]) {
   const without = people.filter((p) => !p.removedAt && !p.emailConfirmed);
   return {
     title: 'Turn off passwords?',
-    text: 'Everyone will sign in with a code by email. You can turn passwords on again here.',
+    text: 'Everyone will sign in with a code by email.',
     warning: without.length
-      ? `${namesOf(without)} won’t be able to sign in. Ask them to confirm their email address first.`
+      ? `${namesOf(without)} won’t be able to sign in. Ask them to confirm their email first.`
       : undefined,
     button: without.length ? 'Turn off anyway' : 'Turn off',
     /** For the request: the server refuses when there is someone else by then. */

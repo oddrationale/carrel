@@ -142,8 +142,8 @@ export function editionSharingDone(
 /** Why a book can't be shared: others would find nothing of its own to open in it. */
 export const NOTHING_TO_SHARE = {
   no_files: 'This book has no files.',
-  all_hidden: 'The files others can open are hidden. Show one first.',
-  cannot_open: 'Carrel can’t open its files. Add an EPUB, PDF or audiobook first.',
+  all_hidden: 'Its ebooks and audiobooks are hidden. Show one first.',
+  cannot_open: 'Add an EPUB, PDF or audiobook first.',
 } as const;
 
 /** In a list, of a shared book: that some of the files added to it aren't shared yet. */
@@ -154,11 +154,10 @@ export const onlyYouLine = (files: number): string =>
  * What stopping means, always in the same words: whether someone added something is theirs to know. (It is also what
  * happens when a shared book is deleted for good, or goes into a book that isn't shared.)
  */
-export const OTHERS_KEEP = 'Others keep the files, notes and cards they added.';
+export const OTHERS_KEEP = 'Others keep what they added.';
 
 /** Before a shared book goes to the trash. */
-export const SHARED_IN_TRASH =
-  'Others can’t see books in the trash. After permanent deletion, others keep the files, notes and cards they added.';
+export const SHARED_IN_TRASH = 'Others can’t open books in the trash.';
 
 /**
  * That moving books into another changes who sees them, when it does. `share`: that what others couldn't see so far
@@ -183,8 +182,8 @@ export function movedSharing(
 
 /** What a book can be to the one it is merged into. */
 export const MERGE_AS = [
-  { as: 'companion', label: 'A workbook or guide', hint: 'Shown under Study.' },
-  { as: 'full', label: 'The same book', hint: 'Opens with Read or Listen.' },
+  { as: 'companion', label: 'A workbook or guide' },
+  { as: 'full', label: 'The same book' },
 ] as const;
 export type MergeAs = (typeof MERGE_AS)[number]['as'];
 
@@ -192,11 +191,9 @@ export type MergeAs = (typeof MERGE_AS)[number]['as'];
 export const mergeWords = (
   from: SharedBook & { title: string },
   into: SharedBook & { title: string },
-  as: MergeAs,
 ) => ({
   into: 'Keeps its title.',
-  // (A workbook's shelves aren't the book's.)
-  from: `Its files, places, cards${as === 'full' ? ', notes and shelves' : ' and notes'} move to the first book.`,
+  from: 'Its files, notes and cards move to the first book.',
   text: [movedSharing([from], into), 'This can’t be undone.'].filter((t) => !!t),
 });
 
@@ -248,7 +245,7 @@ export function notesLostLine(
     book.sharedBy && lost.every((i) => i.hiddenByOwner)
       ? `${name(book.sharedBy.name)} loses`
       : 'Others lose';
-  return `${who} ${all}, made from this file. What people downloaded stays with them.`;
+  return `${who} ${all}.`;
 }
 
 /** What “Move to new book” does and what is lost by it, before it does (#172). One paragraph each. */
@@ -273,10 +270,9 @@ export function separateWords(
   return {
     title: `Move “${editionName(edition)}” to a new book?`,
     text: [
-      `It leaves “${book.title}” and becomes a separate book${who ? ' that only you see' : ''}. You keep your place.`,
+      who && 'Only you will see the new book.',
       synced.length > 0 && `Its read-along with ${quotedList(synced)} is permanently deleted.`,
-      who &&
-        `${who} loses it, their place in it and any read-along they made with it. What people downloaded stays with them.`,
+      who && `${who} loses it, with their place and read-alongs.`,
       notesLostLine(book, notesOthersLose(book, edition)),
     ].filter((line) => typeof line === 'string'),
     button: 'Move',
@@ -295,14 +291,9 @@ export function sharingWords(books: { title: string }[], share: boolean, shelf?:
         title: `Share ${what}?`,
         text: shelf
           ? [
-              `Only shared books can go on “${shelf}”. Everyone on this server will be able to read, listen to and download ${it}, until you stop sharing.`,
+              `Only shared books can go on “${shelf}”. Everyone on this server can read, listen to and download ${it}.`,
             ]
-          : [
-              `Everyone on this server will be able to read, listen to and download ${it}.`,
-              // (Notes shared one by one before stay shared, and a screen that lists them says which.)
-              `Your ${one ? 'place' : 'places'}, cards and unshared notes stay private.`,
-              'You can stop sharing at any time.',
-            ],
+          : [`Everyone on this server can read, listen to and download ${it}.`],
         button: shelf ? 'Share and add' : 'Share',
         doing: 'Sharing',
         done: `Shared ${what}.`,
@@ -311,7 +302,7 @@ export function sharingWords(books: { title: string }[], share: boolean, shelf?:
         title: `Stop sharing ${what}?`,
         text: [
           `Only you will see ${it}. ${one ? 'It leaves' : 'They leave'} shared shelves.`,
-          `${OTHERS_KEEP} Those don’t come back if you share ${it} again.`,
+          OTHERS_KEEP,
         ],
         button: 'Stop sharing',
         doing: 'Stopping',
@@ -365,9 +356,7 @@ export const shelvesFor = (
 
 /** What deleting a shelf means, before it happens. */
 export const deleteShelfText = (shelf: Pick<Shelf, 'shared'>): string =>
-  shelf.shared
-    ? 'Everyone loses this shelf. The books stay in the library.'
-    : 'The books stay in your library.';
+  shelf.shared ? 'Everyone loses this shelf. The books stay.' : 'The books stay in your library.';
 
 /** So many go in one request: few enough to say how far it is, and to stop in between. */
 export const SHARE_AT_ONCE = 100;
@@ -382,7 +371,7 @@ function inTime<T>(answer: Promise<T>, ms: number): Promise<T> {
   let timer: unknown;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(new Error('Can’t reach the server. Check your connection and try again.')),
+      () => reject(new Error('Can’t reach the server. Check your connection.')),
       ms,
     );
   });

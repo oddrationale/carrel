@@ -119,7 +119,7 @@ describe('a preview', () => {
     });
     expect(effectWords(body.effects).paragraphs.join('\n')).toContain('“About it” (Summary)');
     expect(effectWords(body.effects).paragraphs[0]).toContain(
-      `is deleted from “${MARK} Nights by ${MARK} Author”`,
+      `is permanently deleted from “${MARK} Nights by ${MARK} Author”`,
     );
     expect(await rows()).toEqual(before);
     // The app gets the same, with a mark of its own.
@@ -163,9 +163,7 @@ describe('a preview', () => {
     });
     const [what, moves, others] = effectWords(effects).paragraphs;
     expect(what).not.toContain('highlights');
-    expect(moves).toBe(
-      `Your highlights in it (2), with their notes, move to “${MARK} Nights again” (EPUB).`,
-    );
+    expect(moves).toBe(`Your 2 highlights in it move to “${MARK} Nights again” (EPUB).`);
     expect(others).toMatch(/^Everyone else loses it/);
     expect(others).not.toContain('highlights');
 
@@ -173,9 +171,7 @@ describe('a preview', () => {
     const without = (await preview(library.ebook)).body.effects;
     expect(without.lost.highlights).toBe(2);
     expect(without).not.toHaveProperty('highlightsMove');
-    expect(effectWords(without).paragraphs[0]).toContain(
-      'your highlights in it (2), with their notes',
-    );
+    expect(effectWords(without).paragraphs[0]).toContain('2 highlights');
   });
 
   it('counts the bookmarks that go with it, only their own', async () => {
@@ -203,7 +199,7 @@ describe('a preview', () => {
       expect(effects.lost.bookmarks).toBe(2);
       expect(effects.lost).not.toHaveProperty('highlights');
       const [what, ...rest] = effectWords(effects).paragraphs;
-      expect(what).toContain('your bookmarks in it (2)');
+      expect(what).toContain('2 bookmarks');
       expect(rest.join()).not.toContain('bookmarks');
     }
   });

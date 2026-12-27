@@ -65,7 +65,7 @@ describe('what is said about a book and its files', () => {
       'Everyone sees “Emma”, so everyone will see “Workbook” too.',
     );
     expect(movedSharing([emma], { title: 'Mine' })).toBe(
-      'Only you see “Mine”, so “Emma” will no longer be shared or on a shared shelf. Others keep the files, notes and cards they added.',
+      'Only you see “Mine”, so “Emma” will no longer be shared or on a shared shelf. Others keep what they added.',
     );
     expect(movedSharing([emma], emma)).toBeUndefined();
     expect(onlyYouLine(1)).toBe('1 file only you see');
@@ -96,7 +96,7 @@ describe('what is said about a book and its files', () => {
   test('before stopping: that others may keep something, whether or not they have it', () => {
     const one = sharingWords([{ title: 'Emma' }], false);
     expect(one.title).toBe('Stop sharing “Emma”?');
-    const keep = 'Others keep the files, notes and cards they added.';
+    const keep = 'Others keep what they added.';
     expect(one.text.join(' ')).toContain(keep);
     const two = sharingWords([{ title: 'Emma' }, { title: 'Walden' }], false);
     expect(two.text.join(' ')).toContain(keep);

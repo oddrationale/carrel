@@ -8,7 +8,7 @@ export const REPORTS_SINCE = 30;
 /** The words of the form, the same in both apps. */
 export const REPORT_WORDS = {
   title: 'Report a problem',
-  whoSees: 'Your admin sees your report and your name.',
+  whoSees: 'Your admin sees this and your name.',
   field: 'What went wrong?',
   addScreenshot: 'Add screenshot',
   removeScreenshot: 'Remove screenshot',
@@ -19,7 +19,7 @@ export const REPORT_WORDS = {
   send: 'Send',
   sent: 'Report sent.',
   notAPicture: 'Choose a PNG, JPEG or WebP picture.',
-  tooLarge: 'The screenshot is too large. Choose one under 10 MB.',
+  tooLarge: 'Choose a screenshot under 10 MB.',
 } as const;
 
 /** The kind of page someone was on. Never a title, search words or an id. */

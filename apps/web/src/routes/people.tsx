@@ -146,8 +146,8 @@ export function PeoplePage() {
                   <p className="truncate text-body">{p.name}</p>
                   <p className="text-caption text-text-muted">
                     {new Date(p.keptUntil!) > new Date()
-                      ? `Their data will be permanently deleted on ${day(p.keptUntil!)}.`
-                      : 'Their data is being permanently deleted.'}
+                      ? `Permanently deleted on ${day(p.keptUntil!)}`
+                      : 'Being permanently deleted'}
                   </p>
                 </div>
                 {new Date(p.keptUntil!) > new Date() && (
@@ -207,8 +207,7 @@ function PersonRow({
         </p>
         {!you && canSend && !p.emailConfirmed && (
           <p className="flex items-start gap-1.5 text-caption text-warning">
-            <CircleAlert size={15} className="mt-0.5 flex-none" /> Email not confirmed. They can’t
-            sign in by email.
+            <CircleAlert size={15} className="mt-0.5 flex-none" /> Email not confirmed
           </p>
         )}
       </div>
@@ -295,7 +294,7 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
         </p>
         <CodeToPassOn made={made.code} />
         <p className="mt-4 text-caption text-text-muted">
-          Works once, until {day(made.code.expiresAt)}. Don’t share it with anyone else.
+          Works once, until {day(made.code.expiresAt)}.
         </p>
       </Dialog>
     );
@@ -332,10 +331,7 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
           submit();
         }}
       >
-        <p className="text-body">
-          They get their own library and can open the shared books. They can’t see your other books
-          or notes.
-        </p>
+        <p className="text-body">They get their own library and can open shared books.</p>
         <div className="field">
           <label htmlFor="invite-name">Name</label>
           <input
@@ -378,14 +374,14 @@ function InviteDialog({ canSend, onClose }: { canSend: boolean; onClose: () => v
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             aria-invalid={!!errors.email}
-            aria-describedby="invite-email-note"
+            aria-describedby={errors.email ? 'invite-email-err' : undefined}
           />
-          <p
-            id="invite-email-note"
-            className={errors.email ? 'err' : 'text-caption text-text-muted'}
-          >
-            {errors.email ?? 'They use this address to sign in.'}
-          </p>
+          {errors.email && (
+            <p className="err" id="invite-email-err">
+              {' '}
+              {errors.email}{' '}
+            </p>
+          )}
         </div>
         {errors.form && (
           <p className="text-caption text-danger" role="alert">
@@ -434,12 +430,11 @@ function RemoveDialog({ person, onClose }: { person: PersonOnServer | null; onCl
       }
     >
       <div className="flex flex-col gap-3 text-body">
+        <p>You can restore them until {until}.</p>{' '}
         <p>
-          They will be signed out and their agents disconnected. You can restore them until {until}.
-        </p>
-        <p>
-          After that, their account, private books, places, notes and cards are permanently deleted.
-          Their shared books become yours. Copies in backups and watched folders stay.
+          {' '}
+          Then their account, private books, notes and cards are permanently deleted. Their shared
+          books become yours.{' '}
         </p>
         {person?.onlyTheirs && (
           <p data-testid="only-theirs">{onlyTheirsLine(person.name, person.onlyTheirs)}</p>
@@ -489,9 +484,7 @@ function TakeBackDialog({
           </button>
         </>
       }
-    >
-      <p className="text-body">The link and code will stop working.</p>
-    </Dialog>
+    />
   );
 }
 
@@ -542,16 +535,11 @@ function HelpDialog({ person: p, onClose }: { person: PersonOnServer; onClose: (
             Send {p.name} the link or the code. You can’t see them again.
           </p>
           <CodeToPassOn made={made} />
-          <p className="mt-4 text-caption text-text-muted">
-            Works once, for 24 hours. Don’t share it with anyone else.
-          </p>
+          <p className="mt-4 text-caption text-text-muted">Works once, for 24 hours.</p>
         </>
       ) : (
         <div className="flex flex-col gap-3 text-body">
-          <p>
-            Anyone with this link can sign in as {p.name} once and set a new password. Carrel tells{' '}
-            {p.name} about it.
-          </p>
+          <p>Anyone with this link can sign in as {p.name} once and set a new password.</p>
           {error && (
             <p className="text-caption text-danger" role="alert">
               {error}

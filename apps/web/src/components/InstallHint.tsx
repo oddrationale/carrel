@@ -25,11 +25,11 @@ export function InstallSteps() {
 /** How to put Carrel on the home screen. */
 export function InstallDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
-    <Dialog open={open} onClose={onClose} title="Add Carrel to your home screen" closeButton>
+    <Dialog open={open} onClose={onClose} title="Add to Home Screen" closeButton>
       <InstallSteps />
       <p className="mt-4 text-caption text-text-muted">
-        {!isIOSSafari && 'Use Safari for these steps. '}Then open Carrel from the new icon. To sign
-        in, get a code in Settings → Devices and password.
+        {!isIOSSafari && 'Use Safari for these steps. '}Then open Carrel from the new icon and sign
+        in.
       </p>
     </Dialog>
   );
@@ -43,7 +43,7 @@ export function InstallHint() {
   return (
     <aside
       className="tonal-card flex items-start gap-3 py-3 pr-1 pl-4"
-      aria-label="Add Carrel to your home screen"
+      aria-label="Add to Home Screen"
       data-testid="install-hint"
     >
       <Smartphone size={22} strokeWidth={1.75} className="mt-0.5 flex-none" aria-hidden />

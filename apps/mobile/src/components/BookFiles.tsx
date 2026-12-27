@@ -10,7 +10,7 @@ import {
   fileLine,
   fileMoves,
   isLastShared,
-  LAST_SHARED_LEAVES,
+  LAST_SHARED,
   olderAudio,
   openable,
   separateWords,
@@ -146,7 +146,7 @@ export function BookFiles({
           },
         );
       } catch (err) {
-        if (isLastShared(err)) onLastShared(LAST_SHARED_LEAVES);
+        if (isLastShared(err)) onLastShared(LAST_SHARED);
         else snack.show(message(err));
       }
     });
@@ -163,7 +163,6 @@ export function BookFiles({
               key={m.to}
               icon={({ study: 'study', book: 'openBook', new: 'plus' } as const)[m.to]}
               label={m.label}
-              caption={m.hint}
               disabled={away || (m.to === 'new' && sure !== 'now')}
               onPress={() => move(e, m)}
             />

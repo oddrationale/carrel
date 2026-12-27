@@ -256,7 +256,7 @@ export function SavedViewBar() {
       <Dialog
         open={deleting}
         onClose={() => setDeleting(false)}
-        title="Delete this view?"
+        title={`Delete “${view.name}”?`}
         footer={
           <>
             <span className="flex-1" />
@@ -283,9 +283,7 @@ export function SavedViewBar() {
             </button>
           </>
         }
-      >
-        <p className="muted">The books stay in your library. This can’t be undone.</p>
-      </Dialog>
+      />
     </div>
   );
 }

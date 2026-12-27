@@ -147,10 +147,9 @@ export function SourcesPage() {
           <h2 id="folders-h" className="group-label">
             Watched folders
           </h2>
-          <p className="-mt-1 mb-3 text-caption text-text-muted">
-            New books in these folders are added automatically.
-            {lastScan ? ` Last scan: ${ago(lastScan)}.` : ''}
-          </p>
+          {lastScan && (
+            <p className="-mt-1 mb-3 text-caption text-text-muted">Last scan: {ago(lastScan)}</p>
+          )}
           <div className="card divide-y divide-border">
             {list.length === 0 && (
               <p className="px-4 py-6 text-caption text-text-muted">No folders yet.</p>
@@ -282,7 +281,7 @@ export function SourcesPage() {
       <Dialog
         open={!!removing}
         onClose={() => setRemoving(null)}
-        title="Stop watching this folder?"
+        title={`Stop watching “${removing?.label ?? ''}”?`}
         footer={
           <>
             <span className="flex-1" />
@@ -305,10 +304,7 @@ export function SourcesPage() {
           </>
         }
       >
-        <p className="text-body">
-          New books in <strong className="font-medium">{removing?.label}</strong> will no longer be
-          added. Books already in your library stay.
-        </p>
+        <p className="text-body">The books stay in your library.</p>
       </Dialog>
     </div>
   );
@@ -396,7 +392,7 @@ function AddSourceDialog({
       }
     >
       <p className="text-caption text-text-muted">
-        Carrel copies new books from this folder. The originals stay.
+        New books in this folder are added automatically.
       </p>
       <nav className="mt-4 flex flex-wrap items-center gap-1 text-caption" aria-label="Folder path">
         <button

@@ -91,10 +91,7 @@ describe('a file that an agent adds', () => {
     expect(said).toContain(`set_sharing with edition_id: ${short(e.id)} and shared: true`);
     const show = { edition_id: e.id, shared: true };
     const words = await asked('set_sharing', show);
-    expect(words).toMatch(
-      /Everyone who sees the book will be able to read, listen to and download “/,
-    );
-    expect(words).toContain('You can hide it again at any time.');
+    expect(words).toMatch(/Everyone who sees the book can read, listen to and download “/);
     expect(await agreed('set_sharing', show)).toMatch(/^Everyone can see it now\./);
     expect((await editionsFor(asOther, book)).map((x) => x.title)).toContain(title);
   }
@@ -347,10 +344,8 @@ describe('a hidden file', () => {
     await hide(library.extra);
     const show = { edition_id: library.extra, shared: true };
     const words = await asked('set_sharing', show);
-    expect(words).toContain(
-      `Only you see ${NIGHTS} now. When you share it, everyone will also be able`,
-    );
-    expect(words).not.toContain('Everyone who sees the book will');
+    expect(words).toContain(`Only you see ${NIGHTS} now. When you share it, everyone gets`);
+    expect(words).not.toContain('Everyone who sees the book');
     const said = await agreed('set_sharing', show);
     expect(said).toContain('Others will see it when the user shares the book');
     expect(said).not.toContain('Everyone can see it now');

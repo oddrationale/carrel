@@ -21,7 +21,7 @@ export class PdfError extends Error {
 }
 
 const signedOut = (cause?: unknown) =>
-  new PdfError('signed-out', 'You’re signed out. Sign in and open the book again.', { cause });
+  new PdfError('signed-out', 'You’re signed out. Sign in again.', { cause });
 
 export interface SourceOptions {
   url: string;
@@ -96,7 +96,7 @@ export class PdfSource {
         res.status === 206 ? new Uint8Array(await res.arrayBuffer()) : await this.#all(res);
       if (res.status === 206 && bytes.length === end - begin) return bytes;
       if (res.status === 200 && bytes.length === this.length) return bytes.slice(begin, end);
-      throw new PdfError('damaged', 'The file changed while it was open. Open it again.');
+      throw new PdfError('damaged', 'The file has changed. Open it again.');
     });
   }
 

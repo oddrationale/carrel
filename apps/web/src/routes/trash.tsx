@@ -59,8 +59,6 @@ export function TrashPage() {
 
   if (trash.isPending) return <PageLoading />;
   const items = trash.data?.items ?? [];
-  const days = trash.data?.days ?? 0;
-  const shared = items.filter((b) => b.shared).length;
 
   return (
     <div className="mx-auto flex max-w-[880px] flex-col gap-2">
@@ -70,11 +68,6 @@ export function TrashPage() {
         </Link>
       </div>
       <h1 className="text-display">Trash</h1>
-      {days > 0 && (
-        <p className="mb-2 text-caption text-text-muted">
-          Books are permanently deleted after {days} days in the trash.
-        </p>
-      )}
 
       {items.length === 0 ? (
         <EmptyState icon={<Trash2 size={28} />} title="The trash is empty" />
@@ -139,7 +132,7 @@ export function TrashPage() {
       <Dialog
         open={!!forGood}
         onClose={() => setForGood(null)}
-        title="Delete permanently?"
+        title={`Permanently delete “${forGood?.title ?? ''}”?`}
         footer={
           <>
             <span className="flex-1" />
@@ -162,11 +155,8 @@ export function TrashPage() {
           </>
         }
       >
-        <p className="text-body">
-          “{forGood?.title}” and its files, places, notes and cards are deleted. This can’t be
-          undone.
-        </p>
-        {forGood?.shared && <p className="mt-3 text-body">You shared it. {OTHERS_KEEP}</p>}
+        <p className="text-body">Its files, places, notes and cards are deleted too.</p>{' '}
+        {forGood?.shared && <p className="mt-3 text-body">{OTHERS_KEEP}</p>}
       </Dialog>
 
       <Dialog
@@ -197,13 +187,9 @@ export function TrashPage() {
       >
         <p className="text-body">
           {plural(items.length, 'book')} and their files, places, notes and cards are permanently
-          deleted. This can’t be undone.
+          deleted.
         </p>
-        {shared > 0 && (
-          <p className="mt-3 text-body">
-            {shared === items.length ? 'You shared' : `You shared ${shared} of`} them. {OTHERS_KEEP}
-          </p>
-        )}
+        {items.some((b) => b.shared) && <p className="mt-3 text-body">{OTHERS_KEEP}</p>}
       </Dialog>
     </div>
   );

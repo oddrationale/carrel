@@ -333,7 +333,7 @@ test('a book that changed while the question was open is shown again first', asy
     await expect.poll(() => yes.isEnabled()).toBe(true);
     take = 'two';
     await yes.click();
-    await ask.getByRole('alert').getByText('This changed while it was open').waitFor();
+    await ask.getByRole('alert').getByText('This has changed').waitFor();
     expect(sent).toEqual([]);
     await expect.poll(() => yes.isEnabled()).toBe(true);
     await yes.click();
@@ -390,7 +390,7 @@ test('whoever stops after some were shared hears that those are not on the shelf
     });
     const ask = await askToShare(page, 'Anchors', 'Currents');
     await ask.getByRole('button', { name: 'Share and add' }).click();
-    await ask.getByRole('alert').getByText('This changed while it was open').waitFor();
+    await ask.getByRole('alert').getByText('This has changed').waitFor();
     // The one that is shared can still go on alone.
     await ask.getByRole('button', { name: 'Add 1 shared' }).waitFor();
     await ask.getByRole('button', { name: 'Cancel' }).click();

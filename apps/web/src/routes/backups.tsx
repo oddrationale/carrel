@@ -66,7 +66,7 @@ export function BackupsPage() {
       </div>
       <h1 className="text-display">Backups</h1>
       <p className="text-caption text-text-muted">
-        Backups don’t include book files. Back up the library folder separately.
+        Book files aren’t included. Back them up separately.
       </p>
 
       <section aria-labelledby="schedule-h">
@@ -78,8 +78,7 @@ export function BackupsPage() {
             <div className="min-w-0 flex-1">
               <p className="text-body">{scheduleLabel(data?.schedule ?? null)}</p>
               <p className="text-caption text-text-muted">
-                Keeps the last {data?.keepDaily ?? 7} daily and {data?.keepWeekly ?? 4} weekly
-                backups.
+                Keeps {data?.keepDaily ?? 7} daily and {data?.keepWeekly ?? 4} weekly backups.
               </p>
             </div>
           </div>
@@ -97,8 +96,7 @@ export function BackupsPage() {
               </p>
               {!data?.offsite && (
                 <p className="text-caption text-text-muted">
-                  If the server’s disk fails, you lose the backups. Set up a storage bucket or
-                  download them.
+                  Download them, or set up a storage bucket.
                 </p>
               )}
             </div>
@@ -143,8 +141,8 @@ export function BackupsPage() {
                   {b.sizeBytes ? ` · ${bytes(b.sizeBytes)}` : ''}
                   {b.status === 'done' && data?.offsite
                     ? b.uploaded
-                      ? ' · Copied off the server'
-                      : ' · Not copied off the server'
+                      ? ' · Uploaded'
+                      : ' · Not uploaded'
                     : ''}
                 </p>
                 {b.status === 'failed' && (

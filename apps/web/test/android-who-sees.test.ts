@@ -540,7 +540,7 @@ describe('changing who sees something', () => {
     await t.who.change(book, [one], 'share');
     await t.who.yes();
     await vi.waitFor(() => expect(t.who.asked?.answers?.[0]?.mark).toBe('mark 2'));
-    expect(t.who.asked?.problem).toMatch(/This changed/);
+    expect(t.who.asked?.problem).toMatch(/This has changed/);
     await t.who.yes();
     expect(t.client.shareEdition).toHaveBeenLastCalledWith('one', true, 'mark 2');
   });
@@ -618,8 +618,7 @@ describe('changing who sees something', () => {
       expect(askedWords(t.who.asked!)).toMatchObject({
         title: 'Show 2 files to everyone?',
         paragraphs: [
-          'Everyone who sees “Emma” will be able to read, listen to and download:\nEPUB · 6 KB · a.epub\nEPUB · 6 KB · b.epub',
-          expect.any(String),
+          'Everyone who sees “Emma” can read, listen to and download:\nEPUB · 6 KB · a.epub\nEPUB · 6 KB · b.epub',
           expect.any(String),
         ],
       });

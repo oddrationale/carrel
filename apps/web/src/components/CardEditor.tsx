@@ -193,19 +193,9 @@ export function CardEditor({
         </div>
         <div className="flex items-center gap-4">
           <div className="min-w-0 flex-1">
-            <p className="text-body" id="susp-label">
-              Suspended
-            </p>
-            <p className="text-caption text-text-muted" id="susp-hint">
-              Skip this card in reviews.
-            </p>
+            <p className="text-body">Suspended</p>
           </div>
-          <Switch
-            checked={suspended}
-            onChange={setSuspended}
-            label="Suspended"
-            describedBy="susp-hint"
-          />
+          <Switch checked={suspended} onChange={setSuspended} label="Suspended" />
         </div>
         {errors.form && (
           <p className="err">

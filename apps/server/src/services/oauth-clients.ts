@@ -87,7 +87,7 @@ export async function oauthClient(app: AppCtx, id: string): Promise<OAuthClient>
   }
   if (id.length > 300 || !(isKnownApp(id) || isDocumentAddress(id)))
     throw badRequest(
-      'Carrel doesn’t know this app. Connect it again from the app, or create an access token in Settings → Connections.',
+      'Unknown app. Connect it again, or create an access token in Settings → Connections.',
       'unknown_client',
     );
   const hit = cache.get(id);

@@ -38,7 +38,7 @@ function problemOf(error: unknown): Problem | undefined {
       return { text: FAILED.message };
     }
   if (name === 'agent_limit' || name === 'agent_failed') return { text: message!, ended: true };
-  return { text: 'Can’t reach the server. Check your connection and try again.', lost: true };
+  return { text: 'Can’t reach the server. Check your connection.', lost: true };
 }
 
 /** Carrel's own question before it does something, in Carrel's words. A yes counts for just this one. */

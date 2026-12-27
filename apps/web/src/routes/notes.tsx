@@ -69,7 +69,7 @@ export function NotesPage() {
           </Link>
         }
       >
-        {nf ? 'It may be deleted.' : errorMessage(item.error)}
+        {!nf && errorMessage(item.error)}
       </EmptyState>
     );
   }
@@ -224,9 +224,6 @@ function NotesView({
           <p className="flex items-center gap-2 text-body-strong">
             <EyeOff size={20} strokeWidth={1.75} /> Spoiler warning
           </p>
-          <p className="text-caption text-text-muted">
-            This covers parts of the book you haven’t reached.
-          </p>
           <button type="button" className="btn" onClick={() => setShown(true)}>
             Show anyway
           </button>
@@ -235,7 +232,7 @@ function NotesView({
       <Dialog
         open={confirm}
         onClose={() => setConfirm(false)}
-        title="Delete this?"
+        title={`Delete “${item.title}”?`}
         footer={
           <>
             <span className="flex-1" />
@@ -259,8 +256,10 @@ function NotesView({
         }
       >
         <p className="text-body">
-          “{item.title}”{item.versions > 1 ? ` and its ${item.versions} versions` : ''} will be
-          deleted. {readByOthers && 'Others lose it too. '}This can’t be undone.
+          {item.versions > 1
+            ? `All ${item.versions} versions are permanently deleted.`
+            : 'It is permanently deleted.'}{' '}
+          {readByOthers && 'Others lose it too.'}
         </p>
       </Dialog>
     </article>

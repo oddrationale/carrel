@@ -389,12 +389,7 @@ export function createClient(opts: ClientOptions) {
       // (The connection can also go while the answer comes in.)
       text = await res.text();
     } catch (e) {
-      throw new ApiError(
-        0,
-        'network_error',
-        'Can’t reach the server. Check your connection and try again.',
-        e,
-      );
+      throw new ApiError(0, 'network_error', 'Can’t reach the server. Check your connection.', e);
     }
     if (serverLevel !== undefined) {
       heardLevel = serverLevel;
@@ -428,7 +423,7 @@ export function createClient(opts: ClientOptions) {
           err?.code ?? `http_${res.status}`,
           err?.message ??
             (res.status === 413
-              ? 'This file is too large for this server.'
+              ? 'This file is too large.'
               : res.statusText || `Request failed (${res.status})`),
           data,
         );

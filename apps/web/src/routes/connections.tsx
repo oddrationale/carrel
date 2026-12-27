@@ -26,7 +26,7 @@ const NBSP = ' ';
 /** One line for Settings: "2 connections · used 3 hours ago". */
 export function connectionsLine(tokens: AccessToken[] | undefined): string {
   if (!tokens) return NBSP;
-  if (!tokens.length) return 'Use your library from Claude, ChatGPT or Gemini';
+  if (!tokens.length) return 'Connect an AI agent';
   const last = tokens
     .map((t) => t.lastUsedAt)
     .filter((t): t is string => !!t)
@@ -60,7 +60,6 @@ export function ConnectionsPage() {
         </Link>
       </div>
       <h1 className="text-display">Connections</h1>
-      <p className="max-w-[60ch] text-body text-text-muted">Connect an AI agent to your library.</p>
 
       <section aria-labelledby="mcp-h">
         <h2 id="mcp-h" className="group-label">
@@ -282,13 +281,10 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
         }
       >
         <div className="flex flex-col gap-3">
-          <p className="text-body">Copy the token now. You can’t see it again.</p>
+          <p className="text-body">Copy it now. You can’t see it again.</p>
           <div data-testid="token-secret">
             <CodeBox code={made.token} label="the token" />
           </div>
-          <p className="text-caption text-text-muted">
-            Use it as a bearer token with the MCP address.
-          </p>
         </div>
       </Dialog>
     );
@@ -312,8 +308,7 @@ function NewTokenDialog({ open, onClose }: { open: boolean; onClose: () => void 
             disabled={create.isPending}
             data-testid="token-create"
           >
-            {create.isPending && <Spinner className="!h-4 !w-4" label="Making the token" />} Make
-            token
+            {create.isPending && <Spinner className="!h-4 !w-4" label="Creating" />} Create token
           </button>
         </>
       }
@@ -383,9 +378,7 @@ function RevokeDialog({ token, onClose }: { token: AccessToken | null; onClose: 
         </>
       }
     >
-      <p className="text-body">
-        {app ? 'It loses' : 'Agents that use it lose'} access immediately. Cards and notes stay.
-      </p>
+      {!app && <p className="text-body">Agents that use it lose access.</p>}
     </Dialog>
   );
 }

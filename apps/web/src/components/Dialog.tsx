@@ -20,7 +20,7 @@ export function Dialog({
   open: boolean;
   onClose: () => void;
   title?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   footer?: ReactNode;
   closeButton?: boolean;
   width?: number;
@@ -105,7 +105,7 @@ export function Dialog({
             )}
           </div>
         )}
-        <div className="dialog-body">{children}</div>
+        {!!children && <div className="dialog-body">{children}</div>}
         {footer && <div className="dialog-foot">{footer}</div>}
       </div>
     </div>,

@@ -116,7 +116,7 @@ export function createApp(ctx: AppCtx) {
         {
           error: {
             code: APP_TOO_OLD,
-            message: 'This app is too old for the server. Update Carrel.',
+            message: 'This app is too old. Update Carrel.',
           },
         },
         426,
@@ -245,7 +245,7 @@ export function createApp(ctx: AppCtx) {
       error: err instanceof Error ? (err.stack ?? err.message) : String(err),
     });
     return c.json(
-      { error: { code: 'internal', message: 'Something went wrong on the server. Try again.' } },
+      { error: { code: 'internal', message: 'Something went wrong. Try again.' } },
       500,
     );
   });

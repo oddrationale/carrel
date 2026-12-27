@@ -204,8 +204,7 @@ export async function turnPasswordsOff(ctx: PersonCtx, leaveOut: string[] = []):
       select id, name from users where removed_at is null and email_confirmed_at is null order by created_at`;
     if (out.some((u) => !leaveOut.includes(u.id)))
       throw conflict(
-        `${out.map((u) => u.name).join(', ')} can’t sign in without a password: no confirmed email address. ` +
-          'Ask them to confirm it first in Settings → Devices and password.',
+        `${out.map((u) => u.name).join(', ')} can’t sign in by email. Ask them to confirm their address in Settings → Devices and password.`,
         'people_left_out',
       );
     await tx`insert into settings (key, value) values ('passwords', '"off"'::jsonb)
@@ -308,9 +307,7 @@ export async function makeHelpCode(
 ): Promise<{ made: OneTimeCode; email: string | null }> {
   checkRunsServer(ctx);
   if (userId.toLowerCase() === ctx.viewer.userId)
-    throw badRequest(
-      'This link is for other people. For yourself, create a code in Settings → Devices and password.',
-    );
+    throw badRequest('For yourself, create a code in Settings → Devices and password.');
   const { email, ...made } = await ctx.sql.begin(async (tx) => {
     const [u] = await tx<{ email: string | null }[]>`
       select case when email_confirmed_at is not null then email end as email from users
@@ -363,8 +360,8 @@ export async function redeemCode(
   const useless = () =>
     badRequest(
       /^\d{3}\s?\d{3}$/.test(typed)
-        ? 'Enter the 6-digit code on the screen where you asked for it, or open the link in the email.'
-        : 'This code is wrong, used or expired.',
+        ? 'Enter this code where you asked for it, or open the link in the email.'
+        : 'Wrong or expired code.',
       'bad_code',
     );
   const [found] = await app.sql<{ id: string; user_id: string; kind: string }[]>`
@@ -379,10 +376,7 @@ export async function redeemCode(
   if (!found) throw useless();
   // (Whoever changes the password has to know it, or have been let in by someone who may.)
   if (found.kind === 'device' && req.newPassword)
-    throw badRequest(
-      'You can’t set a new password with a code from another device. Leave the password empty.',
-      'no_new_password',
-    );
+    throw badRequest('You can’t set a password with this code. Leave it empty.', 'no_new_password');
   const done = await useCode(app, found, req.newPassword ?? null, device);
   if (!done) throw useless();
   return done;

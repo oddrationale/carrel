@@ -663,7 +663,9 @@ describe('writing over MCP', () => {
     const older = { edition_id: audioId };
     const asked = await tool(client, 'delete_for_good', { what: 'replaced_audio', ...older });
     expect(asked.isError).toBe(true);
-    expect(asked.text).toMatch(/Nothing was changed.*1 older audio file of .* is deleted:/s);
+    expect(asked.text).toMatch(
+      /Nothing was changed.*1 older audio file of .* is permanently deleted:/s,
+    );
     expect((await app.request(url)).status).toBe(200);
     const code = /and code: (\S+)/.exec(asked.text)![1]!;
     expect(await ok(client, 'delete_for_good', { what: 'replaced_audio', ...older, code })).toMatch(

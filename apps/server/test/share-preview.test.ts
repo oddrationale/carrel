@@ -220,7 +220,7 @@ describe('books of which none can be shared', () => {
     expect(res.status).toBe(409);
     const { error } = (await res.json()) as { error: { message: string } };
     expect(error.message).toContain('This book has no files');
-    expect(error.message).toContain('The files others can open are hidden');
+    expect(error.message).toContain('Its ebooks and audiobooks are hidden');
   });
 
   it('are so to an agent too', async () => {
@@ -230,6 +230,6 @@ describe('books of which none can be shared', () => {
       shared: true,
     }).catch((e: Error) => e.message);
     expect(said).toContain('This book has no files');
-    expect(said).toContain('The files others can open are hidden');
+    expect(said).toContain('Its ebooks and audiobooks are hidden');
   });
 });

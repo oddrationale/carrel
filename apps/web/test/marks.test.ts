@@ -243,7 +243,7 @@ test('says so when the server can’t be reached', async ({ onTestFinished }) =>
   const { page, server } = await open('/read/e1', onTestFinished);
   server.down = true;
   await button(page).click();
-  await page.getByText('Can’t save the bookmark. Check your connection and try again.').waitFor();
+  await page.getByText('Can’t save the bookmark. Check your connection.').waitFor();
   await label(page, 'Add bookmark');
   server.down = false;
   await button(page).click();
@@ -252,11 +252,9 @@ test('says so when the server can’t be reached', async ({ onTestFinished }) =>
   await button(page).click();
   const dialog = page.getByRole('dialog', { name: 'Bookmark' });
   await dialog.getByRole('button', { name: 'Delete' }).click();
-  await dialog
-    .getByText('Can’t delete the bookmark. Check your connection and try again.')
-    .waitFor();
+  await dialog.getByText('Can’t delete the bookmark. Check your connection.').waitFor();
   await dialog.getByRole('button', { name: 'Save' }).click();
-  await dialog.getByText('Can’t save the bookmark. Check your connection and try again.').waitFor();
+  await dialog.getByText('Can’t save the bookmark. Check your connection.').waitFor();
 }, 60_000);
 
 test('a narrow window with read-along has the list at the title', async ({ onTestFinished }) => {
@@ -384,9 +382,7 @@ test('select text and pick a colour, then give it a note', async ({ onTestFinish
   await dialog.getByRole('radio', { name: 'Blue' }).click();
   server.lost = true;
   await dialog.getByRole('button', { name: 'Save' }).click();
-  await dialog
-    .getByText('Can’t save the highlight. Check your connection and try again.')
-    .waitFor();
+  await dialog.getByText('Can’t save the highlight. Check your connection.').waitFor();
   expect(await dialog.getByLabel('Note').inputValue()).toBe('  Remember this  ');
   // They type on. The change without an answer goes again as it was, and then the new text.
   await dialog.getByLabel('Note').fill('Remember this today');
@@ -468,7 +464,7 @@ test('on a touch screen the bar is at the bottom', async ({ onTestFinished }) =>
   await bar(page).getByRole('button', { name: 'Listen from here' }).waitFor();
   server.lost = true;
   await bar(page).getByRole('button', { name: 'Blue' }).tap();
-  const message = page.getByText('Can’t save the highlight. Check your connection and try again.');
+  const message = page.getByText('Can’t save the highlight. Check your connection.');
   // Above the bar, not over it.
   await expect.poll(async () => (await message.boundingBox())!.y).toBeLessThan(box.y - 30);
   await bar(page).getByRole('button', { name: 'Yellow' }).tap();

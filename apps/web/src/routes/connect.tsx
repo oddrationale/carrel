@@ -57,7 +57,7 @@ export function ConnectPage() {
           <FormError>
             {request
               ? errorMessage(asked.error)
-              : 'This link is not complete. Start again from the app.'}
+              : 'This link is incomplete. Start again from the app.'}
           </FormError>
           <Link to="/" className="btn btn-block">
             Go to Library
@@ -110,19 +110,18 @@ export function ConnectPage() {
         <p className="text-caption text-text-muted" data-testid="connect-return">
           {app.unknown ? (
             <>
-              Only allow this if you started connecting this app yourself, and you trust{' '}
-              {app.local ? 'the program' : 'this address'}. What it reads is sent there. You can
-              disconnect it in Settings → Connections.
+              Only allow this if you started it yourself, and you trust{' '}
+              {app.local ? 'the program' : 'this address'}. What it reads is sent there.
             </>
           ) : app.local ? (
             <>
-              Only allow this if you started connecting {app.name} yourself, on this computer. What
-              it reads is sent to a program on this computer (<b>{app.returnHost}</b>).
+              Only allow this if you started it yourself on this computer. What it reads is sent to
+              a program here (<b>{app.returnHost}</b>).
             </>
           ) : (
             <>
-              Only allow this if you started connecting {app.name} yourself. What it reads is sent
-              to <b>{app.returnHost}</b>. You can disconnect it in Settings → Connections.
+              Only allow this if you started it yourself. What it reads is sent to{' '}
+              <b>{app.returnHost}</b>.
             </>
           )}
         </p>

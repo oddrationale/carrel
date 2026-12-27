@@ -46,9 +46,7 @@ export function DevicesPage() {
           ))}
           {items.length > 1 && (
             <div className="flex min-h-[72px] items-center gap-4 py-3 pr-3 pl-4">
-              <p className="min-w-0 flex-1 text-caption text-text-muted">
-                Devices are signed out after 90 days without use.
-              </p>
+              <span className="flex-1" />
               <button
                 type="button"
                 className="btn btn-sm flex-none"
@@ -68,8 +66,7 @@ export function DevicesPage() {
         </h2>
         <div className="card flex flex-col gap-3 px-4 py-4">
           <p className="text-body">
-            On the other device, open {location.origin}, choose “Use a one-time code” and enter the
-            code.
+            On the other device, open {location.origin}, choose “Use a one-time code” and enter it.
           </p>
           <DeviceCode />
         </div>
@@ -84,7 +81,6 @@ export function DevicesPage() {
         <div className="card divide-y divide-border overflow-hidden">
           {(signIn.data?.passwords ?? true) && (
             <Line
-              text="Signs out your other devices."
               button="Change password"
               onClick={() => setChanging(true)}
               testid="change-password"
@@ -110,7 +106,7 @@ function Line({
   busy,
 }: {
   title?: string;
-  text: string;
+  text?: string;
   button?: string;
   onClick?: () => void;
   testid?: string;
@@ -120,7 +116,7 @@ function Line({
     <div className="flex min-h-[72px] flex-wrap items-center gap-x-4 gap-y-2 py-3 pr-3 pl-4">
       <div className="min-w-0 flex-[1_1_240px]">
         {title && <p className="text-body break-words">{title}</p>}
-        <p className="text-caption text-text-muted">{text}</p>
+        {text && <p className="text-caption text-text-muted">{text}</p>}
       </div>
       {button && (
         <button
@@ -161,17 +157,12 @@ function EmailSection({ settings: s }: { settings: SignInSettings }) {
           <>
             <Line
               title={s.email}
-              text={
-                s.emailConfirmed
-                  ? 'Confirmed. You can sign in with a code by email.'
-                  : 'Not confirmed. Send a test email to sign in by email.'
-              }
+              text={s.emailConfirmed ? 'Confirmed' : 'Not confirmed'}
               button="Send test email"
               onClick={() => setSending('test')}
               testid="test-email"
             />
             <Line
-              text="Use another address to sign in."
               button="Change address"
               onClick={() => setSending('change')}
               testid="change-email"
@@ -281,13 +272,14 @@ function EmailDialog({
           submit();
         }}
       >
-        <p className="text-body break-words">
-          {pending
-            ? `Enter the code sent to ${pending.email}. It works for 15 minutes.`
-            : change
-              ? 'We’ll send a code to the new address.'
-              : `We’ll send a code to ${own}.`}
-        </p>
+        {(pending || !change) && (
+          <p className="text-body break-words">
+            {' '}
+            {pending
+              ? `Enter the code sent to ${pending.email}.`
+              : `We’ll send a code to ${own}.`}{' '}
+          </p>
+        )}
         {pending ? (
           <EmailCodeField value={code} onChange={setCode} error={error} />
         ) : (

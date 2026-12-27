@@ -11,7 +11,7 @@ export function ReloadBar() {
     >
       {old && (
         <div className="snack" data-testid="reload-bar">
-          <span>Carrel was updated. Reload this page to use the new version.</span>
+          <span>Carrel was updated.</span>
           <button type="button" onClick={() => location.reload()}>
             Reload
           </button>

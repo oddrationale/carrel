@@ -265,7 +265,7 @@ describe('the 6-digit code', () => {
     expect((await enter('made-up', mine.code)).code).toBe('code_over');
     const typed = await useCode(mine.code);
     expect(typed.code).toBe('bad_code');
-    expect(typed.message).toContain('6-digit code on the screen');
+    expect(typed.message).toContain('where you asked for it');
     expect((await enter(mine.request, mine.code)).status).toBe(200);
   });
 

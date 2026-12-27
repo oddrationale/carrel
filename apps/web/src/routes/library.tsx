@@ -405,10 +405,9 @@ function ChoosingFor({ shelf }: { shelf: Shelf }) {
         >
           Choose books for {shelf.name}
         </h2>
-        <p className="text-caption text-text-muted">
-          To select several in a row, select the first, then Shift-click or hold the last.
-          {shelf.shared && ' Everyone can see this shelf.'}
-        </p>
+        {shelf.shared && (
+          <p className="text-caption text-text-muted">Everyone can see this shelf.</p>
+        )}
       </div>
       <button type="button" className="btn btn-sm flex-none" onClick={() => selection?.end()}>
         Cancel
@@ -597,9 +596,7 @@ function Home() {
               Upload books
             </Link>
           }
-        >
-          Upload EPUBs, PDFs or audiobooks.
-        </EmptyState>
+        />
       </WithSelectionBar>
     );
   }
@@ -819,9 +816,7 @@ function WhoseBooks({ whose, by }: { whose: 'mine' | 'shared'; by?: string }) {
               Upload books
             </Link>
           }
-        >
-          Only you can see books you upload, until you share them.
-        </EmptyState>
+        />
       </WithSelectionBar>
     );
   if (!sharing.length)
@@ -1042,9 +1037,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
               Go to Shelves
             </Link>
           }
-        >
-          It may be deleted.
-        </EmptyState>
+        />
       </WithSelectionBar>
     );
   return (
@@ -1170,7 +1163,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
       <Dialog
         open={confirm && !!shelf}
         onClose={() => setConfirm(false)}
-        title="Delete this shelf?"
+        title={`Delete “${name ?? ''}”?`}
         footer={
           <>
             <span className="flex-1" />
@@ -1188,7 +1181,7 @@ function FilteredBooks({ kind, id: given }: { kind: 'author' | 'shelf' | 'series
           </>
         }
       >
-        <p className="muted">{deleteShelfText(shelf ?? {})} This can’t be undone.</p>
+        <p className="muted">{deleteShelfText(shelf ?? {})}</p>
       </Dialog>
       {kind === 'shelf' && (
         <ShelfNameDialog
@@ -1330,9 +1323,7 @@ function ShelvesView({ whose }: { whose?: ShelfLibrary }) {
           {group.shelves.length === 0 ? (
             <EmptyState
               title={group.whose === 'shared' ? 'No shared shelves yet' : 'No shelves yet'}
-            >
-              {group.whose === 'shared' && 'Everyone can see a shared shelf and add shared books.'}
-            </EmptyState>
+            />
           ) : (
             <div className="-mx-4 grid sm:grid-cols-2">
               {group.shelves.map((s) => (
@@ -1593,9 +1584,7 @@ function SearchResults({ q }: { q: string }) {
               )}
             </div>
           }
-        >
-          Check the spelling or try another word.
-        </EmptyState>
+        />
         {bar}
       </>
     );

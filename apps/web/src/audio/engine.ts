@@ -52,9 +52,9 @@ const STALL_MS = 6_000;
 const RETRY_FOR_MS = 5 * 60_000;
 const RETRY_MAX_DELAY_MS = 30_000;
 export const WAITING_FOR_CONNECTION = 'Waiting for connection…';
-const RETRY = 'Can’t reach the server. Press Play to try again.';
-const UNPLAYABLE = 'Can’t play this part of the audiobook.';
-const SIGN_IN = 'Sign in again to keep listening.';
+const RETRY = 'Can’t reach the server. Try again.';
+const UNPLAYABLE = 'Can’t play this audiobook.';
+const SIGN_IN = 'Sign in again.';
 /** iOS: get the next file ready when this much of the current one is left (in seconds of listening). */
 const PREPARE_SEC = 60;
 /** iOS, with the screen locked: start the next file this long before the current one ends. */
@@ -907,7 +907,7 @@ class AudioEngine {
     if (!placeSender.isElsewhere(progress, this.interruptedAt)) return false;
     this.placeChanged = false;
     this.interruptedAt = null;
-    this.stopWithError('Listening continued on another device.');
+    this.stopWithError('Playing on another device.');
     const ms = progress.locator.audioMs ?? Math.round(progress.fraction * this.snap.durationMs);
     this.moved = { ...places.moved(), at: Date.parse(progress.updatedAt) };
     this.lastSavedMs = ms;

@@ -137,8 +137,8 @@ export function invalidateLibrary() {
 
 export function errorMessage(err: unknown, fallback = 'Something went wrong. Try again.'): string {
   if (err instanceof ApiError) {
-    if (err.status === 0) return 'Can’t reach the server. Check your connection and try again.';
-    if (err.code === 'rate_limited') return 'Too many tries. Wait a minute and try again.';
+    if (err.status === 0) return 'Can’t reach the server. Check your connection.';
+    if (err.code === 'rate_limited') return 'Too many tries. Wait 1 minute.';
     return err.message || fallback;
   }
   return fallback;

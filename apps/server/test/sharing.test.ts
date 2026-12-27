@@ -531,10 +531,7 @@ describe('agents', () => {
       (await as('GET', `/books/${library.book}`)).editions.some((e: any) => e.id === id);
 
     // Their own file on someone else's book.
-    await refused(
-      set(other, added.draft, true, false),
-      /Nothing was changed.*will be able to read.*“Pip’s/s,
-    );
+    await refused(set(other, added.draft, true, false), /Nothing was changed.*can read.*“Pip’s/s);
     expect(await sees(asThird, added.draft)).toBe(false);
     expect(await set(other, added.draft, true)).toContain('shared: false');
     expect(await sees(asThird, added.draft)).toBe(true);
@@ -567,9 +564,7 @@ describe('agents', () => {
     const { name } = owner;
     await refused(
       set(other, added.audio, true, false),
-      new RegExp(
-        `Only “${name}”, who owns the book, will be able to .* download “Pip aloud”.*They hide it`,
-      ),
+      new RegExp(`Only “${name}” can .* download “Pip aloud”`),
     );
     expect(await set(other, added.audio, true)).toContain(
       `Shared with “${name}” only. They hide it from others.`,

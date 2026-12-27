@@ -80,7 +80,7 @@ test('Settings turns it on and off, only for whoever runs a server that has it',
   await expect
     .poll(() => ai.getByRole('radio', { name: 'Read only' }).getAttribute('aria-checked'))
     .toBe('true');
-  await ai.getByText('It asks you before it deletes or shares.').waitFor();
+  await ai.getByText('It asks before deleting or sharing.').waitFor();
   await ai.getByRole('radio', { name: 'Full access' }).click();
   await expect.poll(() => fake.agent).toMatchObject({ on: true, scope: 'write' });
   await page.reload();
@@ -213,7 +213,7 @@ test('what goes wrong is said in one line, and Try again asks once more', async 
   // Nobody answers at all.
   fake.down = true;
   await again.click();
-  await alert.getByText('Can’t reach the server. Check your connection and try again.').waitFor();
+  await alert.getByText('Can’t reach the server. Check your connection.').waitFor();
   fake.down = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect.poll(() => fake.chat.run!.open.size).toBe(1);
@@ -325,8 +325,7 @@ test('chats are listed, opened, and deleted after a question', async ({ onTestFi
 
   await page.getByRole('button', { name: 'Chats' }).click();
   await page.getByRole('button', { name: 'Delete “First question”' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Delete this chat?' });
-  await dialog.getByText('“First question” is permanently deleted.').waitFor();
+  const dialog = page.getByRole('dialog', { name: 'Delete “First question”?' });
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   expect(fake.chats.size).toBe(2);
   await page.getByRole('button', { name: 'Delete “First question”' }).click();

@@ -64,7 +64,7 @@ export function sendingText(s: Sending<unknown>): string {
 function why(e: unknown): string {
   if (!(e instanceof ApiError)) return 'Something went wrong. Try again.';
   if (e.code === 'duplicate') return 'This book is already in your library.';
-  if (e.code === 'in_trash') return 'This book is in the trash. You can restore it there.';
+  if (e.code === 'in_trash') return 'This book is in the trash.';
   return lostConnection(e) ? 'Connection lost. Try again.' : e.message;
 }
 const lostConnection = (e: unknown) =>
@@ -155,7 +155,7 @@ export function createBookSender<F extends { name: string; size: number }>({
           throw new ApiError(
             400,
             'unsure',
-            'Connection lost. Check if the book is in your library before you try again.',
+            'Connection lost. Check your library before you try again.',
           );
         if (!(e instanceof ApiError && e.code === 'too_many_jobs')) throw e;
         change(s.id, { text: 'Waiting' });

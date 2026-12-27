@@ -74,8 +74,7 @@ export async function invite(
   checkRunsServer(ctx);
   const { email = null } = req;
   if (req.send && !email) throw badRequest('Enter an email address.', 'email_needed');
-  if (!email && !ctx.config.mail)
-    throw badRequest('Enter an email address. They use it to sign in.', 'email_needed');
+  if (!email && !ctx.config.mail) throw badRequest('Enter an email address.', 'email_needed');
   const code = newCode();
   const row = await ctx.sql.begin(async (tx) => {
     // (One at a time, so that two at once don't both find the address free.)
@@ -96,7 +95,7 @@ export async function invite(
       throw conflict('This address already has an invitation. Delete it first.', 'already_invited');
     if (open.length >= MOST_INVITATIONS)
       throw conflict(
-        `You have ${MOST_INVITATIONS} open invitations, the maximum. Delete one first.`,
+        `You have ${MOST_INVITATIONS} open invitations. Delete one first.`,
         'too_many',
       );
     const [r] = await tx<InvitationRow[]>`
@@ -120,17 +119,14 @@ export async function takeBackInvitation(ctx: PersonCtx, id: string): Promise<vo
   checkRunsServer(ctx);
   const gone =
     await ctx.sql`delete from sign_in_codes where id = ${id}::uuid and kind = 'invitation'`;
-  if (!gone.count) throw notFound('This invitation is used, deleted or expired.');
+  if (!gone.count) throw notFound('Invitation not found.');
 }
 
 // ---------------------------------------------------------------------------- for whoever was invited
 
 /** The same for every invitation that doesn't work, whatever the reason. */
 const useless = () =>
-  badRequest(
-    'This invitation is wrong, used, deleted or expired. Ask your admin for a new one.',
-    'bad_code',
-  );
+  badRequest('This invitation doesn’t work. Ask your admin for a new one.', 'bad_code');
 
 async function open(app: AppCtx, code: string): Promise<InvitationRow> {
   const [r] = await app.sql<InvitationRow[]>`
@@ -174,7 +170,7 @@ export async function acceptInvitation(
   const proof = req.emailCode ? await provesAddress(app, req.email, req.emailCode) : null;
   const confirmed = !!proof || (same && i.mailed);
   if (!confirmed && !(same && byPassword))
-    throw badRequest('Confirm this address with the code from the email.', 'email_code_needed');
+    throw badRequest('Enter the code from the email.', 'email_code_needed');
 
   // (Without passwords there is one that nobody knows: signing in with it never works.)
   const hash = await hashPassword(req.password ?? newToken());
@@ -197,7 +193,7 @@ export async function acceptInvitation(
       if (proof) {
         const shown = await tx`
           delete from sign_in_codes where id = ${proof.id}::uuid and expires_at > clock_timestamp()`;
-        if (!shown.count) throw badRequest('This code is expired. Get a new one.', 'code_over');
+        if (!shown.count) throw badRequest('This code has expired. Get a new one.', 'code_over');
       }
       const [user] = await tx<Person[]>`
         insert into users (name, email, password_hash, role, email_confirmed_at)

@@ -1776,14 +1776,16 @@ export const OAuthRequestQuery = z.object({ request: z.string().min(1).max(12_00
 export const OAuthRequestResponse = z.object({
   app: z
     .object({
-      /** e.g. "Claude" */
+      /** e.g. "Claude". With `unknown`: what the app calls itself, or its host when that would mislead */
       name: z.string(),
-      /** Who vouches for the app, e.g. "claude.ai" */
+      /** Where the app's details come from, e.g. "claude.ai". For an app that registered itself, `returnHost` */
       host: z.string(),
       /** Where the browser goes after approving, e.g. "claude.ai" */
       returnHost: z.string(),
       /** The answer goes to a program on the user's own computer */
       local: z.boolean(),
+      /** Addition (level 39): Carrel can't confirm who made this app */
+      unknown: z.boolean().optional(),
     })
     .optional(),
   /** What the app may be given; the first is suggested */

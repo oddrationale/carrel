@@ -142,6 +142,7 @@ export function createApp(ctx: AppCtx) {
     '/api/v1/auth/invitation',
     '/api/v1/auth/invitation/email',
     '/api/v1/auth/invitation/accept',
+    '/oauth/register',
     '/oauth/token',
   ])
     app.use(p, small);

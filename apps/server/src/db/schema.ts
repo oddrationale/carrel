@@ -146,7 +146,7 @@ export const accessTokens = pgTable('access_tokens', {
     .references(() => users.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   tokenHash: text('token_hash').unique(),
-  /** OAuth connections: the app's client ID (the https address of its metadata) */
+  /** OAuth connections: the app's client ID (the https address of its metadata, or an id in oauth_clients) */
   clientId: text('client_id'),
   /** The last characters, to tell tokens apart ('' for OAuth connections) */
   hint: text('hint').notNull(),
@@ -178,6 +178,22 @@ export const oauthCodes = pgTable('oauth_codes', {
   connectionId: uuid('connection_id').references(() => accessTokens.id, { onDelete: 'set null' }),
 });
 
+/**
+ * Apps that registered themselves to sign in (RFC 7591), such as Gemini. Not anyone's: one can serve several people.
+ * One that nobody approved goes after a day.
+ */
+export const oauthClients = pgTable('oauth_clients', {
+  id: text('id').primaryKey(),
+  /** What it calls itself; '' without a name, or with one that would mislead */
+  name: text('name').notNull(),
+  redirectUris: jsonb('redirect_uris').$type<string[]>().notNull(),
+  /** For an app that shows with a secret who it is */
+  secretHash: text('secret_hash'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  /** When somebody last allowed it */
+  approvedAt: ts('approved_at'),
+});
+
 /** Access and refresh tokens of OAuth connections. Used refresh tokens stay, to notice reuse. */
 export const oauthTokens = pgTable(
   'oauth_tokens',
@@ -188,6 +204,7 @@ export const oauthTokens = pgTable(
       .references(() => accessTokens.id, { onDelete: 'cascade' }),
     kind: text('kind').$type<'access' | 'refresh'>().notNull(),
     expiresAt: ts('expires_at').notNull(),
+    /** A refresh token: when it was spent. An access token: its first use */
     usedAt: ts('used_at'),
   },
   (t) => [index('oauth_tokens_connection_idx').on(t.connectionId)],

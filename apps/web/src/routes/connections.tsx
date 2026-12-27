@@ -26,7 +26,7 @@ const NBSP = ' ';
 /** One line for Settings: "2 connections · used 3 hours ago". */
 export function connectionsLine(tokens: AccessToken[] | undefined): string {
   if (!tokens) return NBSP;
-  if (!tokens.length) return 'Use your library from Claude, ChatGPT or Codex';
+  if (!tokens.length) return 'Use your library from Claude, ChatGPT or Gemini';
   const last = tokens
     .map((t) => t.lastUsedAt)
     .filter((t): t is string => !!t)

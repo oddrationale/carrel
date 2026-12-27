@@ -176,7 +176,7 @@ export function mcpEndpoint(app: AppCtx): (c: Context<AppEnv>) => Promise<Respon
         );
       }
       const client = clientOf(parsedBody);
-      if (client && client !== who.lastClient) {
+      if (client && client !== who.lastClient && !who.unknownApp) {
         who.lastClient = client;
         await rememberClient(app, who.tokenId, client);
       }

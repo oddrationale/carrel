@@ -13,6 +13,7 @@ const BOOKKEEPING = [
   'backups',
   'jobs',
   'needs_look',
+  'oauth_clients',
   'oauth_codes',
   'oauth_tokens',
   'removed_objects',

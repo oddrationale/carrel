@@ -424,6 +424,43 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'POST /backups': () => ({ path: '/backups', other: 403 }),
   'GET /backups/:id/download': (l) => ({ path: `/backups/${l.backup}/download`, other: 403 }),
 
+  // Carrel AI, on a server without it (with it: own-agent.test.ts).
+  'GET /agent': () => ({ path: '/agent', other: 403 }),
+  'PUT /agent': () => ({ path: '/agent', body: { on: true }, other: 403, owner: 404 }),
+  'GET /agent/threads': () => ({ path: '/agent/threads', other: 403, owner: 404 }),
+  'GET /agent/threads/:id/state': (l) => ({
+    path: `/agent/threads/${l.book}/state`,
+    other: 403,
+    owner: 404,
+  }),
+  'GET /agent/threads/:id/runs': (l) => ({
+    path: `/agent/threads/${l.book}/runs?status=running`,
+    other: 403,
+    owner: 404,
+  }),
+  'POST /agent/threads/:id/runs/stream': (l) => ({
+    path: `/agent/threads/${l.book}/runs/stream`,
+    body: { input: { messages: [{ content: 'Hello' }] } },
+    other: 403,
+    owner: 404,
+  }),
+  'GET /agent/threads/:id/runs/:run/stream': (l) => ({
+    path: `/agent/threads/${l.book}/runs/${l.book}/stream`,
+    other: 403,
+    owner: 404,
+  }),
+  'POST /agent/threads/:id/stop': (l) => ({
+    path: `/agent/threads/${l.book}/stop`,
+    body: {},
+    other: 403,
+    owner: 404,
+  }),
+  'DELETE /agent/threads/:id': (l) => ({
+    path: `/agent/threads/${l.book}`,
+    other: 403,
+    owner: 404,
+  }),
+
   // Problem reports: anyone sends one, only whoever runs the server reads them.
   'POST /reports': () => ({
     path: '/reports',

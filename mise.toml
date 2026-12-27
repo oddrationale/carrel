@@ -116,6 +116,10 @@ run = "node --import vite-plus/register src/release/live.ts"
 description = "Put Carrel's own agent (apps/agent) on LangSmith, with the settings in ~/.config/carrel/agent.env; -- --check changes nothing"
 run = "node apps/admin/src/agent/deploy.ts"
 
+[tasks."agent:key"]
+description = "Check that LANGSMITH_SERVER_KEY (in ~/.config/carrel/agent.env) can do what the Carrel server needs it for"
+run = "node apps/admin/src/agent/key.ts"
+
 [tasks.deploy]
 description = "Have the hosting platform deploy the branch `live` again (CARREL_DEPLOY_WEBHOOK) and wait for it; -- --force while jobs run"
 dir = "{{config_root}}/apps/admin"

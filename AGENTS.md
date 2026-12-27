@@ -90,7 +90,7 @@ code from an email, and `check:live` then uses the session it saves.
 
 `mise run agent:deploy` puts `apps/agent` on LangSmith; `-- --check` only looks at its settings and builds it. The
 settings are in `~/.config/carrel/agent.env` (`apps/admin/src/agent/deploy.ts` lists them). `mda dev` writes the key to
-`.env` and `.mda` in `apps/agent`: delete both afterwards.
+`.env` and `.mda` in `apps/agent`: delete both afterwards. `mise run agent:key` checks a LangSmith key for the server.
 
 **Check the live server in a browser only with `mise run check:live`.** Never open it with Playwright, a browser
 tool or a script of your own: the web app saves the reading place when a tab closes, and Playwright's request

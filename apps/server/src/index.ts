@@ -154,6 +154,7 @@ async function agentReads() {
 /** What the owner should know about email: in the log, as in Settings. */
 async function checkMail(ctx: AppCtx) {
   if (config.mailProblem) log.warn(config.mailProblem);
+  if (config.agentProblem) log.warn(config.agentProblem);
   if ((await passwordsSetOff(ctx)) && (await passwordsWork(ctx)))
     log.warn('Passwords are turned off, but this server can’t send email, so they work for now.');
 }

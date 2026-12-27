@@ -1,0 +1,2 @@
+ALTER TABLE "access_tokens" ADD COLUMN "own_agent" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "access_tokens_own_agent_idx" ON "access_tokens" USING btree ("user_id") WHERE "access_tokens"."own_agent";

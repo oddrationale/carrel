@@ -333,7 +333,7 @@ export async function sendToChat(
     gone,
   });
   const run = new RegExp(`/runs/(${UUID})$`).exec(res.headers.get('content-location') ?? '')?.[1];
-  return { body: seenEvents(res.body!), ...(run ? { run } : {}) };
+  return { body: seenEvents(res.body!, run), ...(run ? { run } : {}) };
 }
 
 /** As MCP has it: a yes comes with what was filled in, and Carrel's questions have nothing to fill in. */
@@ -353,7 +353,7 @@ export async function joinChat(
   const modes = new URLSearchParams(STREAM_MODES.map((m) => ['stream_mode', m]));
   const path = `/threads/${id}/runs/${run}/stream?${modes.toString()}`;
   const res = await ask(ctx, 'GET', path, { gone, last });
-  return { body: seenEvents(res.body!), run };
+  return { body: seenEvents(res.body!, run), run };
 }
 
 /** Ends what is being written, and what waits. LangSmith forgets the words of a cut answer, so they are put back. */

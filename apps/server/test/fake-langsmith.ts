@@ -36,6 +36,8 @@ export class FakeLangSmith {
   broken: { at: RegExp; status: number } | undefined;
   /** Keeps answers going until they are stopped */
   slow = false;
+  /** Secrets are only stored once this is done */
+  waits: Promise<void> | undefined;
   private server = createServer((req, res) => void this.answer(req, res));
 
   async start() {
@@ -52,6 +54,7 @@ export class FakeLangSmith {
     this.threads.clear();
     this.broken = undefined;
     this.slow = false;
+    this.waits = undefined;
   }
   config(): AgentConfig {
     const url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
@@ -78,6 +81,7 @@ export class FakeLangSmith {
       const [, , , what, id] = path.split('/');
       if (what === 'principals') return json(200, { principal: { id: `p-${body.subject}` } });
       if (what === 'connections') {
+        await this.waits;
         const { owner_id, value } = body.credential;
         if (this.kept.has(owner_id)) return json(409, {});
         this.kept.set(owner_id, { id: randomUUID(), value });
@@ -171,6 +175,8 @@ export class FakeLangSmith {
       { ...metadata, langgraph_node: 'm' },
     ]);
     res.write(': heartbeat\n\n');
+    res.write(`event: constructor\ndata: {"a":"${SECRET}"}\n\n`);
+    res.write(`event: values\ndata: ${SECRET}\n\n`);
     // In pieces, and in the middle of a letter
     const last = Buffer.from(
       `event: values\r\ndata: ${JSON.stringify({ messages: [...thread.messages, HELLO], __interrupt__: [{ ...QUESTION, config }], config })}\r\n\r\n`,

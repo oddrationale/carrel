@@ -118,22 +118,36 @@ async function secretsOf(ctx: PersonCtx) {
 const revoke = (ctx: PersonCtx) => ctx.sql`
   delete from access_tokens where user_id = ${ctx.viewer.userId}::uuid and own_agent`;
 
-/** The old token ends first, and the new one only starts to work once LangSmith has it: what fails in between leaves it off. */
+/** Changes of one person run one after the other, or LangSmith could end up with another token than the last one. */
+const turns = new Map<string, Promise<void>>();
+function inTurn(ctx: PersonCtx, change: () => Promise<void>): Promise<void> {
+  const before = turns.get(ctx.viewer.userId) ?? Promise.resolve();
+  const mine = before.catch(() => {}).then(change);
+  turns.set(ctx.viewer.userId, mine);
+  return mine;
+}
+
 export async function setOwnAgent(ctx: PersonCtx, on: boolean): Promise<OwnAgent> {
   agentOf(ctx);
+  // (At once, also when an earlier change still waits for LangSmith.)
   await revoke(ctx);
-  if (on) {
+  await inTurn(ctx, async () => {
+    await revoke(ctx);
     const token = newAccessToken();
-    const secrets = await secretsOf(ctx);
-    await secrets.forget();
-    await secrets.keep(token);
-    await createAccessToken(ctx, { name: 'Carrel AI', scope: 'read' }, { token, ownAgent: true });
-  } else {
-    // (What LangSmith still has opens nothing any more, so it's off either way.)
-    await secretsOf(ctx)
-      .then((s) => s.forget())
-      .catch(() => {});
-  }
+    // Before LangSmith gets it: then whatever revokes it meanwhile is the last word, and nothing brings it back.
+    if (on)
+      await createAccessToken(ctx, { name: 'Carrel AI', scope: 'read' }, { token, ownAgent: true });
+    try {
+      const secrets = await secretsOf(ctx);
+      await secrets.forget();
+      if (on) await secrets.keep(token);
+    } catch (e) {
+      // (What LangSmith still has opens nothing any more, so it's off either way.)
+      if (!on) return;
+      await revoke(ctx);
+      throw e;
+    }
+  });
   return getOwnAgent(ctx);
 }
 

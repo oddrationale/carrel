@@ -78,7 +78,13 @@ function seenEvent(text: string): string {
   const [id] = field('id');
   // (A comment keeps the connection open while nothing happens.)
   if (!event) return text.startsWith(':') ? ':\n\n' : '';
-  const seen = EVENTS[event]?.(JSON.parse(field('data').join('\n') || 'null'));
+  if (!Object.hasOwn(EVENTS, event)) return '';
+  let seen: unknown;
+  try {
+    seen = EVENTS[event]!(JSON.parse(field('data').join('\n') || 'null'));
+  } catch {
+    // (Its text would be in the error, and so in the log.)
+  }
   if (!seen) return '';
   return `event: ${event}\ndata: ${JSON.stringify(seen)}\n${id ? `id: ${id}\n` : ''}\n`;
 }

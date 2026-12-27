@@ -50,3 +50,16 @@ it('says which right is missing', async () => {
     expect(steps.find((s) => !s.ok)?.what).toBe(what);
   }
 });
+
+it('isn’t content with answers that say nothing', async () => {
+  for (const [at, what] of [
+    [/principals/, 'name a person'],
+    [/GET/, 'find it'],
+  ] as const) {
+    const { ask } = langsmith();
+    const empty: typeof fetch = async (url, init) =>
+      at.test(`${init?.method} ${String(url)}`) ? Response.json({ items: [] }) : ask(url, init);
+    const steps = await checkKey(env, empty);
+    expect(steps.find((s) => !s.ok)?.what).toBe(what);
+  }
+});

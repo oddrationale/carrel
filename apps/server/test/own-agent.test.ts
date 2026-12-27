@@ -117,6 +117,37 @@ describe('turning it on and off', () => {
     expect(await checkAccessToken(ctx, token!)).toBeNull();
   });
 
+  it('stays off when that comes while LangSmith still stores the token, and on when it’s the last word', async () => {
+    const revoke = async () => {
+      const [t] = await tokens();
+      await app.request(`/api/v1/access-tokens/${t!.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${owner.session}` },
+      });
+    };
+    for (const [last, stays] of [
+      [() => call('PUT', '', { on: false }), false],
+      [revoke, false],
+      [() => call('PUT', '', { on: true }), true],
+    ] as const) {
+      fake.asked = [];
+      let go = () => {};
+      fake.waits = new Promise((done) => (go = done));
+      const first = call('PUT', '', { on: true });
+      await vi.waitFor(() => expect(fake.asked.at(-1)?.path).toMatch(/connections$/));
+      const [waiting] = await tokens();
+      const second = last();
+      // It has ended before LangSmith answers.
+      await vi.waitFor(async () => expect(await tokens()).not.toContainEqual(waiting));
+      go();
+      expect((await first).status).toBe(200);
+      await second;
+      expect((await call('GET', '')).json.on).toBe(stays);
+      if (stays) expect(await checkAccessToken(ctx, kept()[0]!)).not.toBeNull();
+      else expect(await tokens()).toEqual([]);
+    }
+  });
+
   it('is off once the token is revoked in Connections, or with all agents', async () => {
     await call('PUT', '', { on: true });
     const [t] = await tokens();

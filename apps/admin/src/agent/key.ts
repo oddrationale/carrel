@@ -32,7 +32,7 @@ export async function checkKey(env: Env, ask: typeof fetch = fetch): Promise<Ste
     method: string,
     path: string,
     body?: unknown,
-    right = [200],
+    good = (_answer: any, status: number) => status < 300,
   ) => {
     const res = await ask(api + path, {
       method,
@@ -42,53 +42,34 @@ export async function checkKey(env: Env, ask: typeof fetch = fetch): Promise<Ste
       signal: AbortSignal.timeout(20_000),
     });
     const text = await res.text();
-    steps.push({ what, ok: right.includes(res.status), got: res.status });
-    return res.ok && text ? JSON.parse(text) : undefined;
+    const answer = res.ok && text ? JSON.parse(text) : undefined;
+    steps.push({ what, ok: good(answer, res.status), got: res.status });
+    return answer;
   };
 
   const auth = '/v1/agent-auth';
-  const person = await step(
-    'name a person',
-    'POST',
-    `${auth}/principals`,
-    {
-      provider: 'trusted_backend',
-      issuer: workspace,
-      subject: randomUUID(),
-    },
-    [200, 201],
+  const madeUp = { provider: 'trusted_backend', issuer: workspace, subject: randomUUID() };
+  const idOf = (answer: any): string | undefined => answer?.principal?.id;
+  const owner_id = idOf(
+    await step('name a person', 'POST', `${auth}/principals`, madeUp, (a) => !!idOf(a)),
   );
-  const owner_id: string | undefined = person?.principal?.id;
   if (owner_id) {
     const owner = { owner_type: 'user', owner_id };
-    await step(
-      'store a secret for them',
-      'POST',
-      `${auth}/connections`,
-      {
-        slug: 'carrel',
-        display_name: 'Carrel',
-        credential: { kind: 'secret', ...owner, value: 'made up' },
-      },
-      [200, 201],
-    );
-    const mine = `${auth}/credentials?${new URLSearchParams({ ...owner, slug: 'carrel' })}`;
-    const found = await step('find it', 'GET', mine);
-    for (const c of found?.items ?? [])
-      if (c.owner_id === owner_id)
-        await step(
-          'delete it',
-          'DELETE',
-          `${auth}/credentials/${c.credential_id}`,
-          undefined,
-          [200, 204],
-        );
-    const left = await step('see that it’s gone', 'GET', mine);
-    if (left?.items?.length !== 0) steps.at(-1)!.ok = false;
+    await step('store a secret for them', 'POST', `${auth}/connections`, {
+      slug: 'carrel',
+      display_name: 'Carrel',
+      credential: { kind: 'secret', ...owner, value: 'made up' },
+    });
+    const list = `${auth}/credentials?${new URLSearchParams({ ...owner, slug: 'carrel' })}`;
+    // (Theirs only, whatever else the list has.)
+    const theirs = (a: any) => a?.items?.find((c: any) => c.owner_id === owner_id)?.credential_id;
+    const it = theirs(await step('find it', 'GET', list, undefined, (a) => !!theirs(a)));
+    if (it) await step('delete it', 'DELETE', `${auth}/credentials/${it}`);
+    await step('see that it’s gone', 'GET', list, undefined, (a) => !!a?.items && !theirs(a));
   }
   // (For later: a chat that works with files has a sandbox, which is deleted with it. Not found: it may delete.)
   const box = `/v2/sandboxes/boxes/carrel-key-check-${randomUUID().slice(0, 8)}`;
-  await step('delete a sandbox', 'DELETE', box, undefined, [204, 404]);
+  await step('delete a sandbox', 'DELETE', box, undefined, (_, got) => [204, 404].includes(got));
   return steps;
 }
 

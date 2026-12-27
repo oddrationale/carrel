@@ -181,6 +181,13 @@ it('a transcript costs by the length of the audio, or by its size when that is m
   const before = await spent();
   expect(await gate(asked(transcript(short), LISTEN))).toEqual(OPEN);
   expect((await spent()) - before).toBe(Math.ceil((9 / 3600) * 200_000));
+  // Many key terms with a second of audio: the service charged $0.000338 for that.
+  const tiny = audio.subarray(0, 30 * 144);
+  expect(mp3Seconds(tiny)).toBeCloseTo(1.08, 2);
+  const keyterms = Array.from({ length: 101 }, (_, i) => `term ${i}`);
+  const now = await spent();
+  expect(await gate(asked(transcript(tiny, { keyterms }), LISTEN))).toEqual(OPEN);
+  expect((await spent()) - now).toBe(338);
 });
 
 it('a yes is for one kind of work, one chat, and the last book', async () => {
@@ -193,6 +200,11 @@ it('a yes is for one kind of work, one chat, and the last book', async () => {
   // What is left of it doesn't add to the next one.
   await agree(0.0001);
   expect(await gate(asked(speech('x'.repeat(100))))).toEqual(SHUT);
+  // Three days count from the yes, also when the question was open for a while.
+  await agree(1);
+  await ctx.sql`update audio_allowances set created_at = created_at - interval '3 days'`;
+  await askedFor(owner.ctx, token, { edition: library.ebook, work: 'narrate', usd: 1, mark: 'm9' });
+  expect(await gate(asked(speech('Hi')))).toEqual(OPEN);
   await ctx.sql`update audio_allowances set opened_at = opened_at - interval '3 days'`;
   expect(await gate(asked(speech('Hi')))).toEqual(SHUT);
 });
@@ -216,8 +228,8 @@ it('refuses whatever isn’t exactly what the scripts send, and takes nothing of
   const odd: Record<string, object> = {
     'another model': asked(speech('Hello.', { model: 'elevenlabs/eleven-v4' })),
     'a second model': asked(speech('Hello.', { models: ['elevenlabs/eleven-v4'] })),
-    'a model twice': asked(hello.replace('}', ',"model":"fish-audio/s3-pro"}')),
-    'spaces outside': asked(hello.replace(',', ', ')),
+    'a model twice': asked(`${hello.slice(0, -1)},"model":"fish-audio/s3-pro"}`),
+    'spaces outside': asked(`${hello} `),
     'text that isn’t UTF-8': asked('', undefined, { body_base64: '/////w==' }),
     'no JSON': asked('Once upon a time'),
     'a cut body': asked(hello, undefined, { body_truncated: true }),

@@ -74,7 +74,7 @@ export function registerPaidAudio(env: ToolEnv) {
       }
       // (Carrel itself heard the yes, in the chat. What the agent says about it doesn't count.)
       if (!code || !(await openAllowance(ctx, who.tokenId, code)))
-        throw badRequest('Nobody said yes to this in the chat. Nothing can be spent.');
+        throw badRequest('The user hasn’t said yes to this in the chat.');
       return `They said yes. You can spend up to $${usd.toFixed(2)}.`;
     },
   );

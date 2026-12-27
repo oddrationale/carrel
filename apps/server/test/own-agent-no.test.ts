@@ -320,7 +320,7 @@ it('a yes that only the agent tells of is none', async () => {
   await graph.invoke(new Command({ resume: { [q!.id]: accept } }), {
     configurable: { thread_id: chat },
   });
-  expect((await results()).at(-1)!.text).toContain('Nobody said yes');
+  expect((await results()).at(-1)!.text).toContain('hasn’t said yes');
   expect(await piece()).toBe(false);
 });
 

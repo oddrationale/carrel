@@ -30,7 +30,8 @@ export async function askedFor(
   a: { edition: string; work: AudioWork; usd: number; mark: string },
 ): Promise<void> {
   await ctx.sql`
-    delete from audio_allowances where token_id = ${tokenId}::uuid and created_at < now() - ${VALID}::interval`;
+    delete from audio_allowances where token_id = ${tokenId}::uuid
+      and coalesce(opened_at, created_at) < now() - ${VALID}::interval`;
   await ctx.sql`
     insert into audio_allowances (token_id, edition_id, work, mark, agreed)
     values (${tokenId}::uuid, ${a.edition}::uuid, ${a.work}, ${a.mark}, ${Math.round(a.usd * 1e6)})
@@ -97,7 +98,9 @@ const AT = 'https://openrouter.ai/api/v1';
  * requests in December 2026. When they get dearer, more than was agreed can be spent, by as much as the price went up.
  */
 const NARRATION = { model: 'fish-audio/s3-pro', perByte: 15 } as const;
-const TRANSCRIPT = { model: 'elevenlabs/scribe-v3', perHour: 200_000, withKeyterms: 1.25 } as const;
+const TRANSCRIPT = { model: 'elevenlabs/scribe-v3', perHour: 200_000 } as const;
+/** Key terms cost a quarter more, of 20 seconds or more. (That least is only for over 100 terms, but it's next to nothing.) */
+const KEYTERMS = { more: 0.25, leastSeconds: 20 } as const;
 /** Of the files that the skill's script sends. A file that claims to be shorter than its size says counts by its size. */
 const BYTES_PER_SECOND = 32_000 / 8;
 
@@ -175,8 +178,8 @@ function transcriptCost(body: unknown): number {
   const plays = mp3Seconds(audio);
   must(plays, 'odd_audio');
   const seconds = Math.max(plays!, audio.length / BYTES_PER_SECOND);
-  const more = keyterms ? TRANSCRIPT.withKeyterms : 1;
-  return Math.ceil((seconds / 3600) * TRANSCRIPT.perHour * more);
+  const more = keyterms ? Math.max(seconds, KEYTERMS.leastSeconds) * KEYTERMS.more : 0;
+  return Math.ceil(((seconds + more) / 3600) * TRANSCRIPT.perHour);
 }
 
 async function check(app: AppCtx, chat: string, text: string): Promise<void> {

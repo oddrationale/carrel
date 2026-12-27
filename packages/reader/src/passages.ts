@@ -84,8 +84,9 @@ export async function findPassages(
 
 /** With the quotes or the full stop that the passage began or ended with, whatever they look like here. */
 function withSigns(text: string, from: number, to: number, passage: string) {
-  let ahead = /^[^\p{L}\p{N}\s]*/u.exec(passage)![0].length;
-  let behind = /[^\p{L}\p{N}\s]*$/u.exec(passage)![0].length;
+  const { at } = lettersOf(passage);
+  let ahead = at[0]!;
+  let behind = passage.length - 1 - at.at(-1)!;
   while (ahead-- > 0 && from > 0 && SIGN.test(text[from - 1]!)) from--;
   while (behind-- > 0 && to < text.length && SIGN.test(text[to]!)) to++;
   return { from, to };

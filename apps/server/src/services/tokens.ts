@@ -98,6 +98,8 @@ export interface TokenIdentity {
   lastClient: string | null;
   /** An app Carrel doesn't know signed in with it. It goes by the token's name, whatever else it calls itself. */
   unknownApp?: boolean;
+  /** Carrel's own agent (own-agent.ts), which goes by the token's name too */
+  ownAgent?: boolean;
   user: Person;
 }
 
@@ -106,6 +108,7 @@ export interface IdentityRow {
   token_name: string;
   scope: TokenScope;
   last_client: string | null;
+  own_agent?: boolean;
   id: string;
   name: string;
   email: string;
@@ -117,6 +120,7 @@ export const identity = (r: IdentityRow): TokenIdentity => ({
   tokenName: r.token_name,
   scope: r.scope,
   lastClient: r.last_client,
+  ...(r.own_agent ? { ownAgent: true } : {}),
   user: { id: r.id, name: r.name, email: r.email, role: r.role },
 });
 
@@ -134,7 +138,8 @@ export function touch(app: AppCtx, tokenId: string) {
 export async function checkAccessToken(app: AppCtx, token: string): Promise<TokenIdentity | null> {
   if (!token.startsWith(TOKEN_PREFIX)) return null;
   const [r] = await app.sql<IdentityRow[]>`
-    select t.id as token_id, t.name as token_name, t.scope, t.last_client, u.id, u.name, u.email, u.role
+    select t.id as token_id, t.name as token_name, t.scope, t.last_client, t.own_agent,
+      u.id, u.name, u.email, u.role
     from access_tokens t join users u on u.id = t.user_id
     where t.token_hash = ${hashToken(token)} and ${isHere(app, 'u')}`;
   if (!r) return null;

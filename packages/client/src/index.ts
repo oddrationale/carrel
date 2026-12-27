@@ -102,6 +102,7 @@ import type {
   OwnAgent,
   ChatsResponse,
   TokenActivityResponse,
+  TokenScope,
   AcceptInvitationRequest,
   InvitationDetails,
   InvitationEmailRequest,
@@ -784,7 +785,9 @@ export function createClient(opts: ClientOptions) {
     tokenActivity: () => get<TokenActivityResponse>('/access-tokens/activity'),
     // Ask Carrel: the chat with Carrel's own agent. (LangGraph's client asks for the rest, under /agent/threads.)
     ownAgent: () => get<OwnAgent>('/agent'),
-    setOwnAgent: (on: boolean) => put<OwnAgent>('/agent', { on }),
+    /** Off, or on with what it may do */
+    setOwnAgent: (to: 'off' | TokenScope) =>
+      put<OwnAgent>('/agent', to === 'off' ? { on: false } : { on: true, scope: to }),
     chats: () => get<ChatsResponse>('/agent/threads'),
     /** `text`: what could be read of the answer. It stays in the chat. */
     stopChat: (id: string, text: string) =>

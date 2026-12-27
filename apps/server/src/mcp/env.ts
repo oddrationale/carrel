@@ -1,9 +1,12 @@
 /** What every MCP tool gets: the services, who is calling, and helpers to register tools. */
-import type {
-  CallToolResult,
-  McpServer,
-  ServerContext,
-  ToolAnnotations,
+import {
+  inputRequired,
+  isInputRequiredResult,
+  type CallToolResult,
+  type InputRequiredResult,
+  type McpServer,
+  type ServerContext,
+  type ToolAnnotations,
 } from '@modelcontextprotocol/server';
 import {
   declaresTasksExtension,
@@ -29,8 +32,16 @@ export interface ToolEnv {
   tasks: TasksExtension;
 }
 
-/** The code of the answer that is a question for the user (`mustAgree` in agree.ts). */
-export const ASK_FIRST = 'ask_first';
+/** The answer that is a question for the user (`mustAgree` in agree.ts). `mark` is what a yes to just this is sent as. */
+export class AskFirst extends HttpError {
+  constructor(
+    readonly words: string,
+    readonly mark: string,
+    message: string,
+  ) {
+    super(409, 'ask_first', message);
+  }
+}
 
 export const text = (s: string): CallToolResult => ({ content: [{ type: 'text', text: s }] });
 const failed = (s: string): CallToolResult => ({ ...text(s), isError: true });
@@ -44,6 +55,8 @@ interface ToolSpec<I extends z.ZodObject> {
    * where they told it not to ask for this server (https://code.claude.com/docs/en/mcp). Other apps go by the labels.
    */
   asksEveryTime?: true;
+  /** More for the description: how an agent asks the person with `code`. Carrel's own agent doesn't: `askedInChat`. */
+  asks?: string;
   /** For an argument whose id is of something else than its name says (ids.ts) */
   takes?: TakesIds;
 }
@@ -80,6 +93,35 @@ type Handler<I extends z.ZodObject> = (
 /** What each tool needs, as it said when it was registered (test/access-declared.test.ts looks). */
 export const toolNeeds = new Map<string, Needs>();
 
+/**
+ * With Carrel's own agent, Carrel asks the person itself: its words show in the chat with Yes and No, and the answer
+ * comes back here past the model, which never sees a code. The question's name is its mark, made from who asks, the
+ * words and all they depend on. So a yes counts for just this question: when anything is different by now, it has
+ * another name, and it is asked again. A no never comes here (`leaveWaiting` in services/own-agent.ts).
+ */
+async function askedInChat(
+  env: ToolEnv,
+  sctx: ServerContext,
+  run: (code?: string) => Promise<string | CallToolResult>,
+): Promise<string | CallToolResult | InputRequiredResult> {
+  const ask = async (e: unknown) => {
+    if (!(e instanceof AskFirst)) throw e;
+    const words = await withShortIds(env.ctx, e.words);
+    // (Most only say what happens.)
+    const message = /\?$/m.test(words) ? words : `${words}\nDo you want this?`;
+    const question = inputRequired.elicit({ message, requestedSchema: z.object({}) });
+    return inputRequired({ inputRequests: { [nameOf(e)]: question } });
+  };
+  try {
+    return await run();
+  } catch (e) {
+    const answers = sctx.mcpReq.inputResponses as Record<string, { action?: string }> | undefined;
+    const yes = e instanceof AskFirst && answers?.[nameOf(e)]?.action === 'accept';
+    return yes ? run(e.mark).catch(ask) : ask(e);
+  }
+}
+const nameOf = (e: AskFirst) => `agree_${e.mark}`;
+
 /** An answer as it goes out. (That a task was made is one too, which has to stay the very same: it has no text.) */
 async function sent(ctx: PersonCtx, r: CallToolResult): Promise<CallToolResult> {
   if (!r.content?.length) return r;
@@ -101,25 +143,30 @@ function register<I extends z.ZodObject>(
   toolNeeds.set(name, needs);
   if (needs.token === 'write' && env.who.scope !== 'write') return;
   if (needs.who === 'owner' && env.ctx.viewer.role !== 'owner') return;
+  const own = env.who.ownAgent;
+  const input = own && 'code' in spec.input.shape ? spec.input.omit({ code: true }) : spec.input;
   env.server.registerTool(
     name,
     {
       title: spec.title,
-      description: spec.description,
-      inputSchema: told(spec.input),
+      description: spec.asks && !own ? `${spec.description} ${spec.asks}` : spec.description,
+      inputSchema: told(input),
       ...(spec.asksEveryTime ? { _meta: { 'anthropic/requiresUserInteraction': true } } : {}),
       annotations: annotations satisfies Required<Omit<ToolAnnotations, 'title'>>,
     },
     // The SDK types callbacks by the schema's inferred output, which TypeScript can't follow through a generic.
     (async (args: z.output<I>, sctx: ServerContext) => {
       try {
-        const out = await handler(await withWholeIds(env.ctx, args, spec.takes), sctx);
+        const whole = await withWholeIds(env.ctx, args, spec.takes);
+        const run = (code?: string) => handler(code ? { ...whole, code } : whole, sctx);
+        const out = await (own ? askedInChat(env, sctx, run) : run());
+        if (typeof out === 'object' && isInputRequiredResult(out)) return out;
         return await sent(env.ctx, typeof out === 'string' ? text(out) : out);
       } catch (e) {
         // (Their words may have names in them. Only a question has lines of its own, with names that are clean: agree.ts.)
         if (e instanceof HttpError) {
           const said = await withShortIds(env.ctx, e.message);
-          return failed(e.code === ASK_FIRST ? said : plain(said, 2000));
+          return failed(e instanceof AskFirst ? said : plain(said, 2000));
         }
         if ((e as { code?: string }).code === '22P02') return failed('This id is invalid.');
         log.error('mcp tool failed', {

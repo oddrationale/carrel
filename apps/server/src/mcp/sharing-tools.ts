@@ -127,8 +127,8 @@ export function registerSharingTools(env: ToolEnv) {
         'A file on a book the user shares, added by the user or by someone else: everyone sees it, or only the user and the person who added it. At least one of the user’s own files must stay open to others. ' +
         'A file the user added to someone else’s book: everyone who sees the book, or only the user. ' +
         'A summary, chapter notes or a study guide of the user’s: everyone who sees the book can read the newest version, or only the user. One that someone else shared on the user’s book can be hidden from others. ' +
-        'It can be undone, but what people downloaded stays with them. ' +
-        callFirst,
+        'It can be undone, but what people downloaded stays with them.',
+      asks: callFirst,
       input: z.object({
         book_ids: z.array(anId).min(1).max(SHARE_AT_ONCE).optional().describe('Either these'),
         edition_id: anId.optional().describe('or one file'),

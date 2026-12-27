@@ -455,7 +455,8 @@ export function registerWriteTools(env: ToolEnv) {
         'Save a summary, chapter notes or a study guide that you wrote, as Markdown, so the user can read it in the app. ' +
         'Say which chapters it covers: the app hides notes about chapters the reader hasn’t reached. ' +
         'To redo notes, send only their item_id and the new text, without the book and chapters. The old version is kept, and the user can go back to it. ' +
-        'If the user shares those notes, others get the new version. Then nothing is saved at first: call it without a code before you ask the user, and the answer is what to show them.',
+        'If the user shares those notes, others get the new version.',
+      asks: 'Then nothing is saved at first: call it without a code before you ask the user, and the answer is what to show them.',
       input: z.object({
         book_id: anId.optional().describe('For new notes only'),
         item_id: anId.optional().describe('To redo notes, instead of book_id, kind and chapters'),
@@ -849,8 +850,8 @@ export function registerWriteTools(env: ToolEnv) {
       title: 'Add or replace chapter audio',
       description:
         'Add chapters to an audiobook, or replace the audio of a chapter. The old audio is kept until the user deletes it. ' +
-        'Read-along, the transcript and the listening place move to the new times. ' +
-        'When others see the audiobook, the user is asked once, before the first chapter: send the same code with later chapters.',
+        'Read-along, the transcript and the listening place move to the new times.',
+      asks: 'When others see the audiobook, the user is asked once, before the first chapter: send the same code with later chapters.',
       input: z.object({
         edition_id: anId.describe('The audiobook'),
         chapters: z

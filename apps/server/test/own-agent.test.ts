@@ -62,7 +62,11 @@ const events = (text: string) =>
 describe('turning it on and off', () => {
   it('gives LangSmith a Read only token of the owner, and nobody else', async () => {
     expect((await call('GET', '')).json).toEqual({ available: true, on: false });
-    expect((await call('PUT', '', { on: true })).json).toEqual({ available: true, on: true });
+    expect((await call('PUT', '', { on: true })).json).toEqual({
+      available: true,
+      on: true,
+      scope: 'read',
+    });
     const [token] = kept();
     expect(await checkAccessToken(ctx, token!)).toMatchObject({
       tokenName: 'Ask Carrel',
@@ -85,6 +89,22 @@ describe('turning it on and off', () => {
     expect(kept()).toHaveLength(1);
     expect(kept()[0]).not.toBe(old);
     expect(await checkAccessToken(ctx, old!)).toBeNull();
+    expect(await tokens()).toHaveLength(1);
+  });
+
+  it('makes a new token for another access, and only a person can choose it', async () => {
+    await call('PUT', '', { on: true });
+    const [old] = kept();
+    const full = { on: true, scope: 'write' };
+    expect((await call('PUT', '', full, old)).status).toBe(403);
+    expect((await call('PUT', '', full)).json).toEqual({ available: true, ...full });
+    expect(await checkAccessToken(ctx, old!)).toBeNull();
+    expect(await checkAccessToken(ctx, kept()[0]!)).toMatchObject({
+      scope: 'write',
+      ownAgent: true,
+    });
+    expect((await call('GET', '')).json).toEqual({ available: true, ...full });
+    expect((await call('PUT', '', { on: true })).json.scope).toBe('read');
     expect(await tokens()).toHaveLength(1);
   });
 

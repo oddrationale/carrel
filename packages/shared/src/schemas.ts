@@ -1802,9 +1802,14 @@ export const OAuthDecisionResponse = z.object({ redirectTo: z.string() });
 // Carrel's own agent, and chats with it. The chats have the paths and names of LangGraph's own API, as far as
 // `useStream` (@langchain/react) needs them.
 
-/** `available`: this server has the settings for it. `on`: this person turned it on. */
-export const OwnAgent = z.object({ available: z.boolean(), on: z.boolean() });
-export const SetOwnAgentRequest = z.object({ on: z.boolean() });
+/** `available`: this server has the settings for it. `on`: this person turned it on, with `scope` (level 42). */
+export const OwnAgent = z.object({
+  available: z.boolean(),
+  on: z.boolean(),
+  scope: TokenScope.optional(),
+});
+/** `scope`: `read` if left out */
+export const SetOwnAgentRequest = z.object({ on: z.boolean(), scope: TokenScope.optional() });
 
 export const Chat = z.object({
   id,

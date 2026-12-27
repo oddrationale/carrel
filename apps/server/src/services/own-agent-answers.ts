@@ -32,7 +32,8 @@ export function seenState(state: unknown): ChatState {
     next: Array.isArray(s.next) ? s.next.map(String) : [],
     tasks: list(s.tasks).map((t) => ({
       ...pick(t, 'id', 'name'),
-      interrupts: list(t.interrupts).map(question),
+      // (What had its answer stays listed while another one waits.)
+      interrupts: t.result ? [] : list(t.interrupts).map(question),
     })),
     checkpoint: pick(s.checkpoint, 'thread_id', 'checkpoint_id', 'checkpoint_ns'),
     created_at: typeof s.created_at === 'string' ? s.created_at : null,

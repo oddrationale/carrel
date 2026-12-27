@@ -64,7 +64,7 @@ async function each<B extends { effects: OfBooks; mark: string }>(
       const why = !known
         ? 'something went wrong on the server.'
         : e.preview
-          ? 'it changed just now. Ask the user again, starting without a code.'
+          ? 'it changed just now. Start again with this one, and the user is asked again.'
           : e.message;
       left.push(`${bookName(effects.book)}: ${why}`);
     }
@@ -157,8 +157,8 @@ export function registerBookTools(env: ToolEnv) {
       title: 'Move books to trash, or restore them',
       description:
         'Move the user’s own books to trash, with their places, flashcards, notes and shelves. ' +
-        `To undo it, use restore, or the user does it in Settings → Trash${days > 0 ? `, within ${days} days. After that they are permanently deleted` : ''}. ` +
-        callFirst,
+        `To undo it, use restore, or the user does it in Settings → Trash${days > 0 ? `, within ${days} days. After that they are permanently deleted` : ''}.`,
+      asks: callFirst,
       input: z.object({
         book_ids: z.array(bookId).min(1).max(AT_ONCE),
         restore: z
@@ -260,8 +260,8 @@ export function registerBookTools(env: ToolEnv) {
         'books: books in the trash, with their files, places, notes and flashcards. Never do this only to tidy up: ' +
         `${days > 0 ? `they are deleted automatically after ${days} days` : 'they stay there until the user empties the trash'}. ` +
         'edition: one edition of a book, with its places, read-along, transcript and study material about its chapters. For a book’s only edition, use move_to_trash. ' +
-        'replaced_audio: old audio of an audiobook that new audio replaced. shelf: a shelf, but not its books. A shared shelf is deleted for everyone. Only the person who created it or the admin can delete it. ' +
-        callFirst,
+        'replaced_audio: old audio of an audiobook that new audio replaced. shelf: a shelf, but not its books. A shared shelf is deleted for everyone. Only the person who created it or the admin can delete it.',
+      asks: callFirst,
       input: z.object({
         what: z.enum(['books', 'edition', 'replaced_audio', 'shelf']),
         book_ids: z.array(anId).min(1).max(AT_ONCE).optional(),

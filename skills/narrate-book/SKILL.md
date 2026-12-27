@@ -11,23 +11,6 @@ It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you
 
 If the user already has an audiobook of this book, they may want the `read-along` skill instead. If it isn't clear, ask.
 
-## With `ask_about_cost`
-
-Only Ask Carrel, Carrel's own agent, has this tool. If you have it, do this instead of steps 4 to 8:
-
-- Take Laura's voice, unless they ask for another: Ethan, Hannah, Adrian, Jordan, Sarah or Selene.
-- Call `ask_about_cost` with the estimate that `plan` gives for `fish-audio/s3-pro` and a tenth more. Carrel then shows them the price and asks. Don't ask or explain anything before that.
-- If they want to hear it first, do one chapter, with its own `ask_about_cost` for that chapter's part of the estimate. Ask again for the rest.
-- Record. `--max-cost` is all they agreed to for this folder:
-
-  ```sh
-  python3 /opt/skills/narrate-book/scripts/narrate.py run ebook.json --work . --ask-carrel --voice Laura --max-cost 9.20
-  ```
-
-  It stops after about 9 minutes. While it says “Not done yet”, run the same command again at once, without a message in between. If what they agreed to is used up, call `ask_about_cost` for the rest.
-- If the script doesn’t know `--ask-carrel`, this chat is too old for it. Ask them to start a new chat.
-- Use `--say` (step 7) only for words they tell you about.
-
 ## Steps
 
 1. **Find the ebook** with `get_book`. It must be an EPUB edition. If there's already an AI narration, ask whether to add to it, redo parts of it, or make another.

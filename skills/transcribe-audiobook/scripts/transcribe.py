@@ -66,14 +66,34 @@ KEYTERMS_SURCHARGE = 1.25  # ElevenLabs charges 25% more when key terms are sent
 SCRIBE = re.compile(r"(^|/)scribe[-_]")
 
 
-REFUSED = (
-    "Carrel didn't let this out: the user hasn't said yes, or what they agreed to is used up. What's done is kept. "
+# What LangSmith's proxy answers when Carrel gives no leave
+NO_LEAVE = b"callback resolution failed"
+USED_UP = (
+    "What the user agreed to is used up. What's done is kept. "
     "Call ask_about_cost for the rest, and run this again after their yes."
+)
+NOT_NOW = (
+    "Carrel lets nothing out right now. What's done is kept. Tell the user to try again later. "
+    "(It never does without a yes to ask_about_cost from this chat and the last 3 days.)"
 )
 
 
 class Stop(Exception):
     """A problem to tell the user about, without a traceback."""
+
+
+class Later(Exception):
+    """No time left for another try in this run."""
+
+
+def read_by(answer, end):
+    """All of an answer, unless it's still coming in at that time."""
+    parts = []
+    while part := answer.read1(1 << 20):
+        parts.append(part)
+        if time.monotonic() > end:
+            raise OSError("too slow")
+    return b"".join(parts)
 
 
 def say(*parts):
@@ -272,6 +292,8 @@ class Service:
             self.rate *= KEYTERMS_SURCHARGE
         self.key = ""
         self.ask_carrel = a.ask_carrel
+        # No new request after this. One that was sent then can take 2 minutes, and a command has 10 in all.
+        self.until = STARTED + a.ask_carrel * 60 if a.ask_carrel else float("inf")
         if self.ask_carrel:
             self.key = "ask-carrel"  # Carrel puts the real one on what it lets out
         elif a.key_file:
@@ -335,23 +357,39 @@ class Service:
             self.url + path, b"".join(parts) + audio + f"\r\n--{edge}--\r\n".encode(), headers, method="POST"
         )
 
+    def yes_counts(self):
+        """Whether Carrel answers and the user's yes still counts: it lets this free question out only then."""
+        ask = urllib.request.Request(f"{self.url}/generation?id=none", headers={"Authorization": f"Bearer {self.key}"})
+        try:
+            with urllib.request.urlopen(ask, timeout=20):
+                return True
+        except urllib.error.HTTPError as e:
+            return NO_LEAVE not in e.read()
+        except OSError:
+            return False
+
     def send(self, audio, fmt, stopping):
         """The service's answer. Tries again when it's busy; stops when trying again wouldn't help."""
-        problem = ""
+        problem, refused, answers = "", False, False
         for attempt in range(6):
             if stopping.is_set():
                 raise Stop("Stopped.")
             wait = min(60, 2 ** (attempt + 1))
             try:
                 with urllib.request.urlopen(self.request(audio, fmt), timeout=60 if self.ask_carrel else 300) as r:
-                    answer = json.loads(r.read())
+                    answer = json.loads(read_by(r, self.until + 60) if self.ask_carrel else r.read())
                 if not answer.get("error"):
                     return answer
                 problem = str(answer["error"])[:300]
             except urllib.error.HTTPError as e:
                 problem = f"{e.code}: {e.read().decode('utf-8', 'replace')[:300]}"
-                if self.ask_carrel and "callback resolution failed" in problem:
-                    raise Stop(REFUSED)
+                if self.ask_carrel and NO_LEAVE.decode() in problem:
+                    # The proxy says the same when Carrel says no and when it's down. So ask again after Carrel answered.
+                    if answers:
+                        raise Stop(USED_UP)
+                    refused, answers = True, self.yes_counts()
+                    stopping.wait(2)
+                    continue
                 if e.code in (401, 403):
                     raise Stop(f"The service refused the key ({problem})")
                 if e.code == 402:
@@ -364,7 +402,11 @@ class Service:
             except (OSError, ValueError) as e:
                 problem = str(e)
             if attempt < 5:
+                if time.monotonic() + wait > self.until:
+                    raise Later
                 stopping.wait(wait)
+        if refused:
+            raise Stop(NOT_NOW)
         raise Stop(f"The service kept failing ({problem}). What's done is kept; run this again later.")
 
 
@@ -565,10 +607,8 @@ def run(a):
         f"Sending {len(todo)} to {service.name} ({service.model}), about {usd(hours * service.rate)}."
     )
 
-    until = STARTED + a.ask_carrel * 60 if a.ask_carrel else float("inf")
-
     def one(p):
-        if stopping.is_set() or time.monotonic() > until:
+        if stopping.is_set() or time.monotonic() > service.until:
             return
         length = (p["endMs"] - p["startMs"]) / 3_600_000
         with lock:
@@ -582,6 +622,8 @@ def run(a):
         try:
             audio, fmt = encode(files[p["track"]], p, work / "audio", a.ask_carrel)
             answer = service.send(audio, fmt, stopping)
+        except Later:
+            return
         finally:
             with lock:
                 state["held"] -= hold
@@ -672,8 +714,8 @@ def main():
         p.add_argument("--keyterms", help="file with names and unusual words, one per line")
         p.add_argument("--workers", type=int, default=4)
         p.add_argument(
-            "--ask-carrel", nargs="?", const=8, type=float, metavar="MINUTES",
-            help="only for Ask Carrel, which has ask_about_cost: stops after 8 minutes, and goes on when it's run again",
+            "--ask-carrel", nargs="?", const=7, type=float, metavar="MINUTES",
+            help="only for Ask Carrel, which has ask_about_cost: stops after 7 minutes, and goes on when it's run again",
         )  # fmt: skip
     a = ap.parse_args()
     if own:

@@ -22,7 +22,8 @@ export function registerPaidAudio(env: ToolEnv) {
     {
       title: 'Ask before paid audio work',
       description:
-        'Asks the user if you may spend up to max_usd to narrate this ebook or transcribe this audiobook. Paid requests fail without their yes, or past the amount. ' +
+        'Shows the user the price and asks if you may spend up to max_usd to narrate this ebook or transcribe this audiobook. Say and ask nothing before it. ' +
+        'Paid requests fail without their yes, or past the amount. ' +
         'It counts for this chat, this edition and 3 days. A new yes replaces the last one of its kind.',
       input: z.object({
         edition_id: anId,
@@ -31,14 +32,16 @@ export function registerPaidAudio(env: ToolEnv) {
           .number()
           .positive()
           .max(MOST_USD)
-          .describe('The estimate and a tenth more, for pieces that have to be sent twice'),
+          .describe(
+            'What the skill’s `plan` says for fish-audio/s3-pro (narrate) or elevenlabs/scribe-v3 (transcribe), and a tenth more',
+          ),
         chapters: z
           .number()
           .int()
           .positive()
           .optional()
-          .describe('How many, if not the whole book'),
-        voice: z.enum(VOICES).optional().describe('For narrate'),
+          .describe('How many, if not the whole book. One, if they want to hear it first'),
+        voice: z.enum(VOICES).optional().describe('For narrate. Laura, unless they want another'),
         code: agreedCode,
       }),
       annotations: { ...ADDS, idempotentHint: false },
@@ -75,7 +78,17 @@ export function registerPaidAudio(env: ToolEnv) {
       // (Carrel itself heard the yes, in the chat. What the agent says about it doesn't count.)
       if (!code || !(await openAllowance(ctx, who.tokenId, code)))
         throw badRequest('The user hasn’t said yes to this in the chat.');
-      return `They said yes. You can spend up to $${usd.toFixed(2)}.`;
+      const run =
+        work === 'narrate'
+          ? `narrate-book/scripts/narrate.py run ebook.json --voice ${voice ?? 'Laura'}`
+          : 'transcribe-audiobook/scripts/transcribe.py run audiobook.json';
+      return [
+        `They said yes. You can spend up to $${usd.toFixed(2)}. Run this with the skill’s work file${chapters ? ' and --chapters' : ''}:`,
+        `python3 /opt/skills/${run} --work . --ask-carrel --max-cost ${usd.toFixed(2)}`,
+        'If they agreed to an amount for this folder before, --max-cost is both together. ' +
+          'It stops after about 8 minutes. While it says “Not done yet”, run it again at once, without a message in between. ' +
+          'If it doesn’t know --ask-carrel, this chat is too old: ask them to start a new one.',
+      ].join('\n');
     },
   );
 }

@@ -20,6 +20,7 @@ const own = ownDatabase('audio_skills');
 
 const SKILLS = path.resolve(import.meta.dirname, '../../../skills');
 const TRANSCRIBE = path.join(SKILLS, 'transcribe-audiobook/scripts/transcribe.py');
+const NARRATE = path.join(SKILLS, 'narrate-book/scripts/narrate.py');
 const SYNC = path.join(SKILLS, 'read-along/scripts/sync.py');
 
 /** What the book says, and what the narrator is heard to say (each chapter is one track). */
@@ -155,6 +156,7 @@ beforeAll(async () => {
     void (async () => {
       const body = await bodyOf(req);
       if (!(await gate.lets(req, body, res))) return;
+      if (req.method === 'GET') return void res.writeHead(404).end();
       const type = req.headers['content-type'] ?? '';
       const auth = String(req.headers.authorization ?? req.headers['xi-api-key'] ?? '');
       sent.push({ path: req.url!, auth, type, body });
@@ -324,9 +326,12 @@ describe('transcribe.py', () => {
       );
     const none = await record();
     expect(none.code).toBe(1);
-    expect(none.out).toContain('the user hasn');
+    expect(none.out).toContain('Tell the user to try again later. (It never does without a yes');
     expect(sent).toHaveLength(0);
+    await gate.agree('transcribe', 0.000001);
+    expect((await record()).out).toContain('used up');
     await gate.agree('transcribe', 1);
+    gate.down = 2;
     const first = await record('0.00001');
     expect(first.code, first.out).toBe(0);
     expect(first.out).toContain('0 of 2 pieces transcribed. Not done yet.');
@@ -339,6 +344,27 @@ describe('transcribe.py', () => {
     const listed = ((seconds(0) + seconds(1)) / 3600) * 0.2;
     expect((await gate.spent()) / listed).toBeGreaterThan(0.99);
     expect((await gate.spent()) / listed).toBeLessThan(1.05);
+  });
+
+  it('gives up on an answer that is still coming in when the time is up', () => {
+    for (const script of [TRANSCRIBE, NARRATE]) {
+      const code = `
+import importlib.util, io, sys, time
+spec = importlib.util.spec_from_file_location("script", sys.argv[1])
+script = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(script)
+class Slow(io.BytesIO):
+    def read1(self, n):
+        time.sleep(0.2)
+        return super().read1(10)
+print(script.read_by(Slow(b"x" * 15), time.monotonic() + 9).decode())
+try:
+    script.read_by(Slow(b"x" * 1000), time.monotonic() + 0.5)
+except OSError as e:
+    print(e)`;
+      const said = execFileSync('python3', ['-c', code, script], { encoding: 'utf8' });
+      expect(said).toBe(`${'x'.repeat(15)}\ntoo slow\n`);
+    }
   });
 
   it('cuts pieces for Ask Carrel that Carrel sees whole, wherever the pauses are', async () => {

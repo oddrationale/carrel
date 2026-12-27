@@ -25,7 +25,7 @@ export function agentSettings<N extends string>(
   return all;
 }
 
-/** For narration and transcripts (apps/agent/sandbox): OPENROUTER_API_KEY, or `openrouter.key`. '' without one. */
+/** For narration and transcripts (apps/agent/audio.ts): OPENROUTER_API_KEY, or `openrouter.key`. '' without one. */
 export function audioKey(env: Env, read: (path: string) => string | null = readIfExists): string {
   const key = (env.OPENROUTER_API_KEY || read(join(configDir(env), 'openrouter.key')) || '').trim();
   // (Before it could end up as two settings. And the error doesn't say what it is.)

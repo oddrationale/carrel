@@ -96,14 +96,34 @@ SKIP_TITLES = re.compile(
 )
 
 
-REFUSED = (
-    "Carrel didn't let this out: the user hasn't said yes, or what they agreed to is used up. What's done is kept. "
+# What LangSmith's proxy answers when Carrel gives no leave
+NO_LEAVE = b"callback resolution failed"
+USED_UP = (
+    "What the user agreed to is used up. What's done is kept. "
     "Call ask_about_cost for the rest, and run this again after their yes."
+)
+NOT_NOW = (
+    "Carrel lets nothing out right now. What's done is kept. Tell the user to try again later. "
+    "(It never does without a yes to ask_about_cost from this chat and the last 3 days.)"
 )
 
 
 class Stop(Exception):
     """A problem to tell the user about, without a traceback."""
+
+
+class Later(Exception):
+    """No time left for another try in this run."""
+
+
+def read_by(answer, end):
+    """All of an answer, unless it's still coming in at that time."""
+    parts = []
+    while part := answer.read1(1 << 20):
+        parts.append(part)
+        if time.monotonic() > end:
+            raise OSError("too slow")
+    return b"".join(parts)
 
 
 def say(*parts):
@@ -405,6 +425,8 @@ class Service:
         self.speed = getattr(a, "speed", None)
         self.key = ""
         self.ask_carrel = getattr(a, "ask_carrel", False)
+        # No new request after this. One that was sent then can take 2 minutes, and a command has 10 in all.
+        self.until = STARTED + self.ask_carrel * 60 if self.ask_carrel else float("inf")
         if self.ask_carrel:
             self.key = "ask-carrel"  # Carrel puts the real one on what it lets out
         elif a.key_file:
@@ -457,22 +479,35 @@ class Service:
             if self.timed:
                 body["timestamp_granularities"] = ["word"]
             if self.speed:
-                body["speed"] = self.speed
+                # (Written as 1, not 1.0: Carrel only lets out what can be read in one way.)
+                body["speed"] = int(self.speed) if self.speed == int(self.speed) else self.speed
             url = f"{self.url}/audio/speech"
-        # (Compact: Carrel only lets out what can be read in one way.)
+        # (Compact, for the same reason.)
         data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
         return urllib.request.Request(url, data, headers, method="POST")
 
+    def yes_counts(self):
+        """Whether Carrel answers and the user's yes still counts: it lets this free question out only then."""
+        ask = urllib.request.Request(f"{self.url}/generation?id=none", headers={"Authorization": f"Bearer {self.key}"})
+        try:
+            with urllib.request.urlopen(ask, timeout=20):
+                return True
+        except urllib.error.HTTPError as e:
+            return NO_LEAVE not in e.read()
+        except OSError:
+            return False
+
     def speak(self, text, voice, stopping):
         """(audio, [(word, start s, end s)] or None, cost). Tries again when it's busy."""
-        problem = ""
+        problem, refused, answers = "", False, False
         for attempt in range(6):
             if stopping.is_set():
                 raise Stop("Stopped.")
             wait = min(60, 2 ** (attempt + 1))
             try:
                 with urllib.request.urlopen(self.request(text, voice), timeout=60 if self.ask_carrel else 300) as r:
-                    data, kind = r.read(), r.headers.get("Content-Type", "")
+                    data = read_by(r, self.until + 60) if self.ask_carrel else r.read()
+                    kind = r.headers.get("Content-Type", "")
                     generation = r.headers.get("X-Generation-Id")
                 audio, words = data, None
                 if "json" in kind:
@@ -486,8 +521,13 @@ class Service:
                     return audio, words, self.charged(generation, text)
             except urllib.error.HTTPError as e:
                 problem = f"{e.code}: {e.read().decode('utf-8', 'replace')[:300]}"
-                if self.ask_carrel and "callback resolution failed" in problem:
-                    raise Stop(REFUSED)
+                if self.ask_carrel and NO_LEAVE.decode() in problem:
+                    # The proxy says the same when Carrel says no and when it's down. So ask again after Carrel answered.
+                    if answers:
+                        raise Stop(USED_UP)
+                    refused, answers = True, self.yes_counts()
+                    stopping.wait(2)
+                    continue
                 if e.code in (401, 403):
                     raise Stop(f"The service refused the key ({problem})")
                 if e.code == 402:
@@ -500,7 +540,11 @@ class Service:
             except (OSError, ValueError) as e:
                 problem = str(e)
             if attempt < 5:
+                if time.monotonic() + wait > self.until:
+                    raise Later
                 stopping.wait(wait)
+        if refused:
+            raise Stop(NOT_NOW)
         raise Stop(f"The service kept failing ({problem}). What's done is kept; run this again later.")
 
     @staticmethod
@@ -528,6 +572,8 @@ class Service:
         if self.name == "openrouter" and self.rate and generation:
             url = f"{self.url}/generation?id={urllib.parse.quote(generation)}"
             for wait in (0.5, 1.5, 3):
+                if time.monotonic() + wait > self.until:
+                    break
                 time.sleep(wait)
                 try:
                     ask = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.key}"})
@@ -573,7 +619,7 @@ def odd(text, length_ms, words):
 class Recorder:
     """Records pieces of text, keeps every recording, and stops before going past the limit."""
 
-    def __init__(self, service, voice, work, max_cost, workers, until=None):
+    def __init__(self, service, voice, work, max_cost, workers):
         self.service, self.max_cost, self.workers = service, max_cost, max(1, workers)
         self.voice_id, self.voice_name = service.voice(voice)
         self.store = work / "recordings"
@@ -581,7 +627,6 @@ class Recorder:
         self.lock, self.stopping = threading.Lock(), threading.Event()
         self.spent = sum(read_json(f)["costUsd"] for f in self.store.glob("*.json"))
         self.before, self.held, self.rate = self.spent, 0.0, 1.0
-        self.until = until  # no new piece after this
         self.tried, self.failed = False, None
 
     def file(self, text):
@@ -589,22 +634,29 @@ class Recorder:
         return self.store / f"{hashlib.sha256(json.dumps(what).encode()).hexdigest()[:24]}.json"
 
     def has(self, text):
-        return self.file(text).exists()
+        """Whether it's done. A first try that sounds wrong is kept, but isn't done until there was a second."""
+        file = self.file(text)
+        return file.exists() and not read_json(file).get("again")
 
     @property
     def over(self):
-        return self.stopping.is_set() or (self.until is not None and time.monotonic() > self.until)
+        return self.stopping.is_set() or time.monotonic() > self.service.until
 
     def one(self, text):
         if self.over:
             return
-        out, cost, problem = self.file(text), 0.0, None
-        for go in range(2):
+        out = self.file(text)
+        saved = read_json(out) if out.exists() else {"costUsd": 0.0}
+        for go in range(1 if out.exists() else 0, 2):
+            if go and self.over:
+                return  # the next run tries again
             with self.lock:
                 hold = self.service.cost_of(text) * self.rate
                 if self.spent + self.held + hold > self.max_cost + 1e-9:
-                    if go:
-                        break  # keep the first recording, with its warning
+                    if go:  # keep the first recording, with its warning
+                        saved.pop("again", None)
+                        write_json(out, saved)
+                        return
                     raise Stop(
                         f"The next piece would go past --max-cost {usd(self.max_cost)} ({usd(self.spent)} spent in "
                         "this folder so far). What's done is kept. Ask before raising it."
@@ -613,28 +665,28 @@ class Recorder:
             charged = 0.0
             try:
                 audio, words, charged = self.service.speak(text, self.voice_id, self.stopping)
+            except Later:
+                return
             finally:
                 with self.lock:
                     self.held -= hold
                     self.spent += charged
                     if len(text) > 200 and self.service.cost_of(text):
                         self.rate = max(self.rate, charged / self.service.cost_of(text))
-            cost += charged
             sound = out.with_suffix(".mp3")
             sound.write_bytes(audio)
             wav = out.with_suffix(".wav")
             length = to_wav(sound, wav)
             wav.unlink()
             problem = odd(text, length, words)
-            write_json(
-                out,
-                {
-                    "text": text, "costUsd": cost, "words": words,
-                    "lengthMs": length, **({"problem": problem} if problem else {}),
-                },
-            )  # fmt: skip
-            if not problem:
-                break
+            again = bool(problem) and not go
+            saved = {
+                "text": text, "costUsd": saved["costUsd"] + charged, "words": words, "lengthMs": length,
+                **({"problem": problem} if problem else {}), **({"again": True} if again else {}),
+            }  # fmt: skip
+            write_json(out, saved)
+            if not again:
+                return
 
     def record(self, texts):
         todo = [t for t in dict.fromkeys(texts) if not self.has(t)]
@@ -1006,8 +1058,7 @@ def run(a):
     sections = sections_of(book, include, says, leave_out)
     drop_left_out(sections, work)
     picked = pick(sections, a.chapters)
-    until = STARTED + a.ask_carrel * 60 if a.ask_carrel else None
-    recorder = Recorder(service, a.voice, work, a.max_cost, a.workers, until)
+    recorder = Recorder(service, a.voice, work, a.max_cost, a.workers)
     pieces = {s["number"]: pieces_of(s, service.limit, service.timed) for s in picked}
     todo = [p["text"] for s in picked for p in pieces[s["number"]] if not recorder.has(p["text"])]
     say(
@@ -1142,8 +1193,8 @@ def main():
             p.add_argument("--untimed", action="store_true", help="the model gives no word times")
             p.add_argument("--workers", type=int, default=3)
             p.add_argument(
-                "--ask-carrel", nargs="?", const=8, type=float, metavar="MINUTES",
-                help="only for Ask Carrel, which has ask_about_cost: stops after 8 minutes, and goes on when it's run again",
+                "--ask-carrel", nargs="?", const=7, type=float, metavar="MINUTES",
+                help="only for Ask Carrel, which has ask_about_cost: stops after 7 minutes, and goes on when it's run again",
             )  # fmt: skip
         if name == "upload":
             p.add_argument("--link", help="the link from create_upload_link")

@@ -11,6 +11,8 @@ const MIB = 1024 * 1024;
 
 export class PaidGate {
   readonly chat = randomUUID();
+  /** How many of the next requests find Carrel down */
+  down = 0;
   constructor(private ctx: AppCtx) {}
 
   /** The person said yes to this much. */
@@ -43,7 +45,9 @@ export class PaidGate {
       body_truncated: body.length > MIB,
     };
     const asked = JSON.stringify({ host: 'openrouter.ai', port: 443, request });
-    if (await checkRequest(this.ctx, this.chat, asked)) return true;
+    const isDown = this.down > 0;
+    if (isDown) this.down--;
+    if (!isDown && (await checkRequest(this.ctx, this.chat, asked))) return true;
     res.writeHead(502, { 'content-type': 'text/plain' });
     res.end('callback resolution failed');
     return false;

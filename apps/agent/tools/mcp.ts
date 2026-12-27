@@ -1,4 +1,5 @@
 import { connections, defineMcp } from 'managed-deepagents';
+import { hasAudio } from '../audio';
 
 /**
  * The library, through Carrel's MCP server. Each person's calls carry their own access token: Carrel makes it and stores
@@ -11,7 +12,7 @@ export const mcp = defineMcp({
     carrel: {
       transport: 'http',
       // (Carrel offers paid audio work only to an agent with a key for it.)
-      url: `${process.env.CARREL_URL}/mcp${process.env.CARREL_AUDIO_KEY ? '?audio=1' : ''}`,
+      url: `${process.env.CARREL_URL}/mcp${hasAudio ? '?audio=1' : ''}`,
       connection: connections.get('carrel', { type: 'user' }),
     },
   },

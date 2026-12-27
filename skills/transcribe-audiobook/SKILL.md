@@ -9,20 +9,6 @@ A script sends the audio to a speech-to-text service and makes a transcript with
 
 It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you have no shell (for example, in a web chat), say so and suggest Claude Code or Codex.
 
-## With `ask_about_cost`
-
-Only Ask Carrel, Carrel's own agent, has this tool. If you have it, do this instead of steps 4 to 6:
-
-- Call `ask_about_cost` with the estimate that `plan` gives for `elevenlabs/scribe-v3` and a tenth more. Carrel then shows them the price and asks. Don't ask or explain anything before that.
-- Transcribe. `--max-cost` is all they agreed to for this folder:
-
-  ```sh
-  python3 /opt/skills/transcribe-audiobook/scripts/transcribe.py run audiobook.json --work . --ask-carrel --max-cost 2.20
-  ```
-
-  It stops after about 9 minutes. While it says “Not done yet”, run the same command again at once, without a message in between. If what they agreed to is used up, call `ask_about_cost` for the rest.
-- If the script doesn’t know `--ask-carrel`, this chat is too old for it. Ask them to start a new chat.
-
 ## Steps
 
 1. **Find the audiobook.** `get_book` lists its editions. Pick the audiobook edition the user listens to. If there are several, ask. If it already has a transcript, say so and ask before making another.

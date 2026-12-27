@@ -21,7 +21,8 @@ describe('agent:deploy', () => {
     expect(deploy.settings).toBe(
       'MDA_INGRESS_SECRET=fake-secret-of-at-least-32-characters\nCARREL_URL=https://carrel.example.com\n' +
         'LANGSMITH_TRACING=true\nLANGSMITH_TRACING_V2=false\nLANGCHAIN_TRACING_V2=false\n' +
-        'LANGCHAIN_TRACING=false\nLANGSMITH_HIDE_INPUTS=false\nLANGSMITH_HIDE_OUTPUTS=false\nLANGSMITH_HIDE_METADATA=false\n',
+        'LANGCHAIN_TRACING=false\nLANGSMITH_HIDE_INPUTS=false\nLANGSMITH_HIDE_OUTPUTS=false\nLANGSMITH_HIDE_METADATA=false\n' +
+        'CARREL_AUDIO_KEY=off\n',
     );
     expect(deploy.env).toMatchObject({
       LANGSMITH_API_KEY: 'fake-key',
@@ -71,7 +72,8 @@ describe('agent:deploy', () => {
     const key = 'sk-or-fake-0123456789abcdef';
     const from = (e: object, saved: string | null = null) =>
       calls([], { ...env, ...settings, ...e }, (p) => (p === '/cfg/openrouter.key' ? saved : null));
-    expect(from({}).settings).not.toContain('AUDIO');
+    // (Said, so that a key from before doesn't stay there.)
+    expect(from({}).settings).toContain('\nCARREL_AUDIO_KEY=off\n');
     for (const got of [from({ OPENROUTER_API_KEY: key }), from({}, `${key}\n`)]) {
       expect(got.settings.split('\n')).toContain(`CARREL_AUDIO_KEY=${key}`);
       expect(got.args.join(' ')).not.toContain(key);

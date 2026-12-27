@@ -90,7 +90,8 @@ export function calls(
       `LANGSMITH_HIDE_INPUTS=${privacy}`,
       `LANGSMITH_HIDE_OUTPUTS=${privacy}`,
       `LANGSMITH_HIDE_METADATA=${privacy}`,
-      ...(audio ? [`CARREL_AUDIO_KEY=${audio}`] : []),
+      // (A word, not nothing: that could leave the old key there.)
+      `CARREL_AUDIO_KEY=${audio || 'off'}`,
       '',
     ].join('\n'),
   };

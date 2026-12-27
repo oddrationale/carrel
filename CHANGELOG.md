@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.0](https://github.com/oddrationale/carrel/compare/v0.40.0...v0.41.0) (2026-12-27)
+
+
+### New
+
+* Gemini and other apps can sign in to your library ([#438](https://github.com/oddrationale/carrel/issues/438)) ([325406c](https://github.com/oddrationale/carrel/commit/325406c3199e6c2dbf85ab296af0314a34ebbd2c))
+
 ## [0.40.0](https://github.com/oddrationale/carrel/compare/v0.39.0...v0.40.0) (2026-12-27)
 
 

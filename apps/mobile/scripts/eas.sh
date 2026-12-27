@@ -130,7 +130,8 @@ cmd_update() {
     verify_runtime "$2"
   fi
   log "Publishing an update to the $channel channel"
-  eas update --platform android --channel "$channel" --environment "$channel" \
+  # It takes about a minute. Without a limit, a connection that died keeps it waiting for ever.
+  timeout --kill-after=10s 10m eas update --platform android --channel "$channel" --environment "$channel" \
     --message "$message" --non-interactive
 }
 
@@ -138,7 +139,7 @@ cmd_republish() {
   local group="${1:-}" message="${2:-}"
   [ -n "$group" ] && [ -n "$message" ] || die 'usage: eas.sh republish <update group> "why"'
   log "Publishing update group $group again"
-  eas update:republish --group "$group" --platform android --message "$message" --non-interactive
+  timeout --kill-after=10s 10m eas update:republish --group "$group" --platform android --message "$message" --non-interactive
 }
 
 case "${1:-}" in

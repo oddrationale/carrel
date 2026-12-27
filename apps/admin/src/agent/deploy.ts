@@ -7,7 +7,7 @@
  * The settings come from the environment, or from `agent.env` in the Carrel config folder:
  *
  *   LANGSMITH_API_KEY, LANGSMITH_WORKSPACE_ID   where the agent goes
- *   ASK_CARREL_PRIVATE                         on disables agent tracing, off (default) restores it
+ *   ASK_CARREL_PRIVATE                         on disables agent tracing, off restores it
  *                                             Also clear Store trace content at the Gateway.
  *   MDA_INGRESS_SECRET                          a long random text; the Carrel server has the same one
  *   CARREL_URL                                  the server's address, such as https://carrel.example.com

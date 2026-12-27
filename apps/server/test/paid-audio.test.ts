@@ -12,10 +12,12 @@ import { mp3Seconds } from '../src/lib/mp3.js';
 import {
   agreedInChat,
   askedFor,
+  checkRequest,
   openAllowance,
   proofFor,
   type AudioWork,
 } from '../src/services/paid-audio.js';
+import { removePerson, setAskCarrelAccess } from '../src/services/people.js';
 import { createAccessToken } from '../src/services/tokens.js';
 import {
   connectAs,
@@ -130,6 +132,44 @@ const spent = async () => {
   const [a] = await ctx.sql`select coalesce(sum(spent), 0)::int as spent from audio_allowances`;
   return a!.spent as number;
 };
+
+it.each(['revoke', 'remove'])('ends a member’s audio allowance on %s', async (action) => {
+  const agent = {
+    url: 'http://x',
+    api: 'http://x',
+    secret: SECRET,
+    key: 'k',
+    workspace: 'w',
+    members: true,
+  };
+  const config = { ...ctx.config, agent };
+  const admin = { ...owner.ctx, config };
+  const member = { ...other.ctx, config };
+  await setAskCarrelAccess(admin, other.id, true);
+  const { item } = await createAccessToken(
+    member,
+    { name: 'Ask Carrel', scope: 'write' },
+    { ownAgent: true },
+  );
+  const mark = randomUUID();
+  await askedFor(member, item.id, { edition: library.ebook, work: 'narrate', usd: 1, mark });
+  await agreedInChat(member, chat, [mark]);
+  expect(await openAllowance(member, item.id, mark)).toBe(true);
+
+  const pay = asked(speech('Hello.'));
+  const receipt = asked({}, `${AT}/generation?id=example`, { method: 'GET' });
+  for (const request of [pay, receipt]) {
+    expect(await checkRequest(member, chat, JSON.stringify(request))).toBe(true);
+    // Same database with member access switched off server-wide.
+    expect(await gate(request)).toEqual(SHUT);
+  }
+  if (action === 'remove') await removePerson(admin, other.id);
+  else await setAskCarrelAccess(admin, other.id, false);
+  expect(await checkRequest(member, chat, JSON.stringify(pay))).toBe(false);
+  expect(
+    await ctx.sql`select 1 from audio_allowances where token_id = ${item.id}::uuid`,
+  ).toHaveLength(0);
+});
 
 it('nothing goes out without a yes', async () => {
   expect(await gate(asked(speech('Hello.')))).toEqual(SHUT);
@@ -292,7 +332,9 @@ it('no log, answer or table has the key or the book’s text', async () => {
     await gate(`{"host":"${text}${KEY}"}`),
   ];
   // The database is gone in the middle of it.
-  const broken = Object.assign(() => Promise.reject(new Error(`${text} ${KEY}`)), {});
+  const broken = () => {
+    throw new Error(`${text} ${KEY}`);
+  };
   const agent = { url: 'http://x', api: 'http://x', secret: SECRET, key: 'k', workspace: 'w' };
   const good = app;
   app = createApp({ ...ctx, sql: broken as never, config: { ...ctx.config, agent } });

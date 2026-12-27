@@ -43,6 +43,7 @@ x-carrel-env: &carrel-env
   LIBRARY_S3_PREFIX: ${LIBRARY_S3_PREFIX:-library/}
   LIBRARY_S3_PATH_STYLE: ${LIBRARY_S3_PATH_STYLE:-true}
   # Ask Carrel (optional). The worker looks every night for sandboxes whose chat is gone.
+  ASK_CARREL_MEMBERS: ${ASK_CARREL_MEMBERS:-}
   LANGSMITH_AGENT_URL: ${LANGSMITH_AGENT_URL:-}
   MDA_INGRESS_SECRET: ${MDA_INGRESS_SECRET:-}
   LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}

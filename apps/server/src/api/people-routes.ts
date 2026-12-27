@@ -15,6 +15,7 @@ import {
   OkResponse,
   OneTimeCode,
   PeopleResponse,
+  SetAskCarrelAccess,
 } from '@carrel/shared';
 import { clientAddress } from '../lib/client-address.js';
 import { log } from '../lib/log.js';
@@ -29,7 +30,7 @@ import {
   takeBackInvitation,
 } from '../services/invitations.js';
 import { helpMail, invitationMail, invitedMail } from '../services/mail-texts.js';
-import { bringBack, listPeople, removePerson } from '../services/people.js';
+import { bringBack, listPeople, removePerson, setAskCarrelAccess } from '../services/people.js';
 import { makeHelpCode } from '../services/sign-in.js';
 import { hashToken } from '../lib/auth.js';
 import { onlyOwnPages } from './auth.js';
@@ -67,6 +68,20 @@ export function peopleRoutes(app: AppCtx, { tryCode, deviceOf, signedIn }: Helpe
       return c.json({ people, invitations, canSend: !!app.config.mail }, 200);
     },
   );
+
+  thin(r, OWNER, 'put /people/{id}/ask-carrel', {
+    operationId: 'setAskCarrelAccess',
+    summary: 'Allow someone to turn on Ask Carrel, or end their access',
+    'x-carrel': {
+      effect: 'change',
+      idempotent: true,
+      peopleOnly: 'Only the admin can give access.',
+    },
+    tags: ['people'],
+    request: { params: IdParam, ...bodyOf(SetAskCarrelAccess) },
+    responses: { 200: json(OkResponse), ...errors },
+    run: (ctx, { param, json }) => okAfter(setAskCarrelAccess(ctx, param.id, json.allowed)),
+  });
 
   thin(r, OWNER, 'delete /people/{id}', {
     operationId: 'removePerson',

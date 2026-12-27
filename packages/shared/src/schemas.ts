@@ -743,7 +743,10 @@ export const PasswordsRequest = z.object({
 export const OneTimeCode = z.object({ code: z.string(), link: z.string(), expiresAt: isoTime });
 
 /** Someone with an account here, for whoever runs the server. */
+export const SetAskCarrelAccess = z.object({ allowed: z.boolean() });
 export const PersonOnServer = z.object({
+  /** Absent when the admin cannot change this person's access. */
+  askCarrelAllowed: z.boolean().optional(),
   id,
   name: z.string(),
   email: z.string(),

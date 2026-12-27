@@ -165,10 +165,16 @@ export async function ask(
 /** A success is 200 or, for something new, 201. */
 export const answers = (status: number) => (status === 200 ? [200, 201] : [status]);
 
-export function sampleOf(r: Declared, l = library, token = ownerToken): RouteSample {
+export function sampleOf(r: Declared, l = library, token = ownerToken, asking?: Name): RouteSample {
   const make = ROUTES[r.key];
   if (!make) throw new Error(`${r.key} has no sample in access-samples.ts.`);
-  return make(l, token);
+  const sample = make(l, token);
+  // On a server without Ask Carrel the answer depends only on who asks, even with another person's ids.
+  if (asking && (sample.path.startsWith('/agent/') || r.key === 'PUT /agent')) {
+    const status = asking === 'owner' ? 404 : 403;
+    return { ...sample, owner: status, other: status };
+  }
+  return sample;
 }
 
 /**

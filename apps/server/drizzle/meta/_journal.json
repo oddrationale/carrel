@@ -211,6 +211,13 @@
       "when": 1798399797378,
       "tag": "0029_audio_allowances",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798401680615,
+      "tag": "0030_ask_carrel_access",
+      "breakpoints": true
     }
   ]
 }

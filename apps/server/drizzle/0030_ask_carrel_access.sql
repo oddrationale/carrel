@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "ask_carrel_allowed" boolean DEFAULT false NOT NULL;

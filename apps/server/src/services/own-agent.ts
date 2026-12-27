@@ -23,7 +23,7 @@ import type { AppCtx, PersonCtx, SystemCtx } from './context.js';
 import { seenEvents, seenRuns, seenState } from './own-agent-answers.js';
 import { agreedInChat } from './paid-audio.js';
 import { createAccessToken, newAccessToken } from './tokens.js';
-import { conflict, HttpError, notFound } from '../lib/http.js';
+import { conflict, forbidden, HttpError, notFound } from '../lib/http.js';
 import { errorKind, log } from '../lib/log.js';
 
 /** What the agent is called there (agent.ts), and where it looks for a person's token (tools/mcp.ts). */
@@ -91,8 +91,20 @@ async function tokenRow(ctx: PersonCtx) {
   return t;
 }
 
+async function mayAsk(ctx: PersonCtx) {
+  if (ctx.viewer.role === 'owner') return true;
+  if (!ctx.config.agent?.members) return false;
+  const [row] = await ctx.sql`select 1 from users where id = ${ctx.viewer.userId}::uuid
+    and removed_at is null and ask_carrel_allowed`;
+  return !!row;
+}
+
+export async function checkMayAsk(ctx: PersonCtx) {
+  if (!(await mayAsk(ctx))) throw forbidden();
+}
+
 export async function getOwnAgent(ctx: PersonCtx): Promise<OwnAgent> {
-  const available = !!ctx.config.agent;
+  const available = !!ctx.config.agent && (await mayAsk(ctx));
   const t = available && (await tokenRow(ctx));
   return { available, on: !!t, ...(t ? { scope: t.scope } : {}) };
 }
@@ -151,6 +163,7 @@ export async function setOwnAgent(
   ctx: PersonCtx,
   { on, scope = 'read' }: SetOwnAgentRequest,
 ): Promise<OwnAgent> {
+  await checkMayAsk(ctx);
   agentOf(ctx);
   // (At once, also when an earlier change still waits for LangSmith.)
   await revoke(ctx);

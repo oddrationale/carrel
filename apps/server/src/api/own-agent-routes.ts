@@ -1,5 +1,5 @@
 /**
- * Ask Carrel, the chat with Carrel's own agent (services/own-agent.ts). For whoever runs the server, signed in: never with
+ * Ask Carrel, the chat with Carrel's own agent (services/own-agent.ts). For people with access, signed in: never with
  * an access token, so the agent can't talk to itself. Who asks comes from the session only.
  *
  * The chats have LangGraph's paths, so that the apps can use its client (`useStream`). But this isn't a way through to
@@ -19,13 +19,14 @@ import {
 } from '@carrel/shared';
 import type { Context } from 'hono';
 import { bodyOf, ctxOf, errors, IdParam, json, newRouter, whileSignedIn } from './common.js';
-import { OWNER, rawGet, route } from './needs.js';
+import { IN_APP, rawGet, route } from './needs.js';
 import { okAfter, thin } from './thin.js';
 import { notFound } from '../lib/http.js';
 import * as agent from '../services/own-agent.js';
 
 const refused = {
   ...errors,
+  403: json(ApiErrorBody, 'Ask Carrel is unavailable to this person'),
   409: json(ApiErrorBody, 'Ask Carrel is off (`agent_off`), or the chat has changed'),
   502: json(ApiErrorBody, 'LangSmith can’t be reached or refuses (`agent_unavailable`)'),
 };
@@ -46,7 +47,7 @@ const reads = { effect: 'read', idempotent: true, peopleOnly: 'A person’s own 
 const RunParam = IdParam.extend({ run: z.string().uuid().toLowerCase() });
 
 const answer = (c: Context, id: string, { body, run }: agent.ChatStream) =>
-  new Response(whileSignedIn(c, body), {
+  new Response(whileSignedIn(c, body, true), {
     headers: {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
@@ -57,8 +58,12 @@ const answer = (c: Context, id: string, { body, run }: agent.ChatStream) =>
 
 export function ownAgentRoutes() {
   const r = newRouter();
+  r.use('/agent/threads/*', async (c, next) => {
+    await agent.checkMayAsk(ctxOf(c));
+    return next();
+  });
 
-  thin(r, OWNER, 'get /agent', {
+  thin(r, IN_APP, 'get /agent', {
     ...common,
     operationId: 'getOwnAgent',
     summary: 'Get whether Ask Carrel is set up and on',
@@ -67,7 +72,7 @@ export function ownAgentRoutes() {
     run: (ctx) => agent.getOwnAgent(ctx),
   });
 
-  thin(r, OWNER, 'put /agent', {
+  thin(r, IN_APP, 'put /agent', {
     ...common,
     operationId: 'setOwnAgent',
     summary: 'Turn Ask Carrel on or off, or change what it may do',
@@ -84,7 +89,7 @@ export function ownAgentRoutes() {
     run: (ctx, { json }) => agent.setOwnAgent(ctx, json),
   });
 
-  thin(r, OWNER, 'get /agent/threads', {
+  thin(r, IN_APP, 'get /agent/threads', {
     ...common,
     operationId: 'listChats',
     summary: 'List the chats with Ask Carrel, the last used first',
@@ -93,7 +98,7 @@ export function ownAgentRoutes() {
     run: async (ctx) => ({ items: await agent.listChats(ctx) }),
   });
 
-  thin(r, OWNER, 'get /agent/threads/{id}/state', {
+  thin(r, IN_APP, 'get /agent/threads/{id}/state', {
     ...common,
     operationId: 'getChat',
     summary: 'Get the messages of a chat, and the questions that wait for an answer',
@@ -103,7 +108,7 @@ export function ownAgentRoutes() {
     run: (ctx, { param }) => agent.chatState(ctx, param.id),
   });
 
-  thin(r, OWNER, 'get /agent/threads/{id}/runs', {
+  thin(r, IN_APP, 'get /agent/threads/{id}/runs', {
     ...common,
     operationId: 'listChatRuns',
     summary: 'List the answers in a chat that are being written, or wait',
@@ -114,7 +119,7 @@ export function ownAgentRoutes() {
   });
 
   r.openapi(
-    route(OWNER, {
+    route(IN_APP, {
       ...common,
       method: 'post',
       path: '/agent/threads/{id}/runs/stream',
@@ -135,7 +140,7 @@ export function ownAgentRoutes() {
 
   rawGet(
     r,
-    OWNER,
+    IN_APP,
     {
       ...common,
       method: 'get',
@@ -160,7 +165,7 @@ export function ownAgentRoutes() {
     },
   );
 
-  thin(r, OWNER, 'post /agent/threads/{id}/stop', {
+  thin(r, IN_APP, 'post /agent/threads/{id}/stop', {
     ...common,
     operationId: 'stopChat',
     summary: 'Stop the answer that is being written, and keep its text so far',
@@ -170,7 +175,7 @@ export function ownAgentRoutes() {
     run: (ctx, { param, json }) => okAfter(agent.stopChat(ctx, param.id, json.text)),
   });
 
-  thin(r, OWNER, 'delete /agent/threads/{id}', {
+  thin(r, IN_APP, 'delete /agent/threads/{id}', {
     ...common,
     operationId: 'deleteChat',
     summary: 'Delete a chat for good',

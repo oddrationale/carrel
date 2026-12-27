@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, qk } from './api';
 import { useRunsServer } from './me';
+import { api, qk } from './api';
 import { useMedia } from './use-media';
 
 /** The chat that is open. A tab keeps it, so that a reload shows it again. */
@@ -49,12 +49,12 @@ export const useAsking = () =>
     () => asking,
   );
 
-/** Whether this server has the agent, and whether it is on. Only for whoever runs the server. */
+/** Whether this server has the agent, and whether it is on. */
 export const useOwnAgent = () =>
   useQuery({
     queryKey: qk.ownAgent,
     queryFn: api.ownAgent,
-    enabled: useRunsServer() === true,
+    enabled: useRunsServer() === true || (api.serverLevel() ?? 0) >= 44,
     staleTime: 5 * 60_000,
   }).data;
 

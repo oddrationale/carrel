@@ -287,7 +287,7 @@ async function whatShelvesDo(
 
 /** What taking files out again brings back and what it doesn't: `separateEdition` in move-editions.ts. */
 export const takenOutAgain = (into: { title: string }): string =>
-  `You can move a file out again later, with the notes made only from it. It won’t be on its old shelves, and other notes and the flashcards stay in ${quoted(into.title)}.`;
+  `You can move a file out again later, with the notes made only from it. Other notes and the flashcards stay in ${quoted(into.title)}, and the file won’t be on its old shelves.`;
 /** The same for the agent, when it's done. */
 export const toUndoJoining =
   'To undo it: move_files with the edition_id. Flashcards, notes about more than that file, and shelves don’t go back with it.';

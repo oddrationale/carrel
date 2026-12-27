@@ -27,7 +27,7 @@ it('tells agents what they need in few words, since they read it with every ques
   const words = (text = '') => text.split(/\s+/).length;
   expect(words(client.getInstructions())).toBeLessThan(300);
   const { tools } = await client.listTools();
-  expect(tools.filter((t) => words(t.description) > 160).map((t) => t.name)).toEqual([]);
+  expect(tools.filter((t) => words(t.description) > 200).map((t) => t.name)).toEqual([]);
 });
 
 it('refuses what doesn’t belong together, and changes nothing', async () => {

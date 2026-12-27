@@ -187,6 +187,19 @@ test('a reload and a lost connection go on by themselves', async ({ onTestFinish
   expect(asked()).toHaveLength(1);
 });
 
+test('the shared chat shows the spending limit even after part of an answer', async ({
+  onTestFinished,
+}) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page);
+  fake.write('The first chapter');
+  await reads(page, 'The first chapter');
+  const limit = 'AI spending limit reached. Try again next month.';
+  fake.fail('agent_limit', limit);
+  await page.getByRole('alert').getByText(limit).waitFor();
+});
+
 test('what goes wrong is said in one line, and Try again asks once more', async ({
   onTestFinished,
 }) => {
@@ -207,8 +220,8 @@ test('what goes wrong is said in one line, and Try again asks once more', async 
   await again.click();
   await expect.poll(() => fake.chat?.run?.open.size).toBe(1);
   // From the agent.
-  fake.fail('agent_limit', 'The AI spending limit is reached.');
-  await alert.getByText('The AI spending limit is reached.').waitFor();
+  fake.fail('agent_limit', 'AI spending limit reached. Try again next month.');
+  await alert.getByText('AI spending limit reached. Try again next month.').waitFor();
   // Nobody answers at all.
   fake.down = true;
   await again.click();

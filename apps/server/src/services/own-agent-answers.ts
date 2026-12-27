@@ -61,7 +61,7 @@ export const seenRuns = (runs: unknown): ChatRun[] =>
     } as ChatRun;
   });
 
-const LIMIT = 'The AI spending limit is reached. Raise it or wait until it resets.';
+const LIMIT = 'AI spending limit reached. Try again next month.';
 const ENDED = 'This chat can’t continue. Start a new chat.';
 
 /** One event of an answer, by its name. What isn't named here doesn't go on. */
@@ -80,7 +80,8 @@ const EVENTS: Record<string, (data: unknown) => unknown> = {
   // (What happened there is LangSmith's or Anthropic's own text. The app shows these words.)
   error: (d) => {
     const { message } = pick(d, 'message');
-    if (/blocked by gateway policies/.test(String(message)))
+    // Access and rate policies use the same words with 403 and 429.
+    if (/^(?:\w*Error: )?402\b.*blocked by gateway policies/s.test(String(message)))
       return { error: 'agent_limit', message: LIMIT };
     // (The agent goes on by itself after this one: apps/agent/thinking.ts. One from before that can't.)
     const ended = /bound to a different conversation/.test(String(message));

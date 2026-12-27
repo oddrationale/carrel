@@ -149,6 +149,9 @@ export function ownAgentRoutes() {
       responses: streamResponses,
     },
     async (c) => {
+      // Hono discards the body of a HEAD response without cancelling the stream.
+      if (c.req.method === 'HEAD')
+        return new Response(null, { status: 405, headers: { Allow: 'GET' } });
       const at = RunParam.safeParse(c.req.param());
       if (!at.success) throw notFound('Chat not found.');
       const { id, run } = at.data;

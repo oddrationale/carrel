@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0](https://github.com/oddrationale/carrel/compare/v0.37.0...v0.38.0) (2026-12-27)
+
+
+### New
+
+* Highlights stay when you delete an ebook and have another one of the book ([#431](https://github.com/oddrationale/carrel/issues/431)) ([dfacade](https://github.com/oddrationale/carrel/commit/dfacade3cfc56ff10f3cfb8732b5ea6ba535226a))
+
 ## [0.37.0](https://github.com/oddrationale/carrel/compare/v0.36.0...v0.37.0) (2026-12-27)
 
 

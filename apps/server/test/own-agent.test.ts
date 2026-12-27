@@ -319,6 +319,16 @@ describe('a chat', () => {
         'agent_limit',
         'AI spending limit reached. Try again next month.',
       ],
+      [
+        '403 request blocked by gateway policies: Access',
+        'agent_failed',
+        'Something went wrong. Try again.',
+      ],
+      [
+        '429 request blocked by gateway policies: Rate',
+        'agent_failed',
+        'Something went wrong. Try again.',
+      ],
       [`500 ${SECRET}`, 'agent_failed', 'Something went wrong. Try again.'],
       [
         '400 messages.7.content.0: … The block is bound to a different conversation. …',

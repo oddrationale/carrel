@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.4](https://github.com/oddrationale/carrel/compare/v0.45.3...v0.45.4) (2026-12-27)
+
+
+### Fixed
+
+* One line at most in sheets and dialogs ([#471](https://github.com/oddrationale/carrel/issues/471)) ([acc1682](https://github.com/oddrationale/carrel/commit/acc1682ffd599e088dd6cdb17c017eccc8c2a23e))
+
 ## [0.45.3](https://github.com/oddrationale/carrel/compare/v0.45.2...v0.45.3) (2026-12-27)
 
 

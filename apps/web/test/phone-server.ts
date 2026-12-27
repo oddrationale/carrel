@@ -17,6 +17,7 @@ export const noMarksOrCards = {
   deleteBookmark: () => Promise.reject(offline()),
   highlights: () => Promise.reject(offline()),
   putHighlight: () => Promise.reject(offline()),
+  placeHighlight: () => Promise.reject(offline()),
   deleteHighlight: () => Promise.reject(offline()),
   audio: () => Promise.reject(offline()),
   studyCards: () => Promise.reject(offline()),

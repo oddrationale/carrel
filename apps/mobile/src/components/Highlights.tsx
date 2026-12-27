@@ -2,6 +2,7 @@ import {
   HIGHLIGHT_COLORS,
   highlightsToDraw,
   newHighlight,
+  TEXT_NOT_FOUND,
   type Highlight,
   type HighlightColor,
   type HighlightDraft,
@@ -25,7 +26,10 @@ import { TextField } from './TextField';
 /** The server's API level that keeps highlights. */
 const HIGHLIGHTS_SINCE = 36;
 
-const whereOf = (h: HighlightDraft) => [h.label, percent(h.fraction)].filter(Boolean).join(' · ');
+const whereOf = (h: HighlightDraft) =>
+  h.moved === 'not_found'
+    ? TEXT_NOT_FOUND
+    : [h.label, percent(h.fraction)].filter(Boolean).join(' · ');
 
 /** This person's highlights in the ebook that is open, in its order. */
 export function useHighlights(editionId: string) {
@@ -34,6 +38,8 @@ export function useHighlights(editionId: string) {
   const keep = useKeep('highlight');
   const all = useSyncExternalStore(highlights.subscribe, () => highlights.all);
   const list = useMemo(() => all.filter((h) => h.editionId === editionId), [all, editionId]);
+  /** Those that came from an ebook that was deleted. The reader looks for them. */
+  const moved = useMemo(() => list.filter((h) => h.moved === 'unchecked'), [list]);
   // (It doesn't look at the version.)
   const drawn = useMemo(() => highlightsToDraw(list as Highlight[]), [list]);
   const level = client.serverLevel();
@@ -41,6 +47,7 @@ export function useHighlights(editionId: string) {
     newHighlight(editionId, selected, color, uuid.v4(), phone.clock.now().at);
   return {
     list,
+    moved,
     /** For the reader. */
     drawn,
     /** A server from before highlights doesn't take them. */

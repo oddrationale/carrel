@@ -110,6 +110,7 @@ async function appAfter(events: Event[], when: Answer) {
         deleteBookmark: () => Promise.reject(new Error('Not asked')),
         highlights: () => Promise.reject(new Error('Not asked')),
         putHighlight: () => Promise.reject(new Error('Not asked')),
+        placeHighlight: () => Promise.reject(new Error('Not asked')),
         deleteHighlight: () => Promise.reject(new Error('Not asked')),
         audio: () => Promise.reject(new Error('Not asked')),
         studyCards: () => Promise.reject(new Error('Not asked')),

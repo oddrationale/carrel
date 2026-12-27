@@ -12,6 +12,7 @@ interface Thread {
   owner: string;
   title: string;
   messages: object[];
+  latest?: string;
   run?: { id: string; ends: (() => void)[] } | undefined;
   /** The names of its computers */
   boxes?: string[];
@@ -177,6 +178,11 @@ export class FakeLangSmith {
       const more = { thread_id: id, status: 'running', created_at: '2027-01-01T00:00:00Z' };
       return json(200, [{ run_id: run.id, ...more, metadata, kwargs }]);
     }
+    const detail = /^\/threads\/[^/]+\/runs\/([^/]+)$/.exec(path);
+    if (method === 'GET' && detail) {
+      const found = [...this.threads].find(([, t]) => t.latest === detail[1]);
+      return found ? json(200, { run_id: detail[1], thread_id: found[0], config }) : json(404, {});
+    }
     const [, , runId, does] = RUN.exec(path) ?? [];
     if (does === 'cancel') {
       if (thread.run?.id !== runId) return json(404, {});
@@ -188,6 +194,7 @@ export class FakeLangSmith {
 
     // An answer, a new one or one that is joined.
     const run = runId ?? randomUUID();
+    if (!runId) thread.latest = run;
     if (body?.input) thread.messages.push(...body.input.messages);
     res.writeHead(200, {
       'content-type': 'text/event-stream',

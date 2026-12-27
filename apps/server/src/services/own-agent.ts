@@ -298,6 +298,34 @@ export interface ChatStream {
   run?: string;
 }
 
+// One allowance across tabs and devices, including requests still waiting for headers.
+const streams = new Map<string, number>();
+
+async function chatStream(
+  ctx: PersonCtx,
+  open: () => Promise<Response>,
+  joined?: string,
+): Promise<ChatStream> {
+  const { userId } = ctx.viewer;
+  const count = streams.get(userId) ?? 0;
+  if (count >= 4) throw new HttpError(429, 'chat_stream_limit', 'Close another chat first.');
+  streams.set(userId, count + 1);
+  const release = () => {
+    const left = streams.get(userId)! - 1;
+    if (left) streams.set(userId, left);
+    else streams.delete(userId);
+  };
+  try {
+    const res = await open();
+    const run =
+      joined ?? new RegExp(`/runs/(${UUID})$`).exec(res.headers.get('content-location') ?? '')?.[1];
+    return { body: seenEvents(res.body!, run, release), ...(run ? { run } : {}) };
+  } catch (e) {
+    release();
+    throw e;
+  }
+}
+
 /** Sends a message, or a Yes or No to a question. The agent goes on when the app closes, and `joinChat` finds it again. */
 export async function sendToChat(
   ctx: PersonCtx,
@@ -305,35 +333,36 @@ export async function sendToChat(
   { input, command }: SendToChatRequest,
   gone: AbortSignal,
 ): Promise<ChatStream> {
-  agentOf(ctx);
-  if (!(await tokenRow(ctx))) throw conflict('Turn on Ask Carrel in Settings first.', 'agent_off');
-  const message = input?.messages[0];
-  const no = Object.entries(command?.resume ?? {})
-    .filter(([, { responses }]) => Object.values(responses).some((r) => r.action === 'decline'))
-    .map(([question]) => question);
-  if (message) {
-    const title = message.content.replace(/\s+/g, ' ').slice(0, 80);
-    const body = { thread_id: id, if_exists: 'do_nothing', metadata: { title } };
-    const made = await ask(ctx, 'POST', '/threads', { body });
-    const { status } = (await made.json()) as { status?: string };
-    if (status === 'interrupted') await leaveWaiting(ctx, id);
-  } else if (no.length) await leaveWaiting(ctx, id, no);
-  const res = await ask(ctx, 'POST', `/threads/${id}/runs/stream`, {
-    body: {
-      assistant_id: AGENT,
-      ...(message
-        ? { input: { messages: [{ type: 'human', ...message }] } }
-        : no.length
-          ? { input: null }
-          : { command: { resume: yesTo(command!.resume) }, strict_resume: true }),
-      stream_mode: STREAM_MODES,
-      stream_resumable: true,
-      on_disconnect: 'continue',
-    },
-    gone,
+  return chatStream(ctx, async () => {
+    agentOf(ctx);
+    if (!(await tokenRow(ctx)))
+      throw conflict('Turn on Ask Carrel in Settings first.', 'agent_off');
+    const message = input?.messages[0];
+    const no = Object.entries(command?.resume ?? {})
+      .filter(([, { responses }]) => Object.values(responses).some((r) => r.action === 'decline'))
+      .map(([question]) => question);
+    if (message) {
+      const title = message.content.replace(/\s+/g, ' ').slice(0, 80);
+      const body = { thread_id: id, if_exists: 'do_nothing', metadata: { title } };
+      const made = await ask(ctx, 'POST', '/threads', { body });
+      const { status } = (await made.json()) as { status?: string };
+      if (status === 'interrupted') await leaveWaiting(ctx, id);
+    } else if (no.length) await leaveWaiting(ctx, id, no);
+    return ask(ctx, 'POST', `/threads/${id}/runs/stream`, {
+      body: {
+        assistant_id: AGENT,
+        ...(message
+          ? { input: { messages: [{ type: 'human', ...message }] } }
+          : no.length
+            ? { input: null }
+            : { command: { resume: yesTo(command!.resume) }, strict_resume: true }),
+        stream_mode: STREAM_MODES,
+        stream_resumable: true,
+        on_disconnect: 'continue',
+      },
+      gone,
+    });
   });
-  const run = new RegExp(`/runs/(${UUID})$`).exec(res.headers.get('content-location') ?? '')?.[1];
-  return { body: seenEvents(res.body!, run), ...(run ? { run } : {}) };
 }
 
 /** As MCP has it: a yes comes with what was filled in, and Carrel's questions have nothing to fill in. */
@@ -350,10 +379,19 @@ export async function joinChat(
   { id, run, last }: { id: string; run: string; last?: string | undefined },
   gone: AbortSignal,
 ): Promise<ChatStream> {
-  const modes = new URLSearchParams(STREAM_MODES.map((m) => ['stream_mode', m]));
-  const path = `/threads/${id}/runs/${run}/stream?${modes.toString()}`;
-  const res = await ask(ctx, 'GET', path, { gone, last });
-  return { body: seenEvents(res.body!, run), run };
+  return chatStream(
+    ctx,
+    async () => {
+      const path = `/threads/${id}/runs/${run}`;
+      // A run can finish between losing the connection and coming back for its last words.
+      const detail = await ask(ctx, 'GET', path, { gone });
+      const answer = (await detail.json()) as { thread_id: string; run_id: string };
+      if (answer.thread_id !== id || answer.run_id !== run) throw notFound('Chat not found.');
+      const modes = new URLSearchParams(STREAM_MODES.map((m) => ['stream_mode', m]));
+      return ask(ctx, 'GET', `${path}/stream?${modes.toString()}`, { gone, last });
+    },
+    run,
+  );
 }
 
 /** Ends what is being written, and what waits. LangSmith forgets the words of a cut answer, so they are put back. */

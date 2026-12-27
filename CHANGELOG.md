@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.46.0](https://github.com/oddrationale/carrel/compare/v0.45.5...v0.46.0) (2026-12-27)
+
+
+### New
+
+* Ask Carrel asks before it spends money on audio ([#477](https://github.com/oddrationale/carrel/issues/477)) ([c2243c1](https://github.com/oddrationale/carrel/commit/c2243c18f980d5b413ae4a580ceec80e71dd4feb))
+* Identify each person for Ask Carrel spending limits ([#476](https://github.com/oddrationale/carrel/issues/476)) ([517ffc0](https://github.com/oddrationale/carrel/commit/517ffc07e4dacdccaf8fe08dd105f963809871ba))
+
 ## [0.45.5](https://github.com/oddrationale/carrel/compare/v0.45.4...v0.45.5) (2026-12-27)
 
 

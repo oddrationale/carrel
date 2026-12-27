@@ -62,6 +62,40 @@ Use `--accept` only after checking the named change. To go back, run `mise run r
 the same checkout. If the database changed, read [Going back](https://github.com/oddrationale/carrel/wiki/Deploying#going-back) first.
 GitHub builds the APK. An EAS build always needs the owner's yes.
 
+## Text people see
+
+Every screen, dialog, error, hint, accessibility label, server message and email. **Start with no text.** Add only
+what someone would be stuck without, and first try a better label.
+
+- A title, a label or a button says it alone. No helper line under a clear label, and never two.
+- Leave out: how it works inside, reasons, reassurance, rare cases, and what the screen already shows.
+- Always say, in few words: what is permanently deleted, who will see or lose something, what costs money, what
+  isn't saved, and what the person must do next.
+- One short sentence, two at most: 16 words in a sentence, 22 in a text. An error: what happened, what to do.
+- What can't be undone: the title is "Permanently delete {what}?" and the body says only what else is lost. What can
+  be restored: "Move to trash".
+- One thing has one name and one text on the web, Android and the server: the
+  [word list](https://github.com/oddrationale/carrel/wiki/Design-decisions#word-list).
+- The rules also hold for what Ask Carrel and other agents are told to say (`apps/agent/instructions.md`,
+  `apps/server/src/mcp`): a model writes the way its instructions are written.
+
+| Before | After |
+| --- | --- |
+| Show downloads as a notification? You can see progress and cancel while Carrel is closed. | Show download notifications? |
+| Your library is empty. Add EPUBs, PDFs or audiobooks. [Upload books] | Your library is empty [Upload books] |
+| Delete “Notes”? All 3 versions are permanently deleted. | Permanently delete all 3 versions of “Notes”? |
+| Too many files aren’t added yet. Add some, or try again tomorrow. | Too many pending uploads. Try again tomorrow. |
+
+`mise run check` measures this (`apps/admin/src/app-text/rules.ts`). When it says there are too many words, cut
+first; raise its number only for text that has to be there. A pull request that adds or changes such text lists it as
+before → after: `mise run check:texts -- --changed`.
+
+## Review guidelines
+
+In a review, treat these as P1: text people see that isn't needed, explains too much or breaks the rules above (propose
+the shorter text, or none); a raised word number or a new exception in `rules.ts` without a reason; and new text that
+the description doesn't list.
+
 ## Tooling
 
 The only prerequisites are [mise](https://mise.jdx.dev) and Docker or Podman; every other tool comes from
@@ -73,7 +107,7 @@ mise trust && mise install && mise run setup   # once
 mise tasks                                     # everything you can run
 mise run dev                                   # server + worker on :3000 against a dev Postgres
 mise run dev:web                               # web app dev server (with `mise run dev`)
-mise run check                                 # format, lint and type-check (vp check); --fix to fix
+mise run check                                 # format, lint, types and the texts people see; --fix to fix
 mise run typecheck
 mise run test                                  # needs Docker/Podman for a throwaway Postgres; about a minute
 mise run test:fresh                            # the same, without reusing remembered browser-test passes
@@ -149,9 +183,8 @@ scripts/          dev helpers and the sample-library fetcher
 - **The Android app updates over the air** only while its native fingerprint is unchanged. Adding a native
   module or changing `app.config.ts` can change it (CI's `fingerprint` job warns):
   then people have to install the new APK by hand, so save such changes up and say so in the pull request.
-- **Copy and UI** follow [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions):
-  first read its writing rules and word list. Texts are short and direct, or left out; heavy or paid work asks
-  first and shows the cost.
+- **UI** follows [Design-decisions](https://github.com/oddrationale/carrel/wiki/Design-decisions). Heavy or paid work
+  asks first and shows the cost.
 - **AI work is done by agents, through the MCP server at `/mcp`**: outside agents (Claude, ChatGPT, Claude Code,
   Codex) with their own models and keys and an access token the owner made or an OAuth connection the owner
   approved, Read only or Full access; and Carrel's own agent (`apps/agent`), which runs at LangSmith with the owner's

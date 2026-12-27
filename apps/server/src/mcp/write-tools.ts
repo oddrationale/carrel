@@ -1083,14 +1083,14 @@ async function askToShareNew(
   const name =
     a.title ?? (uploads.length === 1 ? (await getUpload(env.ctx, uploads[0]!)).name : '');
   const what = [
-    name ? quoted(name) : 'A new edition',
+    name ? quoted(name) : 'a new file',
     uploads.length > 1 ? `(${count(uploads.length, 'file')})` : '',
   ].filter(Boolean);
   mustAgree(env, 'add_book', a.code, {
     about: [book.id, uploads],
     words: [
-      `You share ${byline(book)}. ${what.join(' ')} is added to it for everyone on this server. They can read, listen to and download it, and all chapters added to it later.`,
-      `You can hide or delete it at any time. ${STAYS_WITH_THEM}`,
+      `Everyone on this server can open and download ${what.join(' ')} in ${byline(book)}, and all chapters added later.`,
+      `You can hide or delete it later. ${STAYS_WITH_THEM}`,
     ],
   });
   return true;

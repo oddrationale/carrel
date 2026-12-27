@@ -166,8 +166,13 @@ git ls-files | grep -E '\\.(ts|tsx|js|mjs|kt|py|sh|css|html)$' | grep -Ev '/vend
 """
 
 [tasks.check]
-description = "Format check, lint and type-check the whole repo in one pass (vp check); --fix to fix"
+description = "Format check, lint, type-check (vp check) and the texts people see; --fix to fix what can be"
+depends = ["check:texts"]
 run = "vp check"
+
+[tasks."check:texts"]
+description = "Whether the texts people see are short enough; -- --changed lists this branch's for the pull request"
+run = "node apps/admin/src/app-text/check.ts"
 
 [tasks.lint]
 description = "Lint the whole repo (vp lint); --fix to apply fixes"

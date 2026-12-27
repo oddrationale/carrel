@@ -521,7 +521,8 @@ describe('what the user is told', () => {
     const words = await asksFirst('move_files', args);
     for (const n of [1, 2, 3, 4, 5]) expect(words).toContain(`\n“Workbook ${n} by `);
     expect(words).toContain('They can read, listen to and download them.');
-    expect(words).toContain('Other notes and the flashcards stay in');
+    expect(words).toContain('only you can see them. Downloaded copies stay.');
+    expect(words).toContain('Flashcards, other notes and shelves stay with');
     await agreed('move_files', args);
     const [first, ...lines] = (await lastChange()).summary.split('\n');
     expect(first).toBe(`Merged 5 books into ${NIGHTS}`);
@@ -531,7 +532,7 @@ describe('what the user is told', () => {
   it('says that a read-along is lost before an edition leaves the book', async () => {
     const words = await asksFirst('move_files', { edition_id: library.ebook });
     expect(words).toContain(`“${MARK} Nights” is moved out of ${NIGHTS} to a new book.`);
-    expect(words).toContain(`Its read-along with “${MARK} Nights by ear” is deleted.`);
+    expect(words).toContain(`Its read-along with “${MARK} Nights by ear” is permanently deleted.`);
     expect(words).not.toContain('Everyone');
     await agreed('move_files', { edition_id: library.ebook });
     expect((await asOwner('GET', `/books/${library.book}`)).readAlongs ?? []).toEqual([]);
@@ -547,7 +548,7 @@ describe('what the user is told', () => {
     await shareBook(owner.ctx, library.book);
     const words = await asksFirst('add_book', { origin: 'made', ...args });
     expect(words).toContain(
-      `You share ${NIGHTS}. “Plain English” is added to it for everyone on this server.`,
+      `Everyone on this server can open and download “Plain English” in ${NIGHTS}, and all chapters added later.`,
     );
     expect(await agreed('add_book', { origin: 'made', ...args })).toContain('Added an edition');
     const editions = (await asOther('GET', `/books/${library.book}`)).editions;

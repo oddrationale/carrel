@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.2](https://github.com/oddrationale/carrel/compare/v0.45.1...v0.45.2) (2026-12-27)
+
+
+### Fixed
+
+* Ask Carrel answers short and to the point ([#465](https://github.com/oddrationale/carrel/issues/465)) ([f21a213](https://github.com/oddrationale/carrel/commit/f21a213ccc4c91a22ce76cd2f227f52ecc10179b))
+
 ## [0.45.1](https://github.com/oddrationale/carrel/compare/v0.45.0...v0.45.1) (2026-12-27)
 
 

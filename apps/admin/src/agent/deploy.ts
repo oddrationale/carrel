@@ -50,7 +50,7 @@ export function calls(
 ): Calls {
   const other = argv.find((a) => a !== '--check');
   if (other) throw new ConfigError(`Unknown option ${other}. There is only --check.`);
-  const set = agentSettings(NAMES, env, read, { ASK_CARREL_PRIVATE: 'off' });
+  const set = agentSettings(NAMES, env, read);
   const mode = set.ASK_CARREL_PRIVATE;
   if (mode !== 'on' && mode !== 'off')
     throw new ConfigError('Set ASK_CARREL_PRIVATE to on or off.');
@@ -79,6 +79,9 @@ export function calls(
       `MDA_INGRESS_SECRET=${set.MDA_INGRESS_SECRET}`,
       `CARREL_URL=${url.origin}`,
       `LANGSMITH_TRACING=${!privacy}`,
+      'LANGSMITH_TRACING_V2=false',
+      'LANGCHAIN_TRACING_V2=false',
+      'LANGCHAIN_TRACING=false',
       `LANGSMITH_HIDE_INPUTS=${privacy}`,
       `LANGSMITH_HIDE_OUTPUTS=${privacy}`,
       `LANGSMITH_HIDE_METADATA=${privacy}`,
@@ -95,8 +98,8 @@ async function main() {
     const { args, env, settings, privacy } = calls(process.argv.slice(2), process.env);
     console.log(
       privacy
-        ? 'Agent tracing off. Check that Store trace content is off in Gateway policies.'
-        : 'Agent tracing on. Traces can include chat text.',
+        ? 'The next deploy disables agent tracing. Check that Store trace content is off in Gateway policies.'
+        : 'The next deploy enables agent tracing. Traces can include chat text.',
     );
     const image = await findImage(env);
     if (!image)

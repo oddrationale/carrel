@@ -8,14 +8,16 @@ export function agentSettings<N extends string>(
   names: readonly N[],
   env: Env,
   read: (path: string) => string | null = readIfExists,
-  defaults: Partial<Record<N, string>> = {},
 ): Record<N, string> {
   const file = join(configDir(env), 'agent.env');
   const saved = parseEnvFile(read(file) ?? '');
-  const all = Object.fromEntries(
-    names.map((n) => [n, env[n] || saved[n] || defaults[n] || '']),
-  ) as Record<N, string>;
+  const all = Object.fromEntries(names.map((n) => [n, env[n] || saved[n] || ''])) as Record<
+    N,
+    string
+  >;
   const missing = names.filter((n) => !all[n]);
+  if (missing.some((name) => name === 'ASK_CARREL_PRIVATE'))
+    throw new ConfigError(`Add ASK_CARREL_PRIVATE=on or ASK_CARREL_PRIVATE=off to ${file}.`);
   if (missing.length)
     throw new ConfigError(
       `Missing ${missing.join(', ')}. Set them in the environment or in ${file}.`,

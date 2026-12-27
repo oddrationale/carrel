@@ -55,7 +55,7 @@ export default function PeopleScreen() {
     const until = day(new Date(Date.now() + 30 * 86_400_000).toISOString());
     Alert.alert(
       `Remove ${p.name}?`,
-      `They lose access now. On ${until}, their account and private books, notes and cards are permanently deleted. Their shared books become yours.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
+      `They lose access now. On ${until}, their account and private books, places, notes and cards are permanently deleted. Their shared books become yours.${p.onlyTheirs ? `\n\n${onlyTheirsLine(p.name, p.onlyTheirs)}` : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {

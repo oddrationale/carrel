@@ -430,8 +430,8 @@ function RemoveDialog({ person, onClose }: { person: PersonOnServer | null; onCl
     >
       <div className="flex flex-col gap-3 text-body">
         <p>
-          They lose access now. On {until}, their account and private books, notes and cards are
-          permanently deleted. Their shared books become yours.
+          They lose access now. On {until}, their account and private books, places, notes and cards
+          are permanently deleted. Their shared books become yours.
         </p>
         {person?.onlyTheirs && (
           <p data-testid="only-theirs">{onlyTheirsLine(person.name, person.onlyTheirs)}</p>

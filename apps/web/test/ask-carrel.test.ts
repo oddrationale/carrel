@@ -377,6 +377,7 @@ test('Carrel’s question has Yes and No, also after a reload, and the answer go
   await page.reload();
   await yes(page).waitFor();
   expect(await messages(page).getByRole('alert').innerText()).toBe(WORDS);
+  expect(await yes(page).innerText()).toBe('Move to trash');
   expect(await yes(page).getAttribute('aria-describedby')).toBe('agree_0');
   expect(await messages(page).innerText()).not.toContain('move_to_trash');
 
@@ -413,6 +414,7 @@ test('two questions come one after the other', async ({ onTestFinished }) => {
   fake.stopped();
   await expect.poll(words).toEqual(['The second one goes.']);
   // (This one brings something back.)
+  expect(await yes(page).innerText()).toBe('Restore');
   expect(await red()).toBe(false);
   await no(page).click();
   await expect.poll(() => asked().length).toBe(3);

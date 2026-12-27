@@ -202,6 +202,10 @@ export function createPlaceFile(disk: Disk, person: string, onFull?: () => void)
     get unsent() {
       return load().unsent.length;
     },
+    /** In how many books. One can have a place in its ebook and one in its audiobook. */
+    get unsentBooks() {
+      return new Set(load().unsent.map((p) => bookOf(idOf(p))?.bookId ?? idOf(p))).size;
+    },
     /** Of which editions. */
     waiting: (): Set<string> => new Set(load().unsent.map(idOf)),
     /** What was kept with the sign-in, once. */

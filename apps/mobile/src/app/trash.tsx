@@ -38,38 +38,31 @@ export default function TrashScreen() {
   };
 
   const open = (b: TrashItem) =>
-    Alert.alert(
-      b.title,
-      b.shared ? 'If you restore it, everyone on this server can open it again.' : undefined,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete permanently',
-          style: 'destructive',
-          onPress: () =>
-            Alert.alert(
-              `Permanently delete “${b.title}”?`,
-              `Its files, places, notes and cards are deleted too.${b.shared ? `\n\n${OTHERS_KEEP}` : ''}`,
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Delete',
-                  style: 'destructive',
-                  onPress: () =>
-                    void act(
-                      () => client.deleteFromTrash(b.id),
-                      `Permanently deleted “${b.title}”.`,
-                    ),
-                },
-              ],
-            ),
-        },
-        {
-          text: 'Restore',
-          onPress: () => void act(() => client.restoreBook(b.id), `Restored “${b.title}”.`),
-        },
-      ],
-    );
+    Alert.alert(b.title, undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete permanently',
+        style: 'destructive',
+        onPress: () =>
+          Alert.alert(
+            `Permanently delete “${b.title}”?`,
+            `Its files, places, notes and cards are deleted too.${b.shared ? `\n\n${OTHERS_KEEP}` : ''}`,
+            [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Delete',
+                style: 'destructive',
+                onPress: () =>
+                  void act(() => client.deleteFromTrash(b.id), `Permanently deleted “${b.title}”.`),
+              },
+            ],
+          ),
+      },
+      {
+        text: b.shared ? 'Restore and share' : 'Restore',
+        onPress: () => void act(() => client.restoreBook(b.id), `Restored “${b.title}”.`),
+      },
+    ]);
 
   const emptyAll = () =>
     Alert.alert(

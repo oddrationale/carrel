@@ -406,18 +406,21 @@ export function WelcomePage() {
               <a className="btn btn-sm" href={APP} target="_blank" rel="noreferrer">
                 <ExternalLink size={18} /> Download page
               </a>
-              <p className="text-body">
-                Under Assets, open the file that ends in .apk. If asked, turn on Allow from this
-                source.
-              </p>
+              <ol className="flex list-decimal flex-col gap-3 pl-5 text-body">
+                <li>Under Assets, tap the file that ends in .apk.</li>
+                <li>Open the downloaded file.</li>
+                <li>If asked, turn on Allow from this source, then go back.</li>
+                <li>Tap Install.</li>
+              </ol>
             </section>
             <section className="flex flex-col gap-3">
               <h2 className="text-heading">Sign in</h2>
+              <ol className="flex list-decimal flex-col gap-3 pl-5 text-body">
+                <li>Open the app and enter the server address.</li>
+                <li>Choose “Use a one-time code” and enter the code.</li>
+              </ol>
               <Address />
               <DeviceCode />
-              <p className="text-body">
-                In the app, choose “Use a one-time code” and enter the code.
-              </p>
             </section>
           </>
         ) : (

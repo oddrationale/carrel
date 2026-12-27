@@ -195,7 +195,7 @@ export default function SettingsScreen() {
   }
 
   function confirmSignOut() {
-    const unsent = phone.unsent;
+    const unsent = phone.unsentBooks;
     const changes = [
       [phone.bookmarks.unsent, 'bookmark'],
       [phone.highlights.unsent, 'highlight'],

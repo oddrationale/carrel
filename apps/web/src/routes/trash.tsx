@@ -35,7 +35,7 @@ export function TrashPage() {
     mutationFn: (b: TrashItem) => api.restoreBook(b.id),
     onSuccess: (_r, b) => {
       refresh();
-      say(`Restored “${b.title}”.${b.shared ? ' Everyone on this server can open it again.' : ''}`);
+      say(`Restored “${b.title}”.`);
     },
     onError: (e) => say(errorMessage(e)),
   });
@@ -85,11 +85,7 @@ export function TrashPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body">{b.title}</p>
                   <p className="truncate text-caption text-text-muted">
-                    {[
-                      b.deleteAfter && deleteAfterLabel(b.deleteAfter),
-                      b.shared && 'Shared',
-                      authorLine(b.authors),
-                    ]
+                    {[b.deleteAfter && deleteAfterLabel(b.deleteAfter), authorLine(b.authors)]
                       .filter(Boolean)
                       .join(' · ')}
                   </p>
@@ -100,7 +96,7 @@ export function TrashPage() {
                   onClick={() => restore.mutate(b)}
                   disabled={restore.isPending}
                 >
-                  <RotateCcw size={18} /> Restore
+                  <RotateCcw size={18} /> {b.shared ? 'Restore and share' : 'Restore'}
                 </button>
                 <MenuButton label={`Options for ${b.title}`} icon={<Ellipsis size={22} />}>
                   {(close) => (

@@ -98,8 +98,8 @@ export async function fakeCarrel() {
       fake.event('messages', [chunk, { langgraph_node: 'model_request' }]);
     },
     /** It looks something up, and has found it */
-    lookUp() {
-      const calls = [{ id: 't1', name: 'search_library', args: { query: 'x' }, type: 'tool_call' }];
+    lookUp(name = 'search_library') {
+      const calls = [{ id: 't1', name, args: { query: 'x' }, type: 'tool_call' }];
       fake.chat.messages.push({ id: 'a0', type: 'ai', content: '', tool_calls: calls });
       fake.event('values', { messages: fake.chat.messages });
     },

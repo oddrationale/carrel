@@ -9,6 +9,8 @@
  *   LANGSMITH_API_KEY, LANGSMITH_WORKSPACE_ID   where the agent goes
  *   MDA_INGRESS_SECRET                          a long random text; the Carrel server has the same one
  *   CARREL_URL                                  the server's address, such as https://carrel.example.com
+ *
+ * It takes the image that `mise run agent:image` made (image.ts).
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ConfigError, type Env } from '../config.ts';
+import { findImage } from './image.ts';
 import { agentSettings } from './settings.ts';
 
 const AGENT = join(import.meta.dirname, '../../../agent');
@@ -66,13 +69,17 @@ export function calls(
   };
 }
 
-function main() {
+async function main() {
   // (In memory where there is such a folder. Only this user can read either.)
   const folder = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), 'carrel-agent-'));
   const file = join(folder, 'settings');
   try {
     const { args, env, settings } = calls(process.argv.slice(2), process.env);
-    writeFileSync(file, settings, { mode: 0o600 });
+    const image = await findImage(env);
+    if (!image)
+      throw new ConfigError('The image for files isn’t there. Run mise run agent:image first.');
+    env.AGENT_IMAGE_ID = image;
+    writeFileSync(file, `${settings}AGENT_IMAGE_ID=${image}\n`, { mode: 0o600 });
     for (const a of args) {
       const { status, error } = spawnSync(
         join(AGENT, 'node_modules/.bin/mda'),
@@ -92,4 +99,4 @@ function main() {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = await main();

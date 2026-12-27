@@ -90,7 +90,8 @@ code from an email, and `check:live` then uses the session it saves.
 
 `mise run agent:deploy` puts `apps/agent` on LangSmith; `-- --check` only looks at its settings and builds it. The
 settings are in `~/.config/carrel/agent.env` (`apps/admin/src/agent/deploy.ts` lists them). `mda dev` writes the key to
-`.env` and `.mda` in `apps/agent`: delete both afterwards. `mise run agent:key` checks a LangSmith key for the server.
+`.env` and `.mda` in `apps/agent`: delete both afterwards. After a change to `apps/agent/image` or a skill's script, run
+`mise run agent:image` first (about 6 minutes): it builds what the agent works with files in. `mise run agent:key` checks a LangSmith key for the server.
 
 **Check the live server in a browser only with `mise run check:live`.** Never open it with Playwright, a browser
 tool or a script of your own: the web app saves the reading place when a tab closes, and Playwright's request
@@ -133,7 +134,7 @@ packages/shared   zod schemas: the API contract shared by server and clients
 packages/client   typed API client
 packages/reader   foliate-js reader bundle used by web and mobile
 packages/ui-tokens  colours, type, spacing (source of truth for both apps)
-skills/           Agent Skills served over MCP and as a zip (flashcards, notes)
+skills/           Agent Skills served over MCP and as a zip (flashcards, notes), and used by Carrel's own agent
 scripts/          dev helpers and the sample-library fetcher
 ```
 

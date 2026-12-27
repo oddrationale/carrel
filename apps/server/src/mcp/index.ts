@@ -48,7 +48,7 @@ function instructions(
       : ownAgent
         ? 'You can only read. To let you change things, the user chooses Full access in Settings → AI.'
         : 'This connection is Read only. To add flashcards or notes, the user must connect again and choose Full access (in Carrel: Settings → Connections).',
-    // (Carrel's own agent has no way to read them.)
+    // (Carrel's own agent has its own copy: apps/agent/skills.)
     skills.length && !ownAgent
       ? `Skills: ${skills.map((s) => s.name).join(', ')}. Use the matching skill for that work. If your app doesn’t load skills from this server, read the skill’s resource first (${skills.map((s) => s.uri).join(', ')}).`
       : '',

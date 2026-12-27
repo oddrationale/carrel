@@ -77,6 +77,7 @@ import {
   bookLine,
   count,
   editionLine,
+  inApp,
   kindLabel,
   percent,
   plain,
@@ -635,7 +636,13 @@ export function registerWriteTools(env: ToolEnv) {
     await noteChange(env, tool, summary, id);
     const e = await getEdition(ctx, r.editionId);
     const [book] = await summariesByIds(ctx, [id]);
-    return [`${summary}.`, editionLine(e), whoSees(book, e), await laterChapters(ctx, r, e)]
+    return [
+      `${summary}.`,
+      editionLine(e),
+      inApp(appLink.book(ctx, id)),
+      whoSees(book, e),
+      !who.ownAgent && (await laterChapters(ctx, r, e)),
+    ]
       .filter(Boolean)
       .join('\n');
   };

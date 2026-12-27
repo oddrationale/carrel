@@ -40,7 +40,7 @@ export const WAITING: { why: string; names: string[] }[] = [
   { why: 'is a 0.x version, where a minor update may break things', names: ['fflate'] },
   {
     why: 'is part of Ask Carrel (apps/agent or its chat), which somebody has to try with a real agent',
-    names: ['managed-deepagents', 'deepagents', 'langchain', '@langchain/*'],
+    names: ['managed-deepagents', 'deepagents', 'langchain', '@langchain/*', 'langsmith'],
   },
   {
     why: 'is part of Vite+, whose versions go together (also `vp` in mise.toml)',

@@ -11,18 +11,25 @@ const list = (v: unknown) => (Array.isArray(v) ? v.filter(isObject) : []);
 const pick = (from: unknown, ...names: string[]): Json =>
   isObject(from) ? Object.fromEntries(names.filter((n) => n in from).map((n) => [n, from[n]])) : {};
 
-const message = (m: unknown) =>
-  pick(
-    m,
-    'id',
-    'type',
-    'content',
-    'name',
-    'tool_calls',
-    'tool_call_chunks',
-    'tool_call_id',
-    'status',
-  );
+const message = (m: unknown) => ({
+  ...pick(m, 'id', 'type', 'name', 'tool_call_id', 'status'),
+  ...(isObject(m) && {
+    content: words(m),
+    // (Only which tool: a command can have links to files in it.)
+    ...(m.tool_calls ? { tool_calls: list(m.tool_calls).map((c) => pick(c, 'id', 'name')) } : {}),
+    ...(m.tool_call_chunks
+      ? { tool_call_chunks: list(m.tool_call_chunks).map((c) => pick(c, 'id', 'name', 'index')) }
+      : {}),
+  }),
+});
+/**
+ * Only what is written for people. What a tool gets and finds is for the model: it may be whole chapters and pictures,
+ * and no app shows it.
+ */
+const words = ({ type, content }: Json) => {
+  if (type === 'tool') return '';
+  return Array.isArray(content) ? list(content).filter((c) => c.type === 'text') : content;
+};
 const question = (q: unknown) => pick(q, 'id', 'value');
 
 export function seenState(state: unknown): ChatState {

@@ -136,9 +136,9 @@ const answer = async (action: 'accept' | 'decline', q?: Awaited<ReturnType<typeo
 };
 /** What the model was told about its calls */
 const results = async () =>
-  ((await chatState(me, chat)).values.messages as any[])
-    .filter((m) => m.type === 'tool')
-    .map((m) => ({ text: JSON.stringify(m.content), status: m.status }));
+  ((await (await fetch(`${langsmith.url()}/threads/${chat}/state`)).json()) as any).values.messages
+    .filter((m: any) => m.type === 'tool')
+    .map((m: any) => ({ text: JSON.stringify(m.content), status: m.status }));
 const books = async () => (await asOwner('GET', '/books')).items.map((b: any) => b.id).sort();
 
 const merge = () =>

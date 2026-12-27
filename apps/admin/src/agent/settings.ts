@@ -2,6 +2,8 @@
 import { join } from 'node:path';
 import { ConfigError, configDir, parseEnvFile, readIfExists, type Env } from '../config.ts';
 
+export const LANGSMITH = 'https://api.smith.langchain.com';
+
 export function agentSettings<N extends string>(
   names: readonly N[],
   env: Env,

@@ -17,6 +17,9 @@ export { fileSize, inQuotes, plain };
 export const quoted = (name: string, more = ''): string =>
   `“${[name, more].filter(Boolean).map(inQuotes).join(' ')}”`;
 
+/** A link into the app. */
+export const inApp = (link: string): string => `In the app: ${link}`;
+
 export const percent = (f: number) => `${Math.round(f * 100)}%`;
 
 /** 1:02:10 */

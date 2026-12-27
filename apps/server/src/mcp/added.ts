@@ -3,10 +3,11 @@ import type { BookSummary, Edition } from '@carrel/shared';
 import type { PersonCtx } from '../services/context.js';
 import { getEdition, summariesByIds } from '../services/books.js';
 import type { LibraryResult } from '../services/library-jobs.js';
+import { appLink } from '../services/text.js';
 import type { AddedUnit } from '../worker/import.js';
 import type { ScanResult } from '../worker/index.js';
 import { chaptersCode } from './agree.js';
-import { bookLine, count, editionLine, quoted } from './format.js';
+import { bookLine, count, editionLine, inApp, quoted } from './format.js';
 import { idOf } from './ids.js';
 
 async function doubts(ctx: PersonCtx, a: AddedUnit): Promise<string[]> {
@@ -44,10 +45,11 @@ export function whoSees(book: BookSummary | undefined, e: Edition): string {
     : 'The user shares this book, so everyone on this server sees the new file.';
 }
 
-/** So that a narration the user agreed to doesn't ask again at its next chapters. (Carrel's own agent gets no code.) */
+/**
+ * So that a narration the user agreed to doesn't ask again at its next chapters. Only in the call that had their yes:
+ * `job_status` can come much later, or from another agent, when other people see it. (Carrel's own agent gets no code.)
+ */
 export async function laterChapters(ctx: PersonCtx, r: LibraryResult, e: Edition): Promise<string> {
-  const { by } = ctx.viewer;
-  if (by.kind === 'token' && by.token.ownAgent) return '';
   const code = r.agreed && e.kind === 'audiobook' && (await chaptersCode(ctx, e.id));
   return code
     ? `The user’s yes also covers chapters added later: send code ${code} with add_chapter_audio for this edition.`
@@ -59,18 +61,19 @@ export async function addedText(ctx: PersonCtx, r: LibraryResult): Promise<strin
   const e = await getEdition(ctx, r.editionId);
   const [book] = await summariesByIds(ctx, [e.bookId!]);
   const lines: string[] = [];
-  if (!book || !r.book) lines.push(`Added ${editionLine(e)}`);
+  if (!book || !r.book) lines.push(`Added ${editionLine(e)}`, inApp(appLink.book(ctx, e.bookId!)));
   else
     lines.push(
       r.book.newBook
         ? 'Added a new book:'
         : 'This book was already in the library. The file was added as another edition:',
       bookLine(book),
+      inApp(appLink.book(ctx, book.id)),
       `New edition: ${editionLine(e)}`,
       ...(await doubts(ctx, r.book)),
     );
-  lines.push(...[whoSees(book, e), await laterChapters(ctx, r, e)].filter(Boolean));
-  return lines.join('\n');
+  lines.push(whoSees(book, e));
+  return lines.filter(Boolean).join('\n');
 }
 
 /** After a scan: what was added, by name. */

@@ -13,6 +13,8 @@ interface Thread {
   title: string;
   messages: object[];
   run?: { id: string; ends: (() => void)[] } | undefined;
+  /** The names of its computers */
+  boxes?: string[];
 }
 interface Asked {
   method: string;
@@ -32,6 +34,8 @@ export class FakeLangSmith {
   /** The tokens it keeps, by person */
   kept = new Map<string, { id: string; value: string }>();
   threads = new Map<string, Thread>();
+  /** All computers of the workspace, by name: when each was made, and what the agent wrote on it */
+  boxes = new Map<string, { created_at: string; labels?: Record<string, string> }>();
   /** Answers with this status where the method and path match */
   broken: { at: RegExp; status: number } | undefined;
   /** Keeps answers going until they are stopped */
@@ -54,6 +58,7 @@ export class FakeLangSmith {
     this.asked = [];
     this.kept.clear();
     this.threads.clear();
+    this.boxes.clear();
     this.broken = undefined;
     this.slow = false;
     this.waits = undefined;
@@ -99,10 +104,29 @@ export class FakeLangSmith {
       return json(204);
     }
 
+    if (path.startsWith('/v2/sandboxes/boxes')) {
+      if (headers['x-api-key'] !== KEY) return json(403, {});
+      const name = path.split('/')[4];
+      if (method === 'DELETE') return json(this.boxes.delete(name!) ? 204 : 404);
+      const [limit, offset] = ['limit', 'offset'].map((n) => Number(url.searchParams.get(n)));
+      const [key, value] = url.searchParams.get('label')?.split('=') ?? [];
+      const all = [...this.boxes]
+        .filter(([, b]) => !key || b.labels?.[key] === value)
+        .map(([name, b]) => ({ name, ...b }));
+      return json(200, { sandboxes: all.slice(offset, offset! + limit!) });
+    }
+
     if (headers['x-mda-ingress-secret'] !== SECRET || !user) return json(401, {});
     // What LangGraph's development server really does with the headers.
     const config = { configurable: { 'x-mda-ingress-secret': SECRET, 'x-mda-user-id': user } };
     const metadata = { ...config.configurable, owner: user };
+    const binding = ({ boxes }: Thread) =>
+      boxes && {
+        ls_mda_sandbox_binding: {
+          v: 1,
+          sandboxes: Object.fromEntries(boxes.map((b) => [b, { id: 'x', bound_at: 'then' }])),
+        },
+      };
     if (path === '/threads') {
       const there = this.threads.get(body.thread_id);
       if (there && there.owner !== user) return json(404, {});
@@ -114,12 +138,13 @@ export class FakeLangSmith {
       return json(
         200,
         [...this.threads]
-          .filter(([, t]) => t.owner === user)
+          .filter(([id, t]) => t.owner === user && (!body.ids || body.ids.includes(id)))
+          .slice(body.offset, (body.offset ?? 0) + body.limit)
           .map(([thread_id, t]) => ({
             thread_id,
             updated_at: '2027-01-01T00:00:00.123456+00:00',
             status: t.run ? 'busy' : 'idle',
-            metadata: { ...metadata, title: t.title },
+            metadata: { ...metadata, title: t.title, ...binding(t) },
             config,
           })),
       );
@@ -131,6 +156,8 @@ export class FakeLangSmith {
       this.threads.delete(id);
       return json(204);
     }
+    if (method === 'GET' && path === `/threads/${id}`)
+      return json(200, { thread_id: id, metadata: { ...metadata, ...binding(thread) }, config });
     if (path.endsWith('/state')) {
       if (method === 'POST') thread.messages.push(...body.values.messages);
       return json(200, {

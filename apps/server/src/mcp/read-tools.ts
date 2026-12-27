@@ -41,6 +41,7 @@ import {
   clock,
   count,
   editionLine,
+  inApp,
   kindLabel,
   madeLine,
   othersMadeLine,
@@ -85,9 +86,6 @@ const whenDue = (c: Card) =>
       : Date.parse(c.due) <= Date.now()
         ? 'due now'
         : `not due until ${c.due.slice(0, 10)}`;
-
-/** A link into the app. */
-const inApp = (link: string) => `In the app: ${link}`;
 
 export function registerReadTools(env: ToolEnv) {
   const { ctx } = env;

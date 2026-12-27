@@ -9,7 +9,7 @@ import { deleteLeftPeople, sweepFolders } from '../services/leaving.js';
 import { isHere, personById } from '../services/people.js';
 import { absSourcePath, announceJob, overlapping, requestScan } from '../services/sources.js';
 import { EventHub, publish } from '../lib/events.js';
-import { log } from '../lib/log.js';
+import { errorKind, log } from '../lib/log.js';
 import { walkUnits } from './scan.js';
 import {
   forgetTries,
@@ -32,6 +32,7 @@ import {
 import { pruneActivity } from '../services/tokens.js';
 import { pruneCounts } from '../services/agent-reads.js';
 import { pruneOAuth } from '../services/oauth.js';
+import { deleteLostComputers } from '../services/own-agent.js';
 import { pruneSignIn } from '../services/sign-in.js';
 import { finishFolderMoves } from '../services/library.js';
 import { startBucketMover } from '../services/storage.js';
@@ -367,6 +368,9 @@ export async function startWorker(app: AppCtx, boss: PgBoss): Promise<() => Prom
       await pruneCounts(asSystem(app, 'clean-up'));
       await pruneOAuth(asSystem(app, 'clean-up'));
       await pruneSignIn(asSystem(app, 'clean-up'));
+      await deleteLostComputers(asSystem(app, 'clean-up')).catch((e) =>
+        log.warn('looking for computers without a chat failed', { error: errorKind(e) }),
+      );
     },
   );
   // Backups left "running" by a stopped worker: now, and later when one stops that is still busy now.

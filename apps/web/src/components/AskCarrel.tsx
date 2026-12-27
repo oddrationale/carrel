@@ -166,9 +166,11 @@ function DeleteChat({
 const isPerson = (m: BaseMessage | undefined) => m?.getType() === 'human';
 /** The model has written this, so far. Not a step in which it looks something up. */
 const isAnswer = (m: BaseMessage | undefined): m is BaseMessage =>
-  m?.getType() === 'ai' &&
-  !!m.text &&
-  !(m as BaseMessage & { tool_calls?: unknown[] }).tool_calls?.length;
+  m?.getType() === 'ai' && !!m.text && !callsOf(m).length;
+const callsOf = (m: BaseMessage | undefined) =>
+  (m as (BaseMessage & { tool_calls?: { name: string }[] }) | undefined)?.tool_calls ?? [];
+/** It runs a program on the chat's own computer (apps/agent/sandbox). */
+const withFiles = (m: BaseMessage | undefined) => callsOf(m).some((c) => c.name === 'execute');
 
 /** What went wrong, in words. Carrel's own answers have them; without one, nobody answered. */
 function problemOf(error: unknown): { text: string; lost?: boolean } | undefined {
@@ -352,7 +354,9 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
       ? ''
       : isPerson(last)
         ? 'Thinking…'
-        : 'Working…';
+        : withFiles(messages.findLast((m) => m.getType() === 'ai'))
+          ? 'Working with files…'
+          : 'Working…';
 
   if (chat.isThreadLoading) return <Waiting />;
   return (

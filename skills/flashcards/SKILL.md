@@ -10,13 +10,13 @@ Write few, small, clear cards, each linked to the passage it comes from. Carrel 
 ## Steps
 
 1. **Find the book and the chapters.** Use `library_overview` when the user says "what I'm reading", otherwise `search_library`. Then `read_text` without a chapter for the numbered chapters and the reader's place. The numbers count front matter too, so "chapter 3" means the chapter *named* that, whatever its number.
-2. **Choose what to cover.** Do what the user asked for. If they named no chapter, use the last chapter they finished. Don't make cards from chapters they haven't reached unless they ask. If they do, say once that it goes past their place. Ask a question only when you can't tell which book they mean.
+2. **Choose what to cover.** Do what the user asked for. If they named no chapter, use the last chapter they finished. Don't make cards from chapters they haven't reached unless they ask. Ask a question only when you can't tell which book they mean.
 3. **Read** every page of the chapter with `read_text`. Make cards from the text, not from memory of the book.
 4. **Check the existing cards** with `get_study_material` and the `book_id`, so new cards don't repeat old ones.
 5. **Draft.** Default to 5 to 10 cards for a chapter, or the number asked for. First read the rules and examples in [references/twenty-rules.md](references/twenty-rules.md).
 6. **Check every card** against the list below, as a separate step. If you can use a smaller model or a subagent, give it the cards, the passages and the checklist. Rewrite or drop cards that fail. Fewer good cards are better than the full number.
 7. **Add them** with `add_cards` in one call. Give each card its `chapter` and `paragraph`: the number in `[brackets]` where `read_text` shows the answer.
-8. **Tell the user** how many were added and how many are due today, with the deck link from the answer. Show the cards if there are ten or fewer. Don't ask for approval first: cards are easy to change or delete in the app.
+8. **Answer** in one line: how many cards you added, with the deck link. Don't list them, and don't ask for approval first: cards are easy to change or delete in the app.
 
 ## Checklist for each card
 
@@ -39,4 +39,4 @@ Write few, small, clear cards, each linked to the passage it comes from. Carrel 
 
 When the user says a card is confusing or hard to remember, read it with `get_study_material` and reword it with `update_card`. The schedule is kept. If the card has more than one fact, split it: add new cards. Suspend a card with `update_card` when it isn't worth keeping.
 
-If the write tools are missing, the connection is Read only. Show the cards in your answer. Say that adding them needs Full access: the user must disconnect in Carrel (Settings → Connections) and connect again.
+If the write tools are missing, the connection is Read only. Show the cards in your answer, and say that adding them needs Full access.

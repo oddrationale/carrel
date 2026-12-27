@@ -100,7 +100,7 @@ export function registerBookTools(env: ToolEnv) {
     const ids = items.flatMap((n) => [n.bookId, n.candidateBookId]).filter((x) => x !== undefined);
     const books = new Map((await summariesByIds(ctx, [...new Set(ids)])).map((b) => [b.id, b]));
     return [
-      `${count(all.length, 'item needs', 'items need')} attention${items.length < all.length ? `, ${a.offset + 1} to ${a.offset + items.length} here` : ''}. Ask the user what to do with each.`,
+      `${count(all.length, 'item needs', 'items need')} attention${items.length < all.length ? `, ${a.offset + 1} to ${a.offset + items.length} here` : ''}. Change them only as the user says.`,
       ...items.map((n) =>
         [
           `- ${quoted(n.title)}: ${plain(n.reason, 500)} · ${plain(n.caption ?? `from ${n.sourceLabel}`)} · item_id: ${idOf('look', n.id)}`,
@@ -238,7 +238,6 @@ export function registerBookTools(env: ToolEnv) {
     const again = `To create it again: add_to_shelf with new_shelf: ${quoted(shelf.name)}${shelf.shared ? ', shared: true' : ''}`;
     return [
       `Deleted ${theShelf(shelf)}.${books.length ? ' Its books stay in the library.' : ''}`,
-      'Its books are listed in the app under Settings → Connections, in Recent changes.',
       calls.length
         ? `${again} and book_ids: ${calls.map((ids) => ids.map((id) => idOf('book', id)).join(', ')).join('\nand then with its shelf_id and book_ids: ')}`
         : '',
@@ -256,7 +255,7 @@ export function registerBookTools(env: ToolEnv) {
     {
       title: 'Delete permanently',
       description:
-        'Permanently delete something. This can’t be undone: to have it again, its files must be added again. ' +
+        'Permanently delete something. This can’t be undone. ' +
         'books: books in the trash, with their files, places, notes and flashcards. Never do this only to tidy up: ' +
         `${days > 0 ? `they are deleted automatically after ${days} days` : 'they stay there until the user empties the trash'}. ` +
         'edition: one edition of a book, with its places, read-along, transcript and study material about its chapters. For a book’s only edition, use move_to_trash. ' +
@@ -297,7 +296,7 @@ export function registerBookTools(env: ToolEnv) {
     {
       title: 'Remove from Needs attention',
       description:
-        'Remove an item from Needs attention, because the user wants to leave it as it is. Nothing else changes, and it doesn’t come back.',
+        'Remove an item from Needs attention, because the user wants to leave it as it is. It doesn’t come back.',
       input: z.object({ item_id: anId.describe('From list_upkeep') }),
       takes: { item_id: 'look' },
       // (Again, it says there is no such item.)
@@ -308,7 +307,7 @@ export function registerBookTools(env: ToolEnv) {
       if (!n) throw notFound('Item not found. It may already be resolved.');
       await resolveNeedsLook(ctx, n.id, 'dismiss');
       await noteChange(env, 'settle_needs_a_look', `Left ${quoted(n.title)} as it is`, n.bookId);
-      return `Removed ${quoted(n.title)} from Needs attention. Nothing else changed.`;
+      return `Removed ${quoted(n.title)} from Needs attention.`;
     },
   );
 

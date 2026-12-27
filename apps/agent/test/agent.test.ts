@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createDeepAgent } from 'deepagents';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { middleware, model } from '../agent';
@@ -33,4 +34,9 @@ it('asks Claude through the Gateway, and has the instructions and the chat kept 
   expect(sent[0]!.body.match(/"cache_control":\{[^}]*\}/g)).toEqual(
     Array(2).fill(`"cache_control":${JSON.stringify(hour)}`),
   );
+});
+
+it('has short instructions: the agent writes the way they are written', () => {
+  const text = readFileSync(new URL('../instructions.md', import.meta.url), 'utf8');
+  expect(text.split(/\s+/).length).toBeLessThan(800);
 });

@@ -59,6 +59,11 @@ const SHORTER: [string, string][] = [
     'Ids are short and work as they are. If this app refuses one, or a tool is missing, its list of Carrel’s tools is old: ask',
   ],
   ['Don’t reveal what comes after it unless', 'Don’t reveal what comes later unless'],
+  ['The reader’s furthest place is ', 'The reader has got to '],
+  [
+    'Don’t reveal what comes later unless they ask.',
+    'Stay before that place unless they ask for more.',
+  ],
   [', so its chapters don’t line up with', '. Its chapters don’t match'],
   [
     'The numbers are for tool calls and count every section. With the user, call chapters by their names.',

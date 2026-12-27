@@ -549,7 +549,7 @@ describe('moving books into another', () => {
       from_book_ids: [open, own],
       share_with_everyone: true,
     });
-    expect(words).toContain(`2 books become part of ${NIGHTS}, and are no longer separate books:`);
+    expect(words).toContain(`2 books become part of ${NIGHTS}:`);
     expect(words).toContain('\n“Open by Pip” · everyone can see it already\n');
     expect(words).toContain('\n“Own by Pip” · everyone will see it\n');
     expect(words).toContain(`so everyone will see “Own” too.`);

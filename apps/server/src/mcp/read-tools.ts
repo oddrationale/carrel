@@ -71,7 +71,7 @@ const placeNote = (furthest: number) =>
     ? 'The reader hasn’t started this book.'
     : furthest >= 0.98
       ? 'The reader has finished this book.'
-      : `The reader’s furthest place is ${percent(furthest)}. Don’t reveal what comes later unless they ask.`;
+      : `The reader has got to ${percent(furthest)}. Stay before that place unless they ask for more.`;
 
 /** A little past the saved place still counts as read: it is where the page or the sentence ends. */
 const MARGIN = 0.005;
@@ -138,7 +138,9 @@ export function registerReadTools(env: ToolEnv) {
         `\nFlashcards due today: ${study.due}`,
         shelves.length ? `\n${shelfLines(shelves)}` : '',
         // (Here, because its name has not changed, so an old list still reaches it.)
-        '\nIds are short and work as they are. If this app refuses one, or a tool is missing, its list of Carrel’s tools is old: ask the user to refresh or reconnect Carrel in this app and start a new chat.',
+        env.who.ownAgent
+          ? ''
+          : '\nIds are short and work as they are. If this app refuses one, or a tool is missing, its list of Carrel’s tools is old: ask the user to refresh or reconnect Carrel in this app and start a new chat.',
       ]
         .filter(Boolean)
         .join('\n');

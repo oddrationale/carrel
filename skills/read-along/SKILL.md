@@ -27,4 +27,4 @@ It needs a shell with Python 3.9 or newer. If you have no shell (for example, in
    - Missing chapters or a low share mean the editions differ, or only some chapters were transcribed. Tell the user what's missing and ask before adding it.
    - If the script says the text is probably a different version, don't add it unless the user wants it anyway.
 6. **Add it to Carrel.** Get a link with `create_upload_link`, upload `read-along.json`, and call `add_transcript_or_read_along` with `kind: read_along`, both edition ids and the upload id. Leave out `cost_usd`: the transcript already records the cost.
-7. **Answer** in one or two sentences: how much is synced, and what isn't. Read-along starts from the headphones button in the reader. Parts that aren't synced play without highlighting.
+7. **Answer** in one or two sentences: that it's ready, from the headphones button in the reader, and which chapters aren't synced.

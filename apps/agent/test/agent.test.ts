@@ -1,7 +1,6 @@
 import { createDeepAgent } from 'deepagents';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import { model } from '../agent';
-import { cacheForAnHour } from '../cache';
+import { middleware, model } from '../agent';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,7 +19,7 @@ it('asks Claude through the Gateway, and has the instructions and the chat kept 
     });
   });
 
-  const agent = createDeepAgent({ model, middleware: cacheForAnHour, systemPrompt: 'Be kind.' });
+  const agent = createDeepAgent({ model, middleware, systemPrompt: 'Be kind.' });
   await agent.invoke({ messages: [{ role: 'user', content: 'Hello' }] });
 
   expect(sent.map((r) => r.url)).toEqual([

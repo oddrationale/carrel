@@ -1,6 +1,7 @@
 import { ChatAnthropic } from '@langchain/anthropic';
 import { defineDeepAgent } from 'managed-deepagents';
 import { cacheForAnHour } from './cache';
+import { goOnAfterChanges } from './thinking';
 
 /**
  * Claude through the LangSmith LLM Gateway, where the monthly spending limit is set. The address is written here, not
@@ -13,5 +14,7 @@ export const model = new ChatAnthropic({
   maxTokens: 8000,
 });
 
+export const middleware = [...cacheForAnHour, goOnAfterChanges];
+
 /** Chats belong to this name: with another one, people's chats are gone. */
-export const agent = defineDeepAgent({ name: 'carrel', model, middleware: cacheForAnHour });
+export const agent = defineDeepAgent({ name: 'carrel', model, middleware });

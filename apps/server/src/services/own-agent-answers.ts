@@ -3,6 +3,7 @@
  * bookkeeping, which can hold the secret that Carrel sends along (own-agent.ts).
  */
 import type { ChatRun, ChatState } from '@carrel/shared';
+import { log } from '../lib/log.js';
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -62,6 +63,7 @@ export const seenRuns = (runs: unknown): ChatRun[] =>
 
 const LIMIT =
   'The spending limit is reached. Raise it at LangSmith, or wait until the limit starts again.';
+const ENDED = 'This chat can’t continue. Start a new chat.';
 
 /** One event of an answer, by its name. What isn't named here doesn't go on. */
 const EVENTS: Record<string, (data: unknown) => unknown> = {
@@ -77,13 +79,17 @@ const EVENTS: Record<string, (data: unknown) => unknown> = {
   messages: (d) =>
     Array.isArray(d) && [message(d[0]), pick(d[1], 'langgraph_node', 'langgraph_checkpoint_ns')],
   // (What happened there is LangSmith's or Anthropic's own text. The app shows these words.)
-  error: (d) =>
-    isObject(d) && /blocked by gateway policies/.test(String(d.message))
-      ? { error: 'agent_limit', message: LIMIT }
-      : { error: 'agent_failed', message: 'Something went wrong. Try again.' },
+  error: (d) => {
+    const { message } = pick(d, 'message');
+    if (/blocked by gateway policies/.test(String(message)))
+      return { error: 'agent_limit', message: LIMIT };
+    // (The agent goes on by itself after this one: apps/agent/thinking.ts. One from before that can't.)
+    const ended = /bound to a different conversation/.test(String(message));
+    return { error: 'agent_failed', message: ended ? ENDED : 'Something went wrong. Try again.' };
+  },
 };
 
-function seenEvent(text: string): string {
+function seenEvent(text: string, run: string | undefined): string {
   const field = (name: string) =>
     text
       .split(/\r?\n/)
@@ -96,7 +102,14 @@ function seenEvent(text: string): string {
   if (!Object.hasOwn(EVENTS, event)) return '';
   let seen: unknown;
   try {
-    seen = EVENTS[event]!(JSON.parse(field('data').join('\n') || 'null'));
+    const data: unknown = JSON.parse(field('data').join('\n') || 'null');
+    seen = EVENTS[event]!(data);
+    // (Its kind only: the words can be from the chat.)
+    if (event === 'error')
+      log.warn('An answer of Ask Carrel failed', {
+        run,
+        error: /^\w+$/.exec(String(pick(data, 'error').error))?.[0] ?? 'unknown',
+      });
   } catch {
     // (Its text would be in the error, and so in the log.)
   }
@@ -104,8 +117,11 @@ function seenEvent(text: string): string {
   return `event: ${event}\ndata: ${JSON.stringify(seen)}\n${id ? `id: ${id}\n` : ''}\n`;
 }
 
-/** The events of an answer as they come. */
-export function seenEvents(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+/** The events of an answer as they come. `run`: whose, for the log. */
+export function seenEvents(
+  body: ReadableStream<Uint8Array>,
+  run: string | undefined,
+): ReadableStream<Uint8Array> {
   const from = new TextDecoder();
   const to = new TextEncoder();
   let rest = '';
@@ -114,7 +130,7 @@ export function seenEvents(body: ReadableStream<Uint8Array>): ReadableStream<Uin
       transform(bytes, out) {
         const events = (rest + from.decode(bytes, { stream: true })).split(/\r?\n\r?\n/);
         rest = events.pop()!;
-        const text = events.map(seenEvent).join('');
+        const text = events.map((e) => seenEvent(e, run)).join('');
         if (text) out.enqueue(to.encode(text));
       },
     }),

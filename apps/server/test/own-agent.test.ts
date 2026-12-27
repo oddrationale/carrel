@@ -301,19 +301,37 @@ describe('a chat', () => {
     expect(res.text).toContain(':\n\n');
   });
 
-  it('says in Carrel’s words that the limit is reached, or that something went wrong', async () => {
-    for (const [message, error] of [
+  it('says in Carrel’s words what went wrong, and logs its kind', async () => {
+    for (const [message, error, words] of [
       [
         '402 {"type":"error","error":{"message":"request blocked by gateway policies: A limit"}}',
         'agent_limit',
+        'The spending limit is reached.',
       ],
-      [`500 ${SECRET}`, 'agent_failed'],
+      [`500 ${SECRET}`, 'agent_failed', 'Something went wrong. Try again.'],
+      [
+        '400 messages.7.content.0: … The block is bound to a different conversation. …',
+        'agent_failed',
+        'This chat can’t continue. Start a new chat.',
+      ],
     ] as const) {
       fake.fails = { error: 'APIError', message };
-      const last = events((await send(randomUUID())).text).at(-1)!;
-      expect(last).toMatchObject({ name: 'error', data: { error } });
-      expect(last.data.message).not.toMatch(/gateway|500/);
+      told = '';
+      const res = await send(randomUUID());
+      const [{ data }, last] = [events(res.text)[0]!, events(res.text).at(-1)!];
+      expect(last).toMatchObject({
+        name: 'error',
+        data: { error, message: expect.stringContaining(words) },
+      });
+      expect(told).toContain(
+        `An answer of Ask Carrel failed {"run":"${data.run_id}","error":"APIError"}`,
+      );
+      expect(told).not.toContain(message);
     }
+    // (Nor when the words come where the kind should be.)
+    fake.fails = { error: `Failed: ${SECRET}`, message: '' };
+    await send(randomUUID());
+    expect(told).toContain('"error":"unknown"');
     expect(told).not.toContain(SECRET);
   });
 

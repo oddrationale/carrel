@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.1](https://github.com/oddrationale/carrel/compare/v0.45.0...v0.45.1) (2026-12-27)
+
+
+### Fixed
+
+* Ask Carrel goes on with a chat after its access or the agent has changed ([#462](https://github.com/oddrationale/carrel/issues/462)) ([93b1be4](https://github.com/oddrationale/carrel/commit/93b1be4a09e3e4e33821ae132d4d5a17de4c2e23))
+
 ## [0.45.0](https://github.com/oddrationale/carrel/compare/v0.44.0...v0.45.0) (2026-12-27)
 
 

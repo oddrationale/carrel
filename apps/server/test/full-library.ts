@@ -144,15 +144,17 @@ const LIBRARY = [
 /** Empty the library and all that goes with it. People stay, signed in and with their agents. */
 export async function emptyLibrary(app: AppCtx): Promise<void> {
   await truncate(app, LIBRARY);
+  // A file may still be being written (ENOTEMPTY), so retry.
   for (const dir of [app.config.libraryDir, app.config.backupDir, uploadDirOf(app)])
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
 /** Empty the server of everything but its people. */
 export async function emptyServer(app: AppCtx): Promise<void> {
   await truncate(app, [...LIBRARY, 'sessions', 'access_tokens', 'sign_in_codes']);
+  // A file may still be being written (ENOTEMPTY), so retry.
   for (const dir of [app.config.libraryDir, app.config.backupDir, uploadDirOf(app)])
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
 export async function fillLibrary(

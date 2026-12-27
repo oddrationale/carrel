@@ -345,32 +345,34 @@ describe('with trouble at every step of the storage', () => {
     },
   );
 
-  it('finding a book again never loses a file of it', { timeout: 60_000 }, async () => {
+  it.each([
+    ['', true],
+    [', also when the server can’t find it', false],
+  ])('finding a book again never loses a file of it%s', { timeout: 60_000 }, async (_, has) => {
     const base = track(await lived());
     base.phone.close();
     const { disk } = base;
     for (const f of disk.all())
       if (/ishmael.moby.book\.\d+\.json$/.test(f)) disk.put(f, '["12",{"val');
     const files = disk.files().filter((f) => !f.includes('cover'));
-    for (const has of [true, false])
-      await everywhere(
-        base,
-        async (w) => {
-          // (The server lists it, but can't find the file now.)
-          if (!has) w.of('ishmael').server.files.delete('moby-f');
-          w.phone.connect(w.connection('ishmael'));
-          await awhile();
-        },
-        async (w) => {
-          expect(w.disk.files()).toEqual(expect.arrayContaining(files));
-          await laterOn(w);
-          await laterOn(w);
-          expect(w.textOf('moby-e')).toBe(OLD);
-          expect(w.textOf('moby-a')).toBe('one|two');
-          expect(w.of('ishmael').server.asked.filter((a) => a.startsWith('get'))).toEqual([]);
-          ahabsAreThere(w);
-        },
-      );
+    await everywhere(
+      base,
+      async (w) => {
+        // (The server lists it all the same.)
+        if (!has) w.of('ishmael').server.files.delete('moby-f');
+        w.phone.connect(w.connection('ishmael'));
+        await awhile();
+      },
+      async (w) => {
+        expect(w.disk.files()).toEqual(expect.arrayContaining(files));
+        await laterOn(w);
+        await laterOn(w);
+        expect(w.textOf('moby-e')).toBe(OLD);
+        expect(w.textOf('moby-a')).toBe('one|two');
+        expect(w.of('ishmael').server.asked.filter((a) => a.startsWith('get'))).toEqual([]);
+        ahabsAreThere(w);
+      },
+    );
   });
 
   it('removing an edition, or the book, leaves the rest', { timeout: 60_000 }, async () => {

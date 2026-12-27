@@ -1,6 +1,6 @@
 {
   "name": "@carrel/web",
-  "version": "0.45.3",
+  "version": "0.45.4",
   "private": true,
   "license": "MIT",
   "type": "module",

@@ -418,6 +418,7 @@ export async function deleteLostComputers(ctx: SystemCtx): Promise<void> {
     more = sandboxes.length === 100;
   }
   const people = await ctx.sql<{ id: string }[]>`select id from users`;
+  let deleted = 0;
   for (const { name, created_at, labels } of boxes) {
     const chat = labels?.['carrel-chat'];
     if (!chat || !isOurs(name) || Date.parse(created_at) > Date.now() - DAY_MS) continue;
@@ -428,6 +429,9 @@ export async function deleteLostComputers(ctx: SystemCtx): Promise<void> {
       const res = await askFor(ctx, id, 'POST', '/threads/search', { body });
       used = ((await res.json()) as { thread_id: string }[]).some((t) => t.thread_id === chat);
     }
-    if (!used) await deleteComputer(ctx, name);
+    if (used) continue;
+    await deleteComputer(ctx, name);
+    deleted++;
   }
+  log.info('looked for computers without a chat', { lookedAt: boxes.length, deleted });
 }

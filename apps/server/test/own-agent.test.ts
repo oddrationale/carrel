@@ -1,5 +1,7 @@
 /** Ask Carrel: turning it on and off, whose chats are whose, and that no secret gets out. LangSmith is a fake one. */
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
 import { agentFromEnv } from '../src/config.js';
@@ -507,6 +509,7 @@ describe('a chat', () => {
       const all = [...fake.boxes.keys()];
       await look();
       expect([...fake.boxes.keys()]).toEqual(all.filter((b) => b !== 'carrel--lost'));
+      expect(told).toContain('looked for computers without a chat {"lookedAt":209,"deleted":1}');
     });
 
     it('are left to the server they belong to', async () => {
@@ -558,6 +561,12 @@ describe('the settings', () => {
     LANGSMITH_API_KEY: 'secret-2',
     LANGSMITH_WORKSPACE_ID: 'w',
   };
+  it('go to the worker too, which looks for computers without a chat', () => {
+    const file = path.join(import.meta.dirname, '../../../docker-compose.yml');
+    const shared = /^x-carrel-env:.*\n(?: {2}.*\n)+/m.exec(readFileSync(file, 'utf8'))![0];
+    for (const name of [...Object.keys(good), 'LANGSMITH_ENDPOINT', 'PUBLIC_URL'])
+      expect(shared).toContain(`  ${name}: \${${name}:-`);
+  });
   it('are all there, or there is no agent', () => {
     expect(agentFromEnv({})).toEqual({});
     expect(agentFromEnv({ LANGSMITH_AGENT_URL: ' ', LANGSMITH_ENDPOINT: '' })).toEqual({});

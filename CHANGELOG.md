@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.0](https://github.com/oddrationale/carrel/compare/v0.42.0...v0.43.0) (2026-12-27)
+
+
+### New
+
+* Ask Carrel can change your library, and asks you first ([#449](https://github.com/oddrationale/carrel/issues/449)) ([3290987](https://github.com/oddrationale/carrel/commit/3290987727d14f3f07eff26d1a831f1cc1ce440b))
+
 ## [0.42.0](https://github.com/oddrationale/carrel/compare/v0.41.1...v0.42.0) (2026-12-27)
 
 

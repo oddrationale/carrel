@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.1](https://github.com/oddrationale/carrel/compare/v0.41.0...v0.41.1) (2026-12-27)
+
+
+### Fixed
+
+* Unknown apps are offered Read only access first ([#441](https://github.com/oddrationale/carrel/issues/441)) ([635a636](https://github.com/oddrationale/carrel/commit/635a63624558b88b2e39f6c38dc5c5488b188b7c))
+
 ## [0.41.0](https://github.com/oddrationale/carrel/compare/v0.40.0...v0.41.0) (2026-12-27)
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.40.0](https://github.com/oddrationale/carrel/compare/v0.39.0...v0.40.0) (2026-12-27)
+
+
+### New
+
+* **android:** Highlights stay when you delete an ebook and have another one of the book ([#433](https://github.com/oddrationale/carrel/issues/433)) ([e9af914](https://github.com/oddrationale/carrel/commit/e9af9148b6211d0cfad691e3c64c2dc390dfec0e))
+* The question before you delete an ebook or audiobook counts your bookmarks in it ([#436](https://github.com/oddrationale/carrel/issues/436)) ([305ba97](https://github.com/oddrationale/carrel/commit/305ba97943e4c6f6fdd31ee30652feadaf50379f))
+
 ## [0.39.0](https://github.com/oddrationale/carrel/compare/v0.38.0...v0.39.0) (2026-12-27)
 
 

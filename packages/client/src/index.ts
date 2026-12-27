@@ -99,6 +99,8 @@ import type {
   OAuthDecisionRequest,
   OAuthDecisionResponse,
   OAuthRequestResponse,
+  OwnAgent,
+  ChatsResponse,
   TokenActivityResponse,
   AcceptInvitationRequest,
   InvitationDetails,
@@ -780,6 +782,14 @@ export function createClient(opts: ClientOptions) {
       post<CreateAccessTokenResponse>('/access-tokens', body),
     revokeAccessToken: (id: string) => del<OkResponse>(`/access-tokens/${enc(id)}`),
     tokenActivity: () => get<TokenActivityResponse>('/access-tokens/activity'),
+    // Ask Carrel: the chat with Carrel's own agent. (LangGraph's client asks for the rest, under /agent/threads.)
+    ownAgent: () => get<OwnAgent>('/agent'),
+    setOwnAgent: (on: boolean) => put<OwnAgent>('/agent', { on }),
+    chats: () => get<ChatsResponse>('/agent/threads'),
+    /** `text`: what could be read of the answer. It stays in the chat. */
+    stopChat: (id: string, text: string) =>
+      post<OkResponse>(`/agent/threads/${enc(id)}/stop`, { text }),
+    deleteChat: (id: string) => del<OkResponse>(`/agent/threads/${enc(id)}`),
     /** An app asking to connect with OAuth (the web app's approval page). */
     oauthRequest: (request: string) => get<OAuthRequestResponse>('/oauth/request', { request }),
     decideOauthRequest: (body: OAuthDecisionRequest) =>

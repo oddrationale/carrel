@@ -74,7 +74,7 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={{ say, dialogOpen }}>
       {children}
       <div
-        className="pointer-events-none fixed right-[var(--safe-right)] left-[var(--safe-left)] z-[60] flex justify-center px-4"
+        className="pointer-events-none fixed right-[calc(var(--ask-w,0px)+var(--safe-right))] left-[var(--safe-left)] z-[60] flex justify-center px-4"
         style={{ bottom: 'var(--snack-bottom, calc(24px + var(--safe-bottom)))' }}
         role="status"
         aria-live="polite"

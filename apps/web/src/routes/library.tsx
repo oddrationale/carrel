@@ -79,6 +79,7 @@ import { EmptyState, PageLoading, Segmented } from '../components/ui';
 import { ContinueLine } from '../components/ContinueLine';
 import { Dialog } from '../components/Dialog';
 import { InstallHint } from '../components/InstallHint';
+import { AskButton } from '../components/AskButton';
 import { MenuButton } from '../components/Menu';
 import { useSnack } from '../components/Snackbar';
 import { isIOS } from '../lib/ios';
@@ -178,7 +179,10 @@ function LibraryContent() {
   return (
     <div className={`flex flex-col gap-6 ${active ? 'pb-36' : offer ? 'pb-24' : ''}`}>
       <header className="flex flex-col gap-5">
-        <PlaceHeading />
+        <div className="flex items-start justify-between gap-2 lg:contents">
+          <PlaceHeading />
+          <AskButton className="lg:hidden" />
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <form
             role="search"
@@ -254,7 +258,10 @@ function LibraryContent() {
               </Link>
             </div>
           )}
-          {upload && <span className="ml-auto">{upload}</span>}
+          <span className="ml-auto flex gap-2 empty:hidden">
+            <AskButton className="max-lg:hidden" />
+            {upload}
+          </span>
           {q && <SearchReach />}
         </div>
         {target && <ChoosingFor shelf={target} />}
@@ -486,7 +493,7 @@ function PlaceHeading() {
   return (
     <>
       <h1 className="sr-only max-lg:hidden">{name}</h1>
-      <h1 className="text-display lg:hidden">
+      <h1 className="min-w-0 flex-1 text-display lg:hidden">
         {libraries.two || libraries.own.length > 0 || hasViews ? (
           <button
             type="button"

@@ -52,6 +52,9 @@ export const seenRuns = (runs: unknown): ChatRun[] =>
     } as ChatRun;
   });
 
+const LIMIT =
+  'The spending limit is reached. Raise it at LangSmith, or wait until the limit starts again.';
+
 /** One event of an answer, by its name. What isn't named here doesn't go on. */
 const EVENTS: Record<string, (data: unknown) => unknown> = {
   metadata: (d) => pick(d, 'run_id'),
@@ -65,7 +68,11 @@ const EVENTS: Record<string, (data: unknown) => unknown> = {
     isObject(d) && d.__interrupt__ && { __interrupt__: list(d.__interrupt__).map(question) },
   messages: (d) =>
     Array.isArray(d) && [message(d[0]), pick(d[1], 'langgraph_node', 'langgraph_checkpoint_ns')],
-  error: (d) => pick(d, 'error', 'reason'),
+  // (What happened there is LangSmith's or Anthropic's own text. The app shows these words.)
+  error: (d) =>
+    isObject(d) && /blocked by gateway policies/.test(String(d.message))
+      ? { error: 'agent_limit', message: LIMIT }
+      : { error: 'agent_failed', message: 'Something went wrong. Try again.' },
 };
 
 function seenEvent(text: string): string {

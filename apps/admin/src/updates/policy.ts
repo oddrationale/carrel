@@ -39,7 +39,7 @@ export const WAITING: { why: string; names: string[] }[] = [
   { why: 'sends the sign-in emails', names: ['nodemailer'] },
   { why: 'is a 0.x version, where a minor update may break things', names: ['fflate'] },
   {
-    why: 'is part of the agent in apps/agent, which somebody has to try and deploy',
+    why: 'is part of Ask Carrel (apps/agent or its chat), which somebody has to try with a real agent',
     names: ['managed-deepagents', 'deepagents', 'langchain', '@langchain/*'],
   },
   {

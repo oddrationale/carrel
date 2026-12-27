@@ -18,11 +18,13 @@ const { strToU8, zipSync } = createRequire(join(repo, 'apps/server/package.json'
 const all = [0, 1, 2, 3];
 /** The markup around the same amount of text: chapter 0 has twenty times as much of it as text. */
 const markup = [8000, 0, 0, 2000];
+/** Chapter 3 has a picture as tall as the screen before its fifth paragraph. */
+const picture = `<figure> <img alt="" style="display:block;margin:auto" width="200" height="800" src="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="800"/>')}"/> </figure>`;
 const chapter = (i) =>
   `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><h1>Chapter ${i}</h1>${Array.from(
     { length: 40 },
     (_, n) =>
-      `<p title="${'x'.repeat(markup[i])}">Chapter ${i}, paragraph ${n}. ${'Some words to read. '.repeat(20)}</p>`,
+      `${i === 3 && n === 5 ? picture : ''}<p title="${'x'.repeat(markup[i])}">Chapter ${i}, paragraph ${n}. ${'Some words to read. '.repeat(20)}</p>`,
   ).join('')}</body></html>`;
 const epub = Buffer.from(
   zipSync(
@@ -50,10 +52,10 @@ const browser = await loadPlaywright().chromium.launch({ executablePath: findChr
 const failures = [];
 
 /** Opens the book at a place. Returns what the reader says of it, and the first paragraph on the screen. */
-async function open(flow, start) {
+async function open(flow, start, words) {
   const { page, msgs, waitFor, settle } = await openPage(browser, failures);
   await page.goto(
-    `${server.base}/reader/reader.html?src=/uneven.epub&flow=${flow}&start=${encodeURIComponent(JSON.stringify(start))}`,
+    `${server.base}/reader/reader.html?src=/uneven.epub&flow=${flow}&${new URLSearchParams(words ? { href: start.href, q: words } : { start: JSON.stringify(start) })}`,
   );
   await waitFor(async () => (await msgs('ready')).length, 'ready');
   await settle(600);
@@ -124,6 +126,11 @@ try {
       assert.equal(there.place.moved, false, 'and opening there isn’t reading');
     }
   }
+
+  step('to words below a tall picture');
+  const below = await open('scrolled', { href: 'c3.xhtml' }, 'Chapter 3, paragraph 5.');
+  assert.equal(below.first, 'Chapter 3, paragraph 5');
+  assert.match(below.place.locator.cfi, /!\/4\/16/, 'the words are on top, not the picture');
 
   step('from the ebook on, to where that is in the audiobook');
   const { place } = await open('scrolled', { href: 'c2.xhtml', para: 26 });

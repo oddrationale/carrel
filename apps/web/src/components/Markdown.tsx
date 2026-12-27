@@ -1,16 +1,33 @@
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo, type ComponentType, type ReactNode } from 'react';
 import { parseMarkdown, type MdBlock, type MdInline } from '@carrel/shared';
 
-/** Renders summaries and notes. The parser returns data, not HTML, so nothing in the text runs as markup. */
-export function Markdown({ text }: { text: string }) {
+type MdLink = ComponentType<{ href: string; children: ReactNode }>;
+
+const LinkAs = createContext<MdLink>(({ href, children }) => (
+  <a
+    href={href}
+    target="_blank"
+    rel="noopener noreferrer nofollow"
+    className="text-primary underline"
+  >
+    {children}
+  </a>
+));
+
+/**
+ * Renders summaries, notes and what the agent writes. The parser returns data, not HTML, so nothing in the text runs as
+ * markup or is loaded. `link` shows its links in another way.
+ */
+export function Markdown({ text, link }: { text: string; link?: MdLink }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
-  return (
+  const body = (
     <div className="flex max-w-[68ch] flex-col gap-4" data-testid="markdown">
       {blocks.map((b, i) => (
         <Block key={i} b={b} />
       ))}
     </div>
   );
+  return link ? <LinkAs value={link}>{body}</LinkAs> : body;
 }
 
 function Block({ b }: { b: MdBlock }) {
@@ -72,6 +89,7 @@ function Block({ b }: { b: MdBlock }) {
 }
 
 function Inline({ c }: { c: MdInline[] }) {
+  const Link = useContext(LinkAs);
   return (
     <>
       {c.map((x, i) => {
@@ -98,15 +116,9 @@ function Inline({ c }: { c: MdInline[] }) {
             );
           case 'link':
             return (
-              <a
-                key={i}
-                href={x.href}
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                className="text-primary underline"
-              >
+              <Link key={i} href={x.href}>
                 <Inline c={x.c} />
-              </a>
+              </Link>
             );
           case 'br':
             return <br key={i} />;

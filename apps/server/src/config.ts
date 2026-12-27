@@ -212,7 +212,7 @@ export function agentFromEnv(env: NodeJS.ProcessEnv): Pick<Config, 'agent' | 'ag
   ];
   const missing = names.filter((n) => !env[n]?.trim());
   if (missing.length === names.length) return {};
-  const problem = (what: string) => ({ agentProblem: `Carrel AI is off: ${what}` });
+  const problem = (what: string) => ({ agentProblem: `Ask Carrel is off: ${what}` });
   if (missing.length)
     return problem(`${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} missing.`);
   // Secrets go to both, so nothing in between may read along.

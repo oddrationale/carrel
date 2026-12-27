@@ -1,4 +1,4 @@
--- Takes migration 0028 back: Carrel AI is off for everyone, and its access token is revoked. (An older version would
+-- Takes migration 0028 back: Ask Carrel is off for everyone, and its access token is revoked. (An older version would
 -- show it as any other token.) An older version of Carrel runs as it is on a database with 0028. Stop Carrel first.
 BEGIN;
 DO $$ BEGIN

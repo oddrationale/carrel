@@ -10,7 +10,7 @@ import { Cover } from './Cover';
 export function ContinueLine({ book, onDismiss }: { book: BookSummary; onDismiss: () => void }) {
   return (
     <aside
-      className="fixed inset-x-4 z-20 mx-auto flex max-w-[420px] items-center gap-1 rounded-[16px] border border-border bg-surface p-1.5 shadow-md"
+      className="fixed right-[calc(16px+var(--ask-w))] left-4 z-20 mx-auto flex max-w-[420px] items-center gap-1 rounded-[16px] border border-border bg-surface p-1.5 shadow-md"
       style={{ bottom: 'var(--snack-bottom)' }}
       aria-label="Continue"
     >

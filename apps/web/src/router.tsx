@@ -32,6 +32,7 @@ const AttentionPage = lazyRouteComponent(() => import('./routes/attention'), 'At
 const ConnectionsPage = lazyRouteComponent(() => import('./routes/connections'), 'ConnectionsPage');
 const DevicesPage = lazyRouteComponent(() => import('./routes/devices'), 'DevicesPage');
 const ConnectPage = lazyRouteComponent(() => import('./routes/connect'), 'ConnectPage');
+const AskPage = lazyRouteComponent(() => import('./routes/ask'), 'AskPage');
 const TrashPage = lazyRouteComponent(() => import('./routes/trash'), 'TrashPage');
 const NotesPage = lazyRouteComponent(() => import('./routes/notes'), 'NotesPage');
 const BackupsPage = lazyRouteComponent(() => import('./routes/backups'), 'BackupsPage');
@@ -253,6 +254,12 @@ export const readerRoute = createRoute({
   }),
   component: ReaderPage,
 });
+export const askRoute = createRoute({
+  getParentRoute: () => authedRoute,
+  path: 'ask',
+  beforeLoad: onlyForWhoRunsIt,
+  component: AskPage,
+});
 export const listenRoute = createRoute({
   getParentRoute: () => authedRoute,
   path: 'listen/$editionId',
@@ -307,6 +314,7 @@ const routeTree = rootRoute.addChildren([
       reportsRoute,
     ]),
     readerRoute,
+    askRoute,
     listenRoute,
     reviewRoute,
     connectRoute,

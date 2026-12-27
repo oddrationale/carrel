@@ -39,6 +39,8 @@ itself.
 - **Use it from your own AI agent (optional).** Carrel is an [MCP](https://modelcontextprotocol.io) server.
   Connect Claude, ChatGPT, Gemini, Claude Code or Codex and ask it to find a passage, make flashcards or write
   chapter notes that stop where you are in the book. It comes with [skills](skills) for doing these well.
+- **Ask Carrel (optional).** A chat in the web app that answers questions about your books and links to the
+  passages. For the admin only, for now. It needs [an account and a key of your own](https://github.com/oddrationale/carrel/wiki/AI-agent#carrels-own-agent).
 - **Remember what you read.** Spaced-repetition flashcards (FSRS) for each book, with calm stats:
   no streaks, no nagging.
 - **Share a server with your family.** Everyone you invite has a library of their own. Share the books you
@@ -104,6 +106,8 @@ new APK, the release notes say so.
 - Your books, reading positions and flashcards stay on your server.
 - Carrel itself calls no AI service. If you connect an agent, the text it reads goes to that agent's
   provider, under your own account with them.
+- Ask Carrel is off until you set it up and turn it on. Then LangSmith and Anthropic get what you ask and what
+  it reads to answer you, under your own account.
 - You connect each agent yourself in Settings → Connections, by signing in or with an access token: Read
   only, or Full access, which lets it do what you can do in the app, deleting included. It can never invite
   people, connect another agent or change how you sign in. You can see what it changed and disconnect it at

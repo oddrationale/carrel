@@ -424,7 +424,7 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'POST /backups': () => ({ path: '/backups', other: 403 }),
   'GET /backups/:id/download': (l) => ({ path: `/backups/${l.backup}/download`, other: 403 }),
 
-  // Carrel AI, on a server without it (with it: own-agent.test.ts).
+  // Ask Carrel, on a server without it (with it: own-agent.test.ts).
   'GET /agent': () => ({ path: '/agent', other: 403 }),
   'PUT /agent': () => ({ path: '/agent', body: { on: true }, other: 403, owner: 404 }),
   'GET /agent/threads': () => ({ path: '/agent/threads', other: 403, owner: 404 }),

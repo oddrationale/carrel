@@ -46,6 +46,7 @@ import {
 } from '@/api/library';
 import { useQueryKey } from '@/api/queries';
 import { renewLibrary } from '@/api/renew';
+import { AskButton } from '@/components/AskButton';
 import { FilterChips, FilterSheet, NoneMatch } from '@/components/BookFilters';
 import { BookGrid, useStill } from '@/components/BookGrid';
 import { useBookSelection, useBookSelectionBack } from '@/components/BookSelection';
@@ -688,17 +689,22 @@ export function Library() {
           }
           y={y}
           actions={
-            target ? undefined : saved ? (
-              <ViewMenu view={saved} onDelete={() => askDeleteView(saved)} />
-            ) : thisShelf ? (
-              <ShelfMenu
-                shelf={thisShelf}
-                onDeleted={() => {
-                  setTrail((t) => t.filter((left) => left.search.shelf !== shelf));
-                  keeper.go({});
-                }}
-              />
-            ) : undefined
+            target ? undefined : (
+              <>
+                <AskButton />
+                {saved ? (
+                  <ViewMenu view={saved} onDelete={() => askDeleteView(saved)} />
+                ) : thisShelf ? (
+                  <ShelfMenu
+                    shelf={thisShelf}
+                    onDeleted={() => {
+                      setTrail((t) => t.filter((left) => left.search.shelf !== shelf));
+                      keeper.go({});
+                    }}
+                  />
+                ) : null}
+              </>
+            )
           }
         >
           <SearchField

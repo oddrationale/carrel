@@ -105,6 +105,7 @@ function RootStack() {
             <Stack.Screen name="sign-in" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="book/[id]" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="ask" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="books" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="choose" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="pick" options={{ animation: 'slide_from_bottom' }} />

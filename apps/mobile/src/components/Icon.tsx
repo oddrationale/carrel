@@ -152,6 +152,14 @@ const ICONS = {
     { d: 'M4 20v-4.5h4.5' },
   ],
   stop: [{ rect: [6, 6, 12, 12, 2] }],
+  /** Ask Carrel, as on the web */
+  sparkles: [
+    {
+      d: 'M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z',
+    },
+    { d: 'M20 2v4M22 4h-4' },
+    { circle: [4, 20, 2] },
+  ],
 } satisfies Record<string, Shape[]>;
 
 export type IconName = keyof typeof ICONS;

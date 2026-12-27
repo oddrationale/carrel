@@ -277,13 +277,16 @@ class AudioEngine {
     }
   }
 
+  /** `visit`: just to look at `startMs`. It is paused there, and the saved place stays until they play. */
   async load(
     editionId: string,
-    opts: { startMs?: number; autoplay?: boolean; book?: BookDetail } = {},
+    opts: { startMs?: number; autoplay?: boolean; visit?: boolean; book?: BookDetail } = {},
   ) {
-    const autoplay = opts.autoplay ?? true;
+    const autoplay = !opts.visit && (opts.autoplay ?? true);
     if (this.snap.editionId === editionId && this.snap.tracks.length) {
-      if (opts.startMs != null) this.seek(opts.startMs);
+      // (That keeps the place where they are.)
+      if (opts.visit) this.pause();
+      if (opts.startMs != null) this.seek(opts.startMs, { moved: !opts.visit });
       if (autoplay) this.play();
       return;
     }
@@ -326,7 +329,7 @@ class AudioEngine {
 
   private async fetchAndStart(
     editionId: string,
-    opts: { startMs?: number; book?: BookDetail },
+    opts: { startMs?: number; visit?: boolean; book?: BookDetail },
     token: number,
   ) {
     const knownBook = opts.book;
@@ -390,7 +393,7 @@ class AudioEngine {
     this.placeChanged = false;
     localStorage.setItem(LAST_KEY, editionId);
     // Play or Pause may have been pressed while it was fetched.
-    this.loadAt(start, this.wantsToPlay, { moved: opts.startMs != null });
+    this.loadAt(start, this.wantsToPlay, { moved: opts.startMs != null && !opts.visit });
     this.updateMediaMetadata();
     if (!this.wantsToPlay) this.set({ loading: false });
   }
@@ -722,18 +725,18 @@ class AudioEngine {
     if (this.snap.playing || this.snap.waiting) this.pause();
     else this.play();
   }
-  seek(ms: number) {
+  seek(ms: number, { moved = true } = {}) {
     const clamped = Math.max(0, Math.min(this.snap.durationMs - 250, ms));
     if (this.reloadNeeded) {
-      this.markPlace();
+      if (moved) this.markPlace();
       this.trackIndex = this.trackAt(clamped);
       this.pendingSeekSec = null;
       this.set({ positionMs: clamped });
     } else {
-      this.loadAt(clamped, this.wantsToPlay);
+      this.loadAt(clamped, this.wantsToPlay, { moved });
     }
     this.updatePositionState(true);
-    this.scheduleSave();
+    if (moved) this.scheduleSave();
   }
   skip(deltaMs: number) {
     this.seek(this.snap.positionMs + deltaMs);

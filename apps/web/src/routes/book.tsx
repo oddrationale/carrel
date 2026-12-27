@@ -22,7 +22,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { inWords } from '@carrel/client';
+import { askAbout, inWords } from '@carrel/client';
 import {
   allShelves,
   canChangeBook,
@@ -177,9 +177,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
           <ChevronLeft size={24} />
         </button>
         <div className="flex items-center">
-          <AskButton
-            about={`About “${book.title}”${authorLine(book.authors) && ` by ${authorLine(book.authors)}`}: `}
-          />
+          <AskButton about={askAbout(book.title, authorLine(book.authors))} />
           <MenuButton label="More actions" icon={<Ellipsis size={24} />}>
             {(close) => (
               <>

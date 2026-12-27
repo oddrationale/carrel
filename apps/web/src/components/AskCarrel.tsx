@@ -1,16 +1,13 @@
 /**
- * Ask Carrel: the chat with Carrel's own agent. It is only loaded when it's opened, with LangGraph's client, which
- * brings the answers here as they are written, finds a running one again after a reload, and goes on after a lost
- * connection. It talks to Carrel only (`/api/v1/agent`).
+ * Ask Carrel: the chat with Carrel's own agent. It is only loaded when it's opened, with LangGraph's client
+ * (`@carrel/client/chat`).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useStream } from '@langchain/react';
-import type { BaseMessage } from '@langchain/core/messages';
 import { ArrowUp, MessagesSquare, Plus, Square, Trash2 } from 'lucide-react';
-import { API_LEVEL_HEADER } from '@carrel/client';
-import type { Chat, ChatRun } from '@carrel/shared';
+import { answerLink, isPerson, useChat, type ChatQuestion } from '@carrel/client/chat';
+import type { Chat } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { setAsking, showChat, useAsking } from '../lib/ask';
 import { ago } from '../lib/format';
@@ -163,175 +160,26 @@ function DeleteChat({
 
 // ---------------------------------------------------------------------------- one chat
 
-const isPerson = (m: BaseMessage | undefined) => m?.getType() === 'human';
-/** The model has written this, so far. Not a step in which it looks something up. */
-const isAnswer = (m: BaseMessage | undefined): m is BaseMessage =>
-  m?.getType() === 'ai' && !!m.text && !callsOf(m).length;
-const callsOf = (m: BaseMessage | undefined) =>
-  (m as (BaseMessage & { tool_calls?: { name: string }[] }) | undefined)?.tool_calls ?? [];
-/** It runs a program on the chat's own computer (apps/agent/sandbox). */
-const withFiles = (m: BaseMessage | undefined) => callsOf(m).some((c) => c.name === 'execute');
-
-/** What went wrong, in words. Carrel's own answers have them; without one, nobody answered. */
-function problemOf(error: unknown): { text: string; lost?: boolean } | undefined {
-  if (!error) return;
-  const { status, text, name, message } = error as Record<string, string | undefined>;
-  if (status)
-    try {
-      return { text: JSON.parse(text!).error.message };
-    } catch {
-      return { text: 'Something went wrong. Try again.' };
-    }
-  if (name === 'agent_limit' || name === 'agent_failed') return { text: message! };
-  return { text: 'Can’t reach the server. Check your connection and try again.', lost: true };
-}
-
-/** Carrel's own question before it does something, in Carrel's words. A yes counts for just this one. */
-interface Question {
-  /** Of the stop in the chat, and of the question in it */
-  id: string;
-  key: string;
-  words: string;
-  deletes: boolean;
-}
-function questionOf({ id, value }: { id?: string; value?: unknown }): Question[] {
-  const {
-    type,
-    tool,
-    arguments: args,
-    requests,
-  } = (value ?? {}) as {
-    type?: string;
-    tool?: string;
-    arguments?: { restore?: boolean };
-    requests?: Record<string, { message: string }>;
-  };
-  const [first] = type === 'mcp_elicitation' ? Object.entries(requests ?? {}) : [];
-  const deletes = tool === 'delete_for_good' || (tool === 'move_to_trash' && !args?.restore);
-  return id && first ? [{ id, key: first[0], words: first[1].message, deletes }] : [];
-}
-/** LangSmith has no access to the library for this person. */
-const cantOpen = ({ value }: { value?: unknown }) =>
-  (value as { type?: string } | undefined)?.type === 'credential_authorization_required';
-
-async function fetchChat(url: string, init?: RequestInit) {
-  // (LangGraph's client asks which version it talks to, and does without an answer.)
-  if (url.endsWith('/agent/info')) return new Response(null, { status: 404 });
-  // Whether an answer that broke off is still being written. Carrel only has a list of those.
-  const [, runs, run] = /^(.*\/runs)\/([^/?]+)$/.exec(url) ?? [];
-  const asks = run && run !== 'stream';
-  const res = await fetch(asks ? `${runs}?status=running` : url, init);
-  // Not Carrel, but something before it: Carrel is starting, say. As good as no connection.
-  if (!res.headers.has(API_LEVEL_HEADER)) throw new TypeError('Failed to fetch');
-  if (!asks || !res.ok) return res;
-  const running = (await res.json()) as ChatRun[];
-  return Response.json(running.find((r) => r.run_id === run) ?? { status: 'success' });
-}
-
 function OneChat({ chat: id, text: start }: { chat: string | null; text: string }) {
   const say = useSnack();
   const [text, setText] = useState(start);
-  const [waits, setWaits] = useState(false);
-  /** The words when Stop was pressed. LangSmith forgets those of a cut answer, so Carrel puts them back. */
-  const read = useRef('');
-  const stopping = useRef<Promise<unknown>>(Promise.resolve());
-  /** Why the chat couldn't be loaded. LangGraph's client doesn't say. */
-  const notLoaded = useRef<unknown>(undefined);
-
-  const chat = useStream<{ messages: BaseMessage[] }>({
-    apiUrl: `${location.origin}/api/v1/agent`,
-    assistantId: 'carrel',
-    threadId: id,
-    onThreadId: (chat) => setAsking({ chat }),
-    watchThread: false,
-    queue: 'local',
-    callerOptions: { maxRetries: 1 },
-    maxReconnectAttempts: 20,
-    onReconnect: () => setWaits(true),
-    onConnected: () => setWaits(false),
-    fetch: async (url, init) => {
-      const stop = /\/threads\/([^/]+)\/runs\/[^/]+\/cancel/.exec(url as string);
-      if (!stop) {
-        await stopping.current;
-        if (!(url as string).endsWith('/state')) return fetchChat(url as string, init);
-        const res = await fetchChat(url as string, init).catch((e) => {
-          notLoaded.current = e;
-          throw e;
-        });
-        // (One that isn't there yet has nothing to load.)
-        const { ok, status } = res;
-        notLoaded.current = !ok && status !== 404 && { status, text: await res.clone().text() };
-        return res;
-      }
-      stopping.current = api.stopChat(stop[1]!, read.current).catch((e) => say(errorMessage(e)));
-      await stopping.current;
-      return Response.json({});
+  const { messages, isAnswering, doing, problem, question, ...chat } = useChat({
+    baseUrl: location.origin,
+    fetch: (url, init) => fetch(url, init),
+    id,
+    onId: (chat) => setAsking({ chat }),
+    stopChat: (id, words) => api.stopChat(id, words).catch((e) => say(errorMessage(e))),
+    say,
+    whenBack: (back) => {
+      window.addEventListener('online', back);
+      return () => window.removeEventListener('online', back);
     },
   });
-  const now = useRef(chat);
-  now.current = chat;
-  const { messages, isLoading } = chat;
   const last = messages.at(-1);
-  /** What went wrong before the chat was loaded again, and with that. */
-  const [over, setOver] = useState<{ before: unknown; now: unknown }>();
-  const load = async (before: unknown) => {
-    notLoaded.current = undefined;
-    await chat.hydrate();
-    setOver({ before, now: notLoaded.current });
-  };
-  const wrong = over && chat.error === over.before ? over.now : chat.error;
-  const problem = isLoading ? undefined : problemOf(wrong);
-
-  const open = isLoading || problem ? [] : chat.interrupts;
-  // (One at a time: a No ends the others too, and the agent calls again what is still wanted.)
-  const questions = open.flatMap(questionOf).slice(0, 1);
-  /** The last thing they sent is a Yes or No */
-  const replied = useRef(false);
-  const reply = (q: Question, action: 'accept' | 'decline') => {
+  const reply = (q: ChatQuestion, action: 'accept' | 'decline') => {
     atEnd.current = true;
-    replied.current = true;
-    setOver(undefined);
-    const responses = { [q.key]: { action } };
-    chat
-      .respond({ responses }, { interruptId: q.id })
-      // (Then the question shows again, if it's still open.)
-      .catch((e: unknown) => (say(problemOf(e)!.text), load(e)));
+    chat.reply(q, action);
   };
-
-  const send = (content: string) => {
-    atEnd.current = true;
-    replied.current = false;
-    setOver(undefined);
-    void chat.submit({ messages: [{ type: 'human', content }] as never });
-  };
-  const stop = () => {
-    read.current = isAnswer(last) ? last.text : '';
-    void chat.stop();
-  };
-  /**
-   * What the server has comes first: the message may have arrived, and its answer too. Once Carrel has asked something,
-   * the message isn't sent again: the agent would start anew, and could do what they said no to.
-   */
-  const again = async () => {
-    const asked = messages.findLast(isPerson);
-    await load(chat.error);
-    const { messages: there, isLoading: goesOn, interrupts } = now.current;
-    if (notLoaded.current || replied.current || interrupts.length) return;
-    const at = there.findIndex((m) => m.id === asked?.id);
-    if (!asked || goesOn || (at >= 0 && isAnswer(there.slice(at).at(-1)))) return;
-    setOver(undefined);
-    await now.current.submit({
-      messages: [{ type: 'human', id: asked.id, content: asked.text }] as never,
-    });
-  };
-  const goOn = useRef(again);
-  goOn.current = again;
-  useEffect(() => {
-    if (!problem?.lost) return;
-    const back = () => void goOn.current();
-    window.addEventListener('online', back);
-    return () => window.removeEventListener('online', back);
-  }, [problem?.lost]);
 
   // The last line stays in sight, unless one has scrolled up to read.
   const box = useRef<HTMLDivElement>(null);
@@ -343,22 +191,12 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
   /** For a screen reader: the answer in one piece, when it's there. */
   const answer = useRef<HTMLDivElement>(null);
   const [heard, setHeard] = useState('');
-  const [wrote, setWrote] = useState(isLoading);
+  const [wrote, setWrote] = useState(isAnswering);
   useEffect(() => {
-    if (wrote && !isLoading) setHeard(answer.current?.innerText ?? '');
-    setWrote(isLoading);
-  }, [wrote, isLoading]);
-  const doing = waits
-    ? 'Waiting for connection…'
-    : isAnswer(last)
-      ? ''
-      : isPerson(last)
-        ? 'Thinking…'
-        : withFiles(messages.findLast((m) => m.getType() === 'ai'))
-          ? 'Working with files…'
-          : 'Working…';
-
-  if (chat.isThreadLoading) return <Waiting />;
+    if (wrote && !isAnswering) setHeard(answer.current?.innerText ?? '');
+    setWrote(isAnswering);
+  }, [wrote, isAnswering]);
+  if (chat.isLoading) return <Waiting />;
   return (
     <>
       <div
@@ -393,50 +231,43 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
               )
             ),
           )}
-          {questions.map((q) => (
-            <div
-              key={q.key}
-              className="flex flex-col gap-3 rounded-[16px] border border-border p-4"
-            >
-              <p id={q.key} role="alert" className="break-words whitespace-pre-line">
-                {q.words}
+          {question && (
+            <div className="flex flex-col gap-3 rounded-[16px] border border-border p-4">
+              <p id={question.key} role="alert" className="break-words whitespace-pre-line">
+                {question.words}
               </p>
               <div className="flex gap-3">
                 <button
                   type="button"
                   className="btn"
-                  aria-describedby={q.key}
-                  onClick={() => reply(q, 'decline')}
+                  aria-describedby={question.key}
+                  onClick={() => reply(question, 'decline')}
                 >
                   No
                 </button>
                 <button
                   type="button"
-                  className={`btn ${q.deletes ? 'btn-danger-outline' : 'btn-primary'}`}
-                  aria-describedby={q.key}
-                  onClick={() => reply(q, 'accept')}
+                  className={`btn ${question.deletes ? 'btn-danger-outline' : 'btn-primary'}`}
+                  aria-describedby={question.key}
+                  onClick={() => reply(question, 'accept')}
                 >
                   Yes
                 </button>
               </div>
             </div>
-          ))}
-          <p role="status" className={isLoading && doing ? 'text-text-muted' : 'sr-only'}>
-            {isLoading ? doing : heard}
+          )}
+          <p role="status" className={doing ? 'text-text-muted' : 'sr-only'}>
+            {isAnswering ? doing : heard}
           </p>
-          {problem ? (
+          {problem && (
             <div role="alert" className="flex flex-col items-start gap-3">
-              <p>{problem.text}</p>
-              <button type="button" className="btn btn-sm" onClick={() => void again()}>
-                Try again
-              </button>
+              <p>{problem}</p>
+              {chat.canTryAgain && (
+                <button type="button" className="btn btn-sm" onClick={() => void chat.again()}>
+                  Try again
+                </button>
+              )}
             </div>
-          ) : (
-            open.some(cantOpen) && (
-              <p role="alert">
-                Ask Carrel can’t open your library. Turn it off and on again in Settings.
-              </p>
-            )
           )}
         </div>
       </div>
@@ -444,8 +275,9 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
         className="mx-auto w-full max-w-[752px] flex-none px-4 pb-[calc(16px+var(--safe-bottom))]"
         onSubmit={(e) => {
           e.preventDefault();
-          if (isLoading || !text.trim()) return;
-          send(text.trim());
+          if (isAnswering || !text.trim()) return;
+          atEnd.current = true;
+          chat.send(text.trim());
           setText('');
         }}
       >
@@ -473,8 +305,13 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
               e.currentTarget.form?.requestSubmit();
             }}
           />
-          {isLoading ? (
-            <button type="button" className="iconbtn iconbtn-sm" aria-label="Stop" onClick={stop}>
+          {isAnswering ? (
+            <button
+              type="button"
+              className="iconbtn iconbtn-sm"
+              aria-label="Stop"
+              onClick={chat.stop}
+            >
               <Square size={16} fill="currentColor" />
             </button>
           ) : (
@@ -503,30 +340,22 @@ const Waiting = () => (
 /** A link in an answer. Carrel's own open here; of any other it shows where it goes, and only a click opens it. */
 function AnswerLink({ href, children }: { href: string; children: ReactNode }) {
   const router = useRouter();
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
-    // (A model can write one that isn't an address, such as https://[.)
-    return children;
-  }
-  // (By its path: a server can have another address than the one this page was opened at.)
-  if (/^\/(read|listen|books|study\/decks)\/[0-9a-f-]{36}(\/|$)/.test(url.pathname)) {
-    const to = url.pathname + url.search;
+  const link = answerLink(href);
+  if (!link) return children;
+  if ('path' in link)
     return (
       <a
-        href={to}
+        href={link.path}
         className="text-primary underline"
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey) return;
           e.preventDefault();
-          router.history.push(to);
+          router.history.push(link.path);
         }}
       >
         {children}
       </a>
     );
-  }
   return (
     <>
       <a
@@ -537,7 +366,7 @@ function AnswerLink({ href, children }: { href: string; children: ReactNode }) {
       >
         {children}
       </a>{' '}
-      ({url.host || url.pathname})
+      ({link.host})
     </>
   );
 }

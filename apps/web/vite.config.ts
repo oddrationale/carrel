@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -6,6 +7,15 @@ const target = process.env.CARREL_SERVER ?? 'http://localhost:3000';
 
 export default defineConfig({
   plugins: lazyPlugins(() => [react(), tailwindcss()]),
+  resolve: {
+    alias: [
+      // (LangGraph's client brings LangSmith's along.)
+      {
+        find: /^langsmith(\/.*)?$/,
+        replacement: fileURLToPath(import.meta.resolve('@carrel/client/no-langsmith')),
+      },
+    ],
+  },
   server: {
     port: 5173,
     proxy: {

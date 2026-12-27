@@ -1,4 +1,5 @@
 import {
+  askAbout,
   canChangeBook,
   derivedKindLabel,
   derivedSeenBy,
@@ -43,6 +44,7 @@ import {
   useInvalidateLibrary,
 } from '@/api/queries';
 import { AddFileSheet } from '@/components/AddFileSheet';
+import { AskButton } from '@/components/AskButton';
 import { BookFiles, type FilesAt } from '@/components/BookFiles';
 import { Button, IconButton } from '@/components/Button';
 import { Chip } from '@/components/Chip';
@@ -447,7 +449,12 @@ export default function BookScreen() {
     <View className="flex-1 bg-bg">
       <TopBar
         onBack={() => router.back()}
-        actions={<IconButton icon="more" label="More options" onPress={() => setSheet('menu')} />}
+        actions={
+          <>
+            <AskButton about={askAbout(book.title, authorLine(book.authors))} />
+            <IconButton icon="more" label="More options" onPress={() => setSheet('menu')} />
+          </>
+        }
       />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 + mini }}>
         <View className="flex-row gap-4 px-4 pt-1">

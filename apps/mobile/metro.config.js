@@ -6,4 +6,10 @@ const { withNativewind } = require('nativewind/metro');
 const config = getDefaultConfig(__dirname);
 config.resolver.assetExts.push('bin');
 
+// Without LangSmith's client, which LangGraph's (Ask Carrel) brings along.
+config.resolver.resolveRequest = (context, name, platform) =>
+  /^langsmith(\/|$)/.test(name)
+    ? { type: 'sourceFile', filePath: require.resolve('@carrel/client/no-langsmith') }
+    : context.resolveRequest(context, name, platform);
+
 module.exports = withNativewind(config);

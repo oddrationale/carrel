@@ -485,12 +485,6 @@ importers:
       '@fontsource-variable/literata':
         specifier: ^5.3.1
         version: 5.3.1
-      '@langchain/core':
-        specifier: ^1.5.4
-        version: 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
-      '@langchain/react':
-        specifier: ^2.1.1
-        version: 2.1.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@tanstack/react-query':
         specifier: ^5.108.9
         version: 5.108.9(@types/react@19.3.4)(react@19.3.0)
@@ -537,7 +531,19 @@ importers:
       '@carrel/shared':
         specifier: workspace:*
         version: link:../shared
+      '@langchain/core':
+        specifier: ^1.5.4
+        version: 1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4)
+      '@langchain/react':
+        specifier: ^2.1.1
+        version: 2.1.1(@langchain/core@1.5.4(@opentelemetry/api@1.9.1)(ws@8.23.4))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
     devDependencies:
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      react:
+        specifier: 19.3.0
+        version: 19.3.0
       typescript:
         specifier: ^5.9
         version: 5.9.3

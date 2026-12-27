@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ASK_WORDS } from '@carrel/client';
 import {
   ChevronRight,
   Clock,
@@ -131,11 +132,9 @@ function AiSection() {
         title="Ask Carrel"
         sub={
           <>
-            Answers questions about your books. Each question costs money. LangSmith and Anthropic
-            get what you ask and what it reads.
+            {ASK_WORDS.about}
             <br />
-            Full access: it can also add, change, delete and share books, notes and cards, scan
-            watched folders and make backups. It asks you before it deletes or shares.
+            {ASK_WORDS.full}
           </>
         }
       >

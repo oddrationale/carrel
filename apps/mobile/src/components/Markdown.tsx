@@ -1,5 +1,5 @@
 import { parseMarkdown, type MdBlock, type MdInline } from '@carrel/client';
-import { type ReactNode, useMemo } from 'react';
+import { createContext, type ReactNode, use, useMemo } from 'react';
 import { Linking, Platform, View } from 'react-native';
 
 import { useTheme } from '@/theme/ThemeProvider';
@@ -12,10 +12,33 @@ const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
  * Summaries and notes in Markdown, drawn with native Text (no HTML, no WebView): headings,
  * paragraphs, nested lists, quotes, code, rules, and inline strong, emphasis, code and links.
  */
-export function Markdown({ source }: { source: string }) {
+export function Markdown({ source, link = OutsideLink }: { source: string; link?: LinkOf }) {
   const blocks = useMemo(() => parseMarkdown(source), [source]);
-  return <Blocks blocks={blocks} />;
+  return (
+    <LinkContext value={link}>
+      <Blocks blocks={blocks} />
+    </LinkContext>
+  );
 }
+
+type LinkOf = (props: { href: string; children: ReactNode }) => ReactNode;
+
+export function TextLink({ onPress, children }: { onPress: () => void; children: ReactNode }) {
+  return (
+    <Text
+      accessibilityRole="link"
+      tone="primary"
+      style={{ textDecorationLine: 'underline' }}
+      onPress={onPress}
+    >
+      {children}
+    </Text>
+  );
+}
+export function OutsideLink({ href, children }: { href: string; children: ReactNode }) {
+  return <TextLink onPress={() => void Linking.openURL(href).catch(() => {})}>{children}</TextLink>;
+}
+const LinkContext = createContext<LinkOf>(OutsideLink);
 
 function Blocks({ blocks }: { blocks: MdBlock[] }) {
   return (
@@ -82,6 +105,7 @@ function Block({ b }: { b: MdBlock }) {
 
 function Inlines({ c }: { c: MdInline[] }): ReactNode {
   const { colors } = useTheme();
+  const Link = use(LinkContext);
   return c.map((x, i) => {
     switch (x.t) {
       case 'text':
@@ -108,15 +132,9 @@ function Inlines({ c }: { c: MdInline[] }): ReactNode {
         );
       case 'link':
         return (
-          <Text
-            key={i}
-            accessibilityRole="link"
-            tone="primary"
-            style={{ textDecorationLine: 'underline' }}
-            onPress={() => void Linking.openURL(x.href).catch(() => {})}
-          >
+          <Link key={i} href={x.href}>
             <Inlines c={x.c} />
-          </Text>
+          </Link>
         );
     }
   });

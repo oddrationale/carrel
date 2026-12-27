@@ -507,6 +507,30 @@ describe('the place', () => {
     }
   });
 
+  it.each(['playing', 'paused', 'not loaded'])(
+    'stays when a link opens a passage while the audiobook is %s',
+    async (how) => {
+      vi.useFakeTimers();
+      const audio = await start(ANDROID);
+      current(audio).at(20);
+      if (how !== 'playing') audio.pause();
+      if (how === 'not loaded') audio.close();
+      await audio.load('ed', { startMs: 130_000, visit: true });
+      current(audio).at(30);
+      expect(audio.getSnapshot()).toMatchObject({ playing: false, positionMs: 130_000 });
+      expect(current(audio).paused).toBe(true);
+      lock();
+      window.dispatchEvent(new Event('pagehide'));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(remote?.locator.audioMs).toBe(20_000);
+      // From Play on, that is their place.
+      audio.play();
+      current(audio).at(35);
+      await audio.save(true);
+      expect(remote?.locator.audioMs).toBe(135_000);
+    },
+  );
+
   const foreign: [string, () => Response][] = [
     ['a proxy’s 404', () => new Response('404 page not found', { status: 404 })],
     ['a proxy’s 401', () => new Response(null, { status: 401 })],

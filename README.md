@@ -39,8 +39,8 @@ itself.
 - **Use it from your own AI agent (optional).** Carrel is an [MCP](https://modelcontextprotocol.io) server.
   Connect Claude, ChatGPT, Gemini, Claude Code or Codex and ask it to find a passage, make flashcards or write
   chapter notes that stop where you are in the book. It comes with [skills](skills) for doing these well.
-- **Ask Carrel (optional).** A chat in the web app that answers questions about your books and links to the
-  passages. With Full access it can also change your library, and make files such as a large-print PDF. It asks
+- **Ask Carrel (optional).** A chat in the web and Android apps that answers questions about your books and
+  links to the passages. With Full access it can also change your library, and make files such as a large-print PDF. It asks
   you before it deletes or shares. For the admin only, for now. It needs [an account and a key of your own](https://github.com/oddrationale/carrel/wiki/AI-agent#carrels-own-agent).
 - **Remember what you read.** Spaced-repetition flashcards (FSRS) for each book, with calm stats:
   no streaks, no nagging.

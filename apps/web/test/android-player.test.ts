@@ -822,6 +822,38 @@ describe('an audiobook on the phone', () => {
 
   const stuck = () => latest().report({ isBuffering: true, playing: false });
 
+  it.each([
+    ['playing', false],
+    ['paused', false],
+    ['playing', true],
+    ['paused', true],
+  ])(
+    'keeps the place when a link opens a passage in it: %s, on the phone: %s',
+    async (how, here) => {
+      const lib = library();
+      if (here) download();
+      await playBook(lib, book, { editionId: 'a' });
+      await listen(30);
+      if (how === 'paused') {
+        progressPlayer.pause();
+        latest().report();
+      }
+      await playBook(lib, book, { editionId: 'a', startAtMs: 12 * MINUTE, visit: true });
+      latest().report();
+      for (const tell of screens) tell('background');
+      vi.advanceTimersByTime(60_000);
+      await settle();
+      expect(latest().playing).toBe(false);
+      expect(progressPlayer.getState()).toMatchObject({ playing: false, positionMs: 12 * MINUTE });
+      expect(lib.place()!.locator.audioMs).toBe(30_000);
+      expect(phone.lastPlace('a')!.locator.audioMs).toBe(30_000);
+      // From Play on, that is their place.
+      progressPlayer.play();
+      await listen(1);
+      expect(lib.place()!.locator.audioMs).toBeGreaterThan(12 * MINUTE);
+    },
+  );
+
   it('does what was asked for just before it takes over', async () => {
     await playBook(library(), book, { editionId: 'a' });
     download();

@@ -35,7 +35,7 @@ export const speedLabel = (r: number) => `${r === 1 ? '1' : String(r)}×`;
 
 export function ListenPage() {
   const { editionId } = useParams({ from: '/authed/listen/$editionId' });
-  // ?at=<ms>: a link to a passage opens there, paused.
+  // ?at=<ms>: a link to a passage opens there, paused, and the saved place stays.
   const { at } = useSearch({ from: '/authed/listen/$editionId' });
   const a = useAudio();
   const button = usePlayButton();
@@ -48,7 +48,10 @@ export function ListenPage() {
   useEffect(() => {
     if (a.editionId !== editionId || at !== undefined) {
       audio
-        .load(editionId, { autoplay: false, ...(at !== undefined ? { startMs: at } : {}) })
+        .load(editionId, {
+          autoplay: false,
+          ...(at !== undefined ? { startMs: at, visit: true } : {}),
+        })
         .catch((e) => setError(errorMessage(e, 'Can’t load this audiobook.')));
     }
   }, [editionId, at]); // eslint-disable-line react-hooks/exhaustive-deps

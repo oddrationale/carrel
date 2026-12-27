@@ -145,7 +145,7 @@ function AskPanel() {
     setAsking({ open: false });
     // (The library has two: one shows, as the window is wide or not.)
     const buttons = document.querySelectorAll<HTMLElement>('[data-testid="ask-button"]');
-    [...buttons].find((b) => b.checkVisibility())?.focus();
+    [...buttons].find((b) => b.offsetParent)?.focus();
   };
   return (
     <aside

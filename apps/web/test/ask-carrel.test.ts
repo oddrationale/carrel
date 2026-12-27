@@ -226,6 +226,7 @@ test('nothing in an answer runs or loads, and a passage opens here', async ({ on
   fake.write(
     `<img src="https://evil.test/a.png" onerror="alert(1)"> ![x](https://evil.test/b.png)\n\n` +
       `[bad](javascript:alert(1)) [away](https://away.test/?q=1)\n\n` +
+      `[empty](https://) [open](https://[) [odd](http://%)\n\n` +
       `[Chapter 1](https://carrel.test/read/${BOOK}?href=c1.xhtml&q=It+was)`,
   );
   fake.end();
@@ -233,6 +234,13 @@ test('nothing in an answer runs or loads, and a passage opens here', async ({ on
   await passage.waitFor();
   expect(await messages(page).locator('img, script, iframe').count()).toBe(0);
   expect(await messages(page).getByRole('link', { name: 'bad' }).count()).toBe(0);
+  // What isn't an address stays as words, and the chat stays there.
+  await messages(page).getByTestId('markdown').getByText('empty open odd').waitFor();
+  expect(
+    await messages(page)
+      .getByRole('link', { name: /empty|open|odd/ })
+      .count(),
+  ).toBe(0);
   const away = messages(page).getByRole('link', { name: 'away' });
   expect(await away.getAttribute('rel')).toContain('noreferrer');
   await messages(page).getByTestId('markdown').getByText('(away.test)').waitFor();

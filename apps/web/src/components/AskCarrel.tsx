@@ -403,7 +403,13 @@ const Waiting = () => (
 /** A link in an answer. Carrel's own open here; of any other it shows where it goes, and only a click opens it. */
 function AnswerLink({ href, children }: { href: string; children: ReactNode }) {
   const router = useRouter();
-  const url = new URL(href);
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    // (A model can write one that isn't an address, such as https://[.)
+    return children;
+  }
   // (By its path: a server can have another address than the one this page was opened at.)
   if (/^\/(read|listen|books|study\/decks)\/[0-9a-f-]{36}(\/|$)/.test(url.pathname)) {
     const to = url.pathname + url.search;

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.1](https://github.com/oddrationale/carrel/compare/v0.47.0...v0.47.1) (2026-12-28)
+
+
+### Fixed
+
+* Narration keeps going when the connection drops ([#486](https://github.com/oddrationale/carrel/issues/486)) ([ce4bdee](https://github.com/oddrationale/carrel/commit/ce4bdee6eb0ae1acaff76ae938bcb66e8df5afc7))
+
 ## [0.47.0](https://github.com/oddrationale/carrel/compare/v0.46.0...v0.47.0) (2026-12-27)
 
 

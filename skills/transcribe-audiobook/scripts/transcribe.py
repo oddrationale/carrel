@@ -319,7 +319,7 @@ class Service:
         self.key = ""
         self.ask_carrel = a.ask_carrel
         # Stop starting requests at this deadline and let in-flight answers finish.
-        self.until = STARTED + a.ask_carrel * 60 if a.ask_carrel else float("inf")
+        self.until = getattr(a, "started", STARTED) + a.ask_carrel * 60 if a.ask_carrel else float("inf")
         if self.ask_carrel:
             self.key = "ask-carrel"  # Carrel puts the real one on what it lets out
         elif a.key_file:
@@ -609,6 +609,10 @@ def run(a):
     if not a.ask_carrel:
         return run_in_folder(a)
     import fcntl
+    import signal
+
+    def stop_waiting(*_):
+        raise Later
 
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
@@ -617,11 +621,21 @@ def run(a):
         try:
             fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Stop("This command is still running. Run it again after it stops.") from None
-        try:
-            run_in_folder(a)
-        except Later:
-            say("Not done yet. Run the same command again.")
+            say("Waiting for the earlier run…")
+            handler = signal.signal(signal.SIGALRM, stop_waiting)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, max(0.001, STARTED + 240 - time.monotonic()))
+                fcntl.flock(folder, fcntl.LOCK_EX)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, handler)
+            a.started = time.monotonic()
+            # Leave a minute for requests already sent when the work window ends.
+            if a.started + a.ask_carrel * 60 + 60 > STARTED + 270:
+                raise Later
+        run_in_folder(a)
+    except Later:
+        say("Not done yet. Run the same command again.")
     finally:
         os.close(folder)
 

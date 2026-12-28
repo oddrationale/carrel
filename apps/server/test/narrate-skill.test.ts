@@ -228,6 +228,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  slowMs = 0;
   sent.length = 0;
   next = [];
 });
@@ -696,7 +697,7 @@ describe('narrate.py, with what real books do', () => {
     expect(sent).toHaveLength(4);
   });
 
-  it('rejects overlapping commands and resumes saved pieces after SIGKILL', async () => {
+  it('waits for the work folder and resumes saved pieces after SIGKILL', async () => {
     const dir = path.join(root, 'killed');
     const args = [
       'run',
@@ -719,20 +720,47 @@ describe('narrate.py, with what real books do', () => {
 
     const child = execFile('python3', [NARRATE, ...args, '--ask-carrel']);
     const exited = new Promise((resolve) => child.once('exit', resolve));
+    let repeat!: Promise<{ code: number; out: string }>;
     try {
       await expect.poll(() => sent.length).toBeGreaterThan(1);
-      const repeat = await python([...args, '--ask-carrel']);
-      expect(repeat.out).toContain('This command is still running');
+      let output = '';
+      repeat = new Promise((resolve) => {
+        const waiting = execFile(
+          'python3',
+          [NARRATE, ...args, '--ask-carrel'],
+          (e, stdout, stderr) => resolve({ code: e ? 1 : 0, out: stdout + stderr }),
+        );
+        waiting.stdout!.on('data', (chunk) => (output += chunk));
+      });
+      await expect.poll(() => output).toContain('Waiting for the earlier run…');
     } finally {
       child.kill('SIGKILL');
       await exited;
       slowMs = 0;
     }
 
-    const resumed = await python([...args, '--ask-carrel']);
+    const resumed = await repeat;
     expect(resumed.code, resumed.out).toBe(0);
     expect(resumed.out).toContain('Reported cost of these chapters: $0.0080.');
     expect(sent.filter((request) => request.body.input === saved)).toHaveLength(1);
+  });
+
+  it('waits for an overlapping run and reuses all its pieces', async () => {
+    const dir = path.join(root, 'overlap');
+    const args =
+      `run ${book()} --work ${dir} --ask-carrel --base-url ${speechUrl} --voice Laura --max-cost 5`.split(
+        ' ',
+      );
+    await gate.agree('narrate', 1);
+    slowMs = 1500;
+    const first = python(args);
+    await expect.poll(() => sent.length).toBeGreaterThan(0);
+    const repeat = await python(args);
+    expect((await first).code).toBe(0);
+    expect(repeat.code, repeat.out).toBe(0);
+    expect(repeat.out).toContain('Waiting for the earlier run…');
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent.map((request) => request.body.input)).size).toBe(4);
   });
 
   describe('Ask Carrel', () => {

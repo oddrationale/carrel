@@ -228,6 +228,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  slowMs = 0;
   sent.length = 0;
   next = [];
 });
@@ -302,7 +303,7 @@ describe('narrate.py', () => {
         'Chapter 1.\n\nSir Walter Elliot 😀 of Kell-inch Hall was a man who never took up any book. He was vain (very vain).\n\nFirst, his rank.',
     });
     expect(sent[3]!.body.input).toBe('Anne was his second daughter.');
-    expect(r.out).toContain('Cost of these chapters: $0.0060');
+    expect(r.out).toContain('Reported cost of these chapters: $0.0060');
     expect(r.out).not.toContain('look wrong');
 
     const { granularity, spans } = readAlong();
@@ -663,7 +664,9 @@ describe('narrate.py, with what real books do', () => {
     // Each piece once, although it was stopped, and the real cost is what the service said.
     const inputs = sent.map((x) => x.body.input);
     expect(new Set(inputs).size).toBe(inputs.length);
-    expect(rest.out).toContain(`Cost of these chapters: $${(0.002 * inputs.length).toFixed(4)}`);
+    expect(rest.out).toContain(
+      `Reported cost of these chapters: $${(0.002 * inputs.length).toFixed(4)}`,
+    );
     const bytes = inputs.reduce((n, text) => n + Buffer.byteLength(text), 0);
     expect(await gate.spent()).toBeCloseTo((0.015 * bytes) / 1000, 6);
   });
@@ -692,6 +695,72 @@ describe('narrate.py, with what real books do', () => {
     expect((await record()).code).toBe(0);
     expect(made()).toEqual(before);
     expect(sent).toHaveLength(4);
+  });
+
+  it('waits for the work folder and resumes saved pieces after SIGKILL', async () => {
+    const dir = path.join(root, 'killed');
+    const args = [
+      'run',
+      book(),
+      '--work',
+      dir,
+      '--base-url',
+      speechUrl,
+      '--voice',
+      'Laura',
+      '--max-cost',
+      '5',
+    ];
+    await gate.agree('narrate', 1);
+    slowMs = 1500;
+    expect((await python([...args, '--ask-carrel', '0.02'])).out).toContain(
+      '1 of 4 pieces recorded',
+    );
+    const saved = sent[0]!.body.input;
+
+    const child = execFile('python3', [NARRATE, ...args, '--ask-carrel']);
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    let repeat!: Promise<{ code: number; out: string }>;
+    try {
+      await expect.poll(() => sent.length).toBeGreaterThan(1);
+      let output = '';
+      repeat = new Promise((resolve) => {
+        const waiting = execFile(
+          'python3',
+          [NARRATE, ...args, '--ask-carrel'],
+          (e, stdout, stderr) => resolve({ code: e ? 1 : 0, out: stdout + stderr }),
+        );
+        waiting.stdout!.on('data', (chunk) => (output += chunk));
+      });
+      await expect.poll(() => output).toContain('Waiting for the earlier run…');
+    } finally {
+      child.kill('SIGKILL');
+      await exited;
+      slowMs = 0;
+    }
+
+    const resumed = await repeat;
+    expect(resumed.code, resumed.out).toBe(0);
+    expect(resumed.out).toContain('Reported cost of these chapters: $0.0080.');
+    expect(sent.filter((request) => request.body.input === saved)).toHaveLength(1);
+  });
+
+  it('waits for an overlapping run and reuses all its pieces', async () => {
+    const dir = path.join(root, 'overlap');
+    const args =
+      `run ${book()} --work ${dir} --ask-carrel --base-url ${speechUrl} --voice Laura --max-cost 5`.split(
+        ' ',
+      );
+    await gate.agree('narrate', 1);
+    slowMs = 1500;
+    const first = python(args);
+    await expect.poll(() => sent.length).toBeGreaterThan(0);
+    const repeat = await python(args);
+    expect((await first).code).toBe(0);
+    expect(repeat.code, repeat.out).toBe(0);
+    expect(repeat.out).toContain('Waiting for the earlier run…');
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent.map((request) => request.body.input)).size).toBe(4);
   });
 
   describe('Ask Carrel', () => {

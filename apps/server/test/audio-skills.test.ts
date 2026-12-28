@@ -295,7 +295,7 @@ describe('transcribe.py', () => {
     const second = await run(book());
     expect(second.code, second.out).toBe(0);
     expect(sent).toHaveLength(4);
-    expect(second.out).toContain('Cost of this transcript: $0.0020');
+    expect(second.out).toContain('Reported cost of this transcript: $0.0020');
     expect(second.out).toContain('Spent in this run: $0.0010');
     const again = await run(book());
     expect(again.code, again.out).toBe(0);
@@ -334,16 +334,33 @@ describe('transcribe.py', () => {
     gate.down = 2;
     const first = await record('0.00001');
     expect(first.code, first.out).toBe(0);
-    expect(first.out).toContain('0 of 2 pieces transcribed. Not done yet.');
+    expect(first.out).toContain('Not done yet. Run the same command again.');
     expect(sent).toHaveLength(0);
     const rest = await record();
     expect(rest.code, rest.out).toBe(0);
     expect(rest.out).toContain('2 of 2 chapters');
+    expect(rest.out).toContain('Reported cost of this transcript: $0.0020 (cost_usd).');
     expect(sent).toHaveLength(2);
     // As long as the audio is, a little rounded up
     const listed = ((seconds(0) + seconds(1)) / 3600) * 0.2;
     expect((await gate.spent()) / listed).toBeGreaterThan(0.99);
     expect((await gate.spent()) / listed).toBeLessThan(1.05);
+  });
+
+  it('defaults Ask Carrel to two minutes for both scripts', () => {
+    const code = `
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("script", sys.argv[1])
+script = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(script)
+script.run = lambda args: print(args.ask_carrel)
+sys.argv = [sys.argv[1], "run", "book.json", "--work", ".", "--max-cost", "1", "--ask-carrel"]
+if "narrate" in sys.argv[0]:
+    sys.argv.extend(["--voice", "Laura"])
+script.main()`;
+    for (const script of [TRANSCRIBE, NARRATE]) {
+      expect(execFileSync('python3', ['-c', code, script], { encoding: 'utf8' }).trim()).toBe('2');
+    }
   });
 
   it('gives up on an answer that is still coming in when the time is up', () => {
@@ -380,7 +397,20 @@ except OSError as e:
       'import transcribe as t',
       `work = pathlib.Path(${JSON.stringify(mkdtempSync(path.join(root, 'cut-')))})`,
       `file, book = ${JSON.stringify(file)}, {'tracks': [${JSON.stringify(track)}], 'title': 'x', 'durationMs': 700000}`,
-      'pieces = t.cut_up(book, [file], work, t.ASK_CARREL_PIECE_MS)',
+      'ticks = iter([0, 2])',
+      't.time.monotonic = lambda: next(ticks)',
+      'try: t.cut_up(book, [file], work, t.ASK_CARREL_PIECE_MS, until=1)',
+      'except t.Later: pass',
+      'else: raise AssertionError("Expected cutting to pause")',
+      'assert len(json.loads((work / "pauses.json").read_text())["pauses"]) == 1',
+      't.time.monotonic = lambda: 0',
+      'pause_near = t.pause_near',
+      'def remaining_pause(file, at, reach, length):',
+      '    assert at != 140',
+      '    return pause_near(file, at, reach, length)',
+      't.pause_near = remaining_pause',
+      'pieces = t.cut_up(book, [file], work, t.ASK_CARREL_PIECE_MS, until=1)',
+      'assert not (work / "pauses.json").exists()',
       "print(max(p['to'] - p['from'] for p in pieces))",
     ].join('\n');
     const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
@@ -415,7 +445,7 @@ except OSError as e:
     expect(local.code, local.out).toBe(0);
     expect(sent[1]).toMatchObject({ path: '/api/v1/audio/transcriptions', auth: '' });
     expect(sent[1]!.body.toString('latin1')).toContain('timestamp_granularities[]');
-    expect(local.out).toContain('Cost of this transcript: $0.0000');
+    expect(local.out).toContain('Reported cost of this transcript: $0.0000');
   });
 });
 

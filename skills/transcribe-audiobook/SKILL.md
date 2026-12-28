@@ -35,10 +35,10 @@ It needs a shell with Python 3.9 or newer, `ffmpeg`, and internet access. If you
    python3 scripts/transcribe.py run audiobook.json --work . --service openrouter --max-cost 2.20
    ```
 
-   Add `--chapters 3` or `--chapters 1-4,7` for part of the book, with the numbers from `plan`. A whole book can take a while, so run it in the background if you can. If it stops, run the same command again: finished parts aren't paid for twice.
+   Add `--chapters 3` or `--chapters 1-4,7` for part of the book, with the numbers from `plan`. A whole book can take a while, so run it in the background if you can, except with `--ask-carrel`. If it stops, run the same command again to reuse finished pieces.
 7. **Check it.** Read a few lines of `transcript.json` from different places. Look at any stretches the script says had few words.
 8. **Add it to Carrel.** Get a link with `create_upload_link`, upload `transcript.json`, then call `add_transcript_or_read_along` with `kind: transcript`, the audiobook's edition id, the upload id, and the `service`, `model` and `cost_usd` the script printed. It replaces the current transcript. So after a trial chapter, run the whole book in the same folder and add the result again.
-9. **Answer** in one or two sentences: what was transcribed and what it cost. If the book has an ebook too, say that read-along is free now (the `read-along` skill).
+9. **Answer** in one or two sentences: what was transcribed and the reported cost. Use only the “Reported cost” line. If requests were lost, you may say the actual charge may be slightly higher. If the book has an ebook too, say that read-along is free now (the `read-along` skill).
 
 ## Other services
 

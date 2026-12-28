@@ -86,7 +86,8 @@ export function registerPaidAudio(env: ToolEnv) {
         `They said yes. You can spend up to $${usd.toFixed(2)}. Run this with the skill’s work file${chapters ? ' and --chapters' : ''}:`,
         `python3 /opt/skills/${run} --work . --ask-carrel --max-cost ${usd.toFixed(2)}`,
         'If they agreed to an amount for this folder before, --max-cost is both together. ' +
-          'It stops after about 8 minutes. While it says “Not done yet”, run it again at once, without a message in between. ' +
+          'Run it in the foreground. It starts no new requests after two minutes. ' +
+          'After a dropped connection or “Not done yet”, run the same command again. ' +
           'If it doesn’t know --ask-carrel, this chat is too old: ask them to start a new one.',
       ].join('\n');
     },

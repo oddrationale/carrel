@@ -425,8 +425,8 @@ class Service:
         self.speed = getattr(a, "speed", None)
         self.key = ""
         self.ask_carrel = getattr(a, "ask_carrel", False)
-        # No new request after this. One that was sent then can take 2 minutes, and a command has 10 in all.
-        self.until = STARTED + self.ask_carrel * 60 if self.ask_carrel else float("inf")
+        # Stop starting requests at this deadline and let in-flight answers finish.
+        self.until = getattr(a, "started", STARTED) + self.ask_carrel * 60 if self.ask_carrel else float("inf")
         if self.ask_carrel:
             self.key = "ask-carrel"  # Carrel puts the real one on what it lets out
         elif a.key_file:
@@ -503,6 +503,8 @@ class Service:
         for attempt in range(6):
             if stopping.is_set():
                 raise Stop("Stopped.")
+            if time.monotonic() > self.until:
+                raise Later
             wait = min(60, 2 ** (attempt + 1))
             try:
                 with urllib.request.urlopen(self.request(text, voice), timeout=60 if self.ask_carrel else 300) as r:
@@ -626,7 +628,7 @@ class Recorder:
         self.store.mkdir(parents=True, exist_ok=True)
         self.lock, self.stopping = threading.Lock(), threading.Event()
         self.spent = sum(read_json(f)["costUsd"] for f in self.store.glob("*.json"))
-        self.before, self.held, self.rate = self.spent, 0.0, 1.0
+        self.held, self.rate = 0.0, 1.0
         self.tried, self.failed = False, None
 
     def file(self, text):
@@ -673,7 +675,7 @@ class Recorder:
                     self.spent += charged
                     if len(text) > 200 and self.service.cost_of(text):
                         self.rate = max(self.rate, charged / self.service.cost_of(text))
-            sound = out.with_suffix(".mp3")
+            sound = out.with_suffix(".retry.mp3" if go else ".mp3")
             sound.write_bytes(audio)
             wav = out.with_suffix(".wav")
             length = to_wav(sound, wav)
@@ -683,6 +685,7 @@ class Recorder:
             saved = {
                 "text": text, "costUsd": saved["costUsd"] + charged, "words": words, "lengthMs": length,
                 **({"problem": problem} if problem else {}), **({"again": True} if again else {}),
+                **({"retry": True} if go else {}),
             }  # fmt: skip
             write_json(out, saved)
             if not again:
@@ -830,7 +833,7 @@ def build(section, pieces, recorder, work, book, total):
             saved = read_json(f)
             cost += saved["costUsd"]
             wav = folder / f"{name}.piece.wav"
-            length = to_wav(f.with_suffix(".mp3"), wav)
+            length = to_wav(f.with_suffix(".retry.mp3" if saved.get("retry") else ".mp3"), wav)
             with wave.open(str(wav)) as w:
                 out.writeframes(w.readframes(w.getnframes()))
             wav.unlink()
@@ -1025,7 +1028,8 @@ def sample(a):
         recorder = Recorder(Service(a), name.strip(), work, a.max_cost, 1)
         recorder.record([text])
         out = folder / f"{slug(recorder.service.model)}-{slug(recorder.voice_name)}.mp3"
-        shutil.copyfile(recorder.file(text).with_suffix(".mp3"), out)
+        saved = recorder.file(text)
+        shutil.copyfile(saved.with_suffix(".retry.mp3" if read_json(saved).get("retry") else ".mp3"), out)
         say(f"{recorder.voice_name}: {out}")
 
 
@@ -1048,6 +1052,41 @@ def drop_left_out(sections, work):
 
 
 def run(a):
+    if not a.ask_carrel:
+        return run_in_folder(a)
+    import fcntl
+    import signal
+
+    def stop_waiting(*_):
+        raise Later
+
+    work = Path(a.work)
+    work.mkdir(parents=True, exist_ok=True)
+    folder = os.open(work, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say("Waiting for the earlier run…")
+            handler = signal.signal(signal.SIGALRM, stop_waiting)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, max(0.001, STARTED + 240 - time.monotonic()))
+                fcntl.flock(folder, fcntl.LOCK_EX)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, handler)
+            a.started = time.monotonic()
+            # Leave a minute for requests already sent when the work window ends.
+            if a.started + a.ask_carrel * 60 + 60 > STARTED + 270:
+                raise Later
+        run_in_folder(a)
+    except Later:
+        say("Not done yet. Run the same command again.")
+    finally:
+        os.close(folder)
+
+
+def run_in_folder(a):
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
         raise Stop("ffmpeg isn't installed.")
     book, work = load_book(a.book), Path(a.work)
@@ -1103,7 +1142,7 @@ def run(a):
         say("These recordings look wrong. Listen to them:")
         for s, at, problem, text in warnings:
             say(f"  {s['number']}. {s['title']} at {clock(at)}: {problem} · “{text}…”")
-    say(f"Cost of these chapters: ${sum(c['costUsd'] for c in chapters):.4f}. Spent in this run: ${recorder.spent - recorder.before:.4f}.")
+    say(f"Reported cost of these chapters: ${sum(c['costUsd'] for c in chapters):.4f}.")
 
 
 def upload(a):
@@ -1193,8 +1232,8 @@ def main():
             p.add_argument("--untimed", action="store_true", help="the model gives no word times")
             p.add_argument("--workers", type=int, default=3)
             p.add_argument(
-                "--ask-carrel", nargs="?", const=7, type=float, metavar="MINUTES",
-                help="only for Ask Carrel, which has ask_about_cost: stops after 7 minutes, and goes on when it's run again",
+                "--ask-carrel", nargs="?", const=2, type=float, metavar="MINUTES",
+                help="only for Ask Carrel, which has ask_about_cost: starts no new requests after 2 minutes by default, and goes on when it's run again",
             )  # fmt: skip
         if name == "upload":
             p.add_argument("--link", help="the link from create_upload_link")

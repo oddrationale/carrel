@@ -160,7 +160,7 @@ def ffmpeg(*args):
     return r.returncode, r.stderr
 
 
-def download(track, folder):
+def download(track, folder, until=float("inf")):
     """The track's file, downloaded once. Carries on where a stopped download ended."""
     suffix = Path(track["name"]).suffix
     dest = folder / f"track-{track['index'] + 1:03d}-{track['fileId'][:8]}{suffix}"
@@ -168,7 +168,12 @@ def download(track, folder):
     if dest.exists() and (not size or dest.stat().st_size == size):
         return dest
     part = dest.with_name(dest.name + ".part")
+    if size and part.exists() and part.stat().st_size == size:
+        part.replace(dest)
+        return dest
     for attempt in range(5):
+        if time.monotonic() > until:
+            raise Later
         have = part.stat().st_size if part.exists() else 0
         request = urllib.request.Request(track["url"])
         if have:
@@ -176,7 +181,14 @@ def download(track, folder):
         try:
             with urllib.request.urlopen(request, timeout=60) as r:
                 with open(part, "ab" if have and r.status == 206 else "wb") as f:
-                    shutil.copyfileobj(r, f, 1 << 20)
+                    if r.status == 206 or r.headers.get("Accept-Ranges") == "bytes":
+                        while chunk := r.read1(1 << 20):
+                            f.write(chunk)
+                            if time.monotonic() > until:
+                                raise Later
+                    else:
+                        # Without ranges, finish this track so the next run has something to reuse.
+                        shutil.copyfileobj(r, f, 1 << 20)
             if not size or part.stat().st_size == size:
                 part.replace(dest)
                 return dest
@@ -215,7 +227,7 @@ def pause_near(file, at_s, reach_s, length_s):
     return None
 
 
-def cut_up(book, files, work, piece_ms=PIECE_MS):
+def cut_up(book, files, work, piece_ms=PIECE_MS, until=float("inf")):
     """Pieces of the whole book: cut at chapter starts, then at pauses. The same every time."""
     shape = json.dumps(
         [[(t["fileId"], t["startMs"], t["durationMs"]) for t in book["tracks"]], chapters_of(book), piece_ms]
@@ -226,15 +238,28 @@ def cut_up(book, files, work, piece_ms=PIECE_MS):
         old = json.loads(saved.read_text(encoding="utf-8"))
         if old["mark"] == mark:
             return old["pieces"]
+    partial = work / "pauses.json"
+    old = json.loads(partial.read_text(encoding="utf-8")) if partial.exists() else {}
+    pauses = old["pauses"] if old.get("mark") == mark else {}
+
+    def find_pause(track, at, reach, length):
+        key = f"{track}:{at}:{reach}"
+        if key not in pauses:
+            if time.monotonic() > until:
+                write_json(partial, {"mark": mark, "pauses": pauses})
+                raise Later
+            pauses[key] = pause_near(files[track], at, reach, length)
+        return pauses[key]
+
     say("Finding pauses to cut at…")
     pieces = []
     for t in book["tracks"]:
-        file, length = files[t["index"]], t["durationMs"] / 1000
+        track, length = t["index"], t["durationMs"] / 1000
         cuts = [0.0]
         for _, _, start, _ in chapters_of(book):
             at = (start - t["startMs"]) / 1000
             if 1 < at < length - 1:
-                at = pause_near(file, at, 1.5, length) or at
+                at = find_pause(track, at, 1.5, length) or at
                 if at - cuts[-1] > 1:
                     cuts.append(at)
         cuts.append(length)
@@ -243,7 +268,7 @@ def cut_up(book, files, work, piece_ms=PIECE_MS):
             step, edges = (b - a) / parts, [a]
             for i in range(1, parts):
                 target = a + step * i
-                edges.append(pause_near(file, target, PAUSE_REACH_S, length) or target)
+                edges.append(find_pause(track, target, PAUSE_REACH_S, length) or target)
             edges.append(b)
             for x, y in zip(edges, edges[1:]):
                 pieces.append(
@@ -256,6 +281,7 @@ def cut_up(book, files, work, piece_ms=PIECE_MS):
                     }
                 )
     write_json(saved, {"mark": mark, "pieces": pieces})
+    partial.unlink(missing_ok=True)
     return pieces
 
 
@@ -292,7 +318,7 @@ class Service:
             self.rate *= KEYTERMS_SURCHARGE
         self.key = ""
         self.ask_carrel = a.ask_carrel
-        # No new request after this. One that was sent then can take 2 minutes, and a command has 10 in all.
+        # Stop starting requests at this deadline and let in-flight answers finish.
         self.until = STARTED + a.ask_carrel * 60 if a.ask_carrel else float("inf")
         if self.ask_carrel:
             self.key = "ask-carrel"  # Carrel puts the real one on what it lets out
@@ -374,6 +400,8 @@ class Service:
         for attempt in range(6):
             if stopping.is_set():
                 raise Stop("Stopped.")
+            if time.monotonic() > self.until:
+                raise Later
             wait = min(60, 2 ** (attempt + 1))
             try:
                 with urllib.request.urlopen(self.request(audio, fmt), timeout=60 if self.ask_carrel else 300) as r:
@@ -578,6 +606,27 @@ def plan(a):
 
 
 def run(a):
+    if not a.ask_carrel:
+        return run_in_folder(a)
+    import fcntl
+
+    work = Path(a.work)
+    work.mkdir(parents=True, exist_ok=True)
+    folder = os.open(work, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Stop("This command is still running. Run it again after it stops.") from None
+        try:
+            run_in_folder(a)
+        except Later:
+            say("Not done yet. Run the same command again.")
+    finally:
+        os.close(folder)
+
+
+def run_in_folder(a):
     book, work = load_book(a.book), Path(a.work)
     if not shutil.which("ffmpeg"):
         raise Stop("ffmpeg isn't installed.")
@@ -591,8 +640,9 @@ def run(a):
         # Cutting needs every track, so that a later run with more chapters cuts at the same places.
         if not a.ask_carrel:
             say(f"Audio {t['index'] + 1} of {len(book['tracks'])}: {t['name']}")
-        files[t["index"]] = download(t, work / "audio")
-    pieces = [p for p in cut_up(book, files, work, ASK_CARREL_PIECE_MS if a.ask_carrel else PIECE_MS) if in_chapters(p, chapters)]
+        files[t["index"]] = download(t, work / "audio", service.until)
+    piece_ms = ASK_CARREL_PIECE_MS if a.ask_carrel else PIECE_MS
+    pieces = [p for p in cut_up(book, files, work, piece_ms, service.until) if in_chapters(p, chapters)]
 
     lock, stopping = threading.Lock(), threading.Event()
     state = {"spent": 0.0, "held": 0.0, "rate": service.rate, "done": 0}
@@ -681,7 +731,9 @@ def run(a):
         say("Few words were heard here. Music is fine; otherwise listen to check:")
         for p in thin:
             say(f"  {clock(p['startMs'])}–{clock(p['endMs'])}")
-    say(f"Cost of this transcript: ${cost:.4f} (cost_usd). Spent in this run: ${state['spent'] - before:.4f}.")
+    say(f"Reported cost of this transcript: ${cost:.4f} (cost_usd).")
+    if not a.ask_carrel:
+        say(f"Spent in this run: ${state['spent'] - before:.4f}.")
     say(f"For add_transcript_or_read_along: kind “transcript”, service “{service.name}”, model “{service.model}”.")
 
 
@@ -714,8 +766,8 @@ def main():
         p.add_argument("--keyterms", help="file with names and unusual words, one per line")
         p.add_argument("--workers", type=int, default=4)
         p.add_argument(
-            "--ask-carrel", nargs="?", const=7, type=float, metavar="MINUTES",
-            help="only for Ask Carrel, which has ask_about_cost: stops after 7 minutes, and goes on when it's run again",
+            "--ask-carrel", nargs="?", const=2, type=float, metavar="MINUTES",
+            help="only for Ask Carrel, which has ask_about_cost: starts no new requests after 2 minutes by default, and goes on when it's run again",
         )  # fmt: skip
     a = ap.parse_args()
     if own:

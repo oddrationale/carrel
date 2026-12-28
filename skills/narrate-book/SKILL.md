@@ -41,14 +41,14 @@ If the user already has an audiobook of this book, they may want the `read-along
    python3 scripts/narrate.py sample ebook.json --work . --service openrouter --model fish-audio/s3-pro --voice Laura,Adrian --max-cost 0.10
    ```
 
-7. **Prepare the words.** Read some of the text with `read_text`. In `say.txt`, write lines of `written => spoken` for names a voice would get wrong, and for text that doesn't read aloud well (`1/2/3 days => one, two, or three days`). It replaces whole words, and capitals count. The highlight still follows the book's own text. Keep the list short: voices say most words right.
+7. **Prepare the words.** Use the scripts as shown without reading their source. Read only enough text with `read_text` to check names. In `say.txt`, write `written => spoken` lines to change pronunciation without leaving words out. Keep text in other scripts unless the book gives the same words in Latin letters right beside it. Replacements match whole words and capitals. Highlights follow the book’s text.
 8. **Record.** `--max-cost` is the most that may be spent in this folder in total, samples included. Set it to the limit they agreed to, never higher. Ask before raising it.
 
    ```sh
    python3 scripts/narrate.py run ebook.json --work . --service openrouter --model fish-audio/s3-pro --voice Laura --say say.txt --chapters 5 --max-cost 0.60
    ```
 
-   `--model` is the one they agreed to; `plan` lists them. Leave out `--chapters` for every section `plan` doesn't mark. A whole book can take hours, so run it in the background if you can. If it stops, run the same command again: finished parts aren't paid for twice. After a change in `say.txt`, only the changed parts are recorded again.
+   `--model` is the one they agreed to; `plan` lists them. Leave out `--chapters` for every section `plan` doesn't mark. A whole book can take hours, so run it in the background if you can, except with `--ask-carrel`. If it stops, run the same command again to reuse finished pieces. After a change in `say.txt`, only the changed parts are recorded again.
 9. **Check it.** If the script lists recordings that look wrong, tell the user where they are. You can't hear the result, so ask them to listen to a few minutes.
 10. **Add it to Carrel.** Get a link with `create_upload_link`, then:
 
@@ -63,7 +63,7 @@ If the user already has an audiobook of this book, they may want the `read-along
 
     If the tool started a job, wait until `job_status` says it's finished. Then run `narrate.py upload --work . --added`, so that the script knows what Carrel has.
 11. **Add the read-along.** Upload `read-along.json` with curl as `create_upload_link` shows, and call `add_transcript_or_read_along` with `kind: read_along`, the new audiobook edition, the ebook edition and the upload id. Do this again after every change to the chapters: the file always covers everything in the folder. Leave out `cost_usd` here.
-12. **Answer** in one or two sentences: what was made, how long it is and what it cost. After a trial chapter, ask whether to continue. When the whole book is in Carrel, set `extent` to `full` with `update_details`.
+12. **Answer** in one or two sentences: what was made, how long it is and the reported cost. Use only the “Reported cost” line. If requests were lost, you may say the actual charge may be slightly higher. After a trial chapter, ask whether to continue. When the whole book is in Carrel, set `extent` to `full` with `update_details`.
 
 For a long book, you can do steps 10 and 11 with the finished chapters while the rest is being recorded.
 

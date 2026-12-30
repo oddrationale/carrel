@@ -26,7 +26,9 @@ export function NewAppNote() {
     queryKey: [key, 'new-app'],
     enabled: !!url,
     queryFn: async () => {
-      const res = await fetchSignedIn(`${url}/manifest.webmanifest`);
+      // (Else the phone keeps the one from before for an hour.)
+      const headers = { 'Cache-Control': 'no-cache' };
+      const res = await fetchSignedIn(`${url}/manifest.webmanifest`, { headers });
       return hasNewApp(await res.json(), Constants.expoConfig?.android?.package);
     },
   }).data;

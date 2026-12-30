@@ -349,15 +349,6 @@ export function openPhone({
     get allSent() {
       return !placeFile.unsent && [bookmarks, highlights, study].every((s) => s.unsent === 0);
     },
-    /** `tell` when that may have changed. Not for a place that was only kept. */
-    onSent: (tell: () => void) => {
-      const stops = [bookmarks, highlights, study].map((s) => s.subscribe(tell));
-      savedListeners.add(tell);
-      return () => {
-        for (const stop of stops) stop();
-        savedListeners.delete(tell);
-      };
-    },
     /** Asks where they were last in each book, and keeps the answer. */
     async askPlaces(client: Pick<CarrelClient, 'libraryPlaces'>): Promise<void> {
       const answered = told.asking();

@@ -1,13 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useReducer } from 'react';
 import { View } from 'react-native';
 
 import { useQueryKey } from '@/api/queries';
 import { hasNewApp } from '@/lib/new-app';
 import { fetchSignedIn } from '@/lib/url';
-import { usePlacesHere } from '@/offline/hooks';
 import { useSession } from '@/session/SessionProvider';
 
 import { Button } from './Button';
@@ -32,9 +31,15 @@ export function NewAppNote() {
       return hasNewApp(await res.json(), Constants.expoConfig?.android?.package);
     },
   }).data;
-  usePlacesHere();
-  const allSent = useSyncExternalStore(phone.onSent, () => phone.allSent);
+  // (An audiobook can go on playing under this, without a connection.)
+  const [, lookAgain] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!isOut) return;
+    const timer = setInterval(lookAgain, 2000);
+    return () => clearInterval(timer);
+  }, [isOut]);
   if (!url || !isOut) return null;
+  const { allSent } = phone;
   return (
     <View className="mx-4 mb-4 gap-1 rounded-lg bg-tonal p-4" accessibilityLiveRegion="polite">
       <Text>

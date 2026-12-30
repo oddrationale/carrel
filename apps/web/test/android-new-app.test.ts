@@ -25,8 +25,6 @@ it('is ready to be replaced when the server has every change made offline', asyn
   const server = makeServer(() => disk);
   const phone = openPhone({ disk, userId: 'ishmael' });
   try {
-    const told = vi.fn();
-    phone.onSent(told);
     expect(phone.allSent).toBe(true);
     phone.bookmarks.save({
       id: 'a',
@@ -59,7 +57,6 @@ it('is ready to be replaced when the server has every change made offline', asyn
     await vi.waitFor(() => expect(phone.unsent).toBe(0));
     await phone.bookmarks.sync();
     expect(phone.allSent).toBe(true);
-    expect(told).toHaveBeenCalled();
   } finally {
     phone.close();
     disk.end();

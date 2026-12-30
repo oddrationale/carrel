@@ -13,7 +13,7 @@ import { Button } from './Button';
 import { Logo } from './Logo';
 import { Text } from './Text';
 
-const RELEASES = 'https://github.com/oddrationale/carrel/releases/latest';
+export const RELEASES = 'https://github.com/oddrationale/carrel/releases/latest';
 
 /** looking: for an update over the air; ready: one is here; install: only a new app will do. */
 type Phase = 'looking' | 'ready' | 'install' | 'offline';

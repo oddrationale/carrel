@@ -60,6 +60,7 @@ import { HelpedNote } from '@/components/HelpedNote';
 import { Icon } from '@/components/Icon';
 import { LibrariesSheet, useLibraries } from '@/components/LibrariesSheet';
 import { LibraryFoot, useAwayLine } from '@/components/LibraryNote';
+import { NewAppNote } from '@/components/NewAppNote';
 import {
   PhoneSearchResults,
   SearchResults,
@@ -511,6 +512,7 @@ export function Library() {
     header = (
       <>
         <HelpedNote />
+        <NewAppNote />
         {again}
         {chips}
         <EmptyLibrary trash={data.trashCount} />
@@ -540,7 +542,12 @@ export function Library() {
     const front = !search.saved && !parts.length && !shelf && (place.kind === 'all' || !two);
     header = (
       <>
-        {choosing ?? <HelpedNote />}
+        {choosing ?? (
+          <>
+            <HelpedNote />
+            <NewAppNote />
+          </>
+        )}
         {again}
         {chips}
         {home.isError && !lists && onPhone ? (

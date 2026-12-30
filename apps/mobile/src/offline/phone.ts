@@ -345,6 +345,10 @@ export function openPhone({
     get unsentBooks() {
       return placeFile.unsentBooks;
     },
+    /** Whether the server has everything they did on this phone. */
+    get allSent() {
+      return !placeFile.unsent && [bookmarks, highlights, study].every((s) => s.unsent === 0);
+    },
     /** Asks where they were last in each book, and keeps the answer. */
     async askPlaces(client: Pick<CarrelClient, 'libraryPlaces'>): Promise<void> {
       const answered = told.asking();

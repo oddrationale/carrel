@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.48.0](https://github.com/oddrationale/carrel/compare/v0.47.1...v0.48.0) (2026-12-30)
+
+
+### New
+
+* **android:** The old app says when there is a new one to install ([#489](https://github.com/oddrationale/carrel/issues/489)) ([8ccf766](https://github.com/oddrationale/carrel/commit/8ccf76647e30fd3e1fd3d472590f771bdcdac774))
+
 ## [0.47.1](https://github.com/oddrationale/carrel/compare/v0.47.0...v0.47.1) (2026-12-28)
 
 

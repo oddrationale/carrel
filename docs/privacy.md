@@ -71,13 +71,15 @@ Everything else stays until you delete it or your account is deleted. AI service
 
 ## Delete your account
 
-**In the app:** Settings → Devices and password → Delete account.
+**In the app:** Settings → Devices and password → Delete account. If you signed in more than an hour ago, sign out and in again first.
 
 **Without the app:** open your server's address in a browser, sign in, and choose the same.
 
 **If you can't sign in:** ask your admin. If you don't know who that is, email [CONTACT EMAIL] and we help you find out how. We can only delete accounts on servers we run.
 
-You are signed out at once. After 30 days, your account, private books, places, highlights, notes, flashcards and chats are deleted. Until then, your admin can bring the account back. Books you shared go to the admin, files you shared on someone else's book go to its owner, and notes you shared stay with their book. To remove those too, stop sharing them first.
+You are signed out everywhere at once. After 30 days, your account is deleted, with your private books, places, highlights, notes, flashcards, shelves, and files you hid on books you shared. Until then, your admin can bring the account back. Chats with Ask Carrel are deleted too, but the AI service may keep copies longer, by its own rules.
+
+What you shared stays: books, files, notes and shelves. Shared books go to the admin. Shared files and notes on someone else's book go to that book's owner. To remove any of these too, stop sharing or delete them first.
 
 **If you are the admin,** delete the server itself, with its database, files and backups.
 

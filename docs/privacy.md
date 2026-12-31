@@ -2,7 +2,7 @@
 
 Last changed: 31 December 2026
 
-Carrel is an app for reading ebooks and listening to audiobooks from a Carrel server. It is made by Carrel's developer ("we").
+Carrel is an app for reading ebooks and listening to audiobooks from a Carrel server. This policy is from the developer of Carrel ("we").
 
 **In short:** your books and reading go to the Carrel server you choose, not to us. We don't show ads, sell data or track what you read.
 
@@ -75,7 +75,7 @@ Everything else stays until you delete it or your account is deleted. AI service
 
 **Without the app:** open your server's address in a browser, sign in, and choose the same.
 
-**If you can't sign in:** ask your admin. If you don't know who that is, email [CONTACT EMAIL] and we help you find out how. We can only delete accounts on servers we run.
+**If you can't sign in:** ask your admin. If you don't know who that is, email oddrationale@gmail.com and we help you find out how. We can only delete accounts on servers we run.
 
 You are signed out everywhere at once. After 30 days, your account is deleted, with your private books, places, highlights, notes, flashcards, shelves, and files you hid on books you shared. Until then, your admin can bring the account back. Chats with Ask Carrel are deleted too, but the AI service may keep copies longer, by its own rules.
 
@@ -99,4 +99,4 @@ Depending on where you live, you can ask to see, correct, move or delete your da
 
 If this policy changes, the new version is on this page, with its date.
 
-Carrel's developer · [CONTACT EMAIL]
+oddrationale@gmail.com

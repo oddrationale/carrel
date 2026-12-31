@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.52.0](https://github.com/oddrationale/carrel/compare/v0.51.0...v0.52.0) (2026-12-31)
+
+
+### New
+
+* The privacy policy and terms are in the app, and shared books can be reported ([#500](https://github.com/oddrationale/carrel/issues/500)) ([db77f4c](https://github.com/oddrationale/carrel/commit/db77f4c8c50e1715037d2e3b5ac7ffcc4eedcc9b))
+
 ## [0.51.0](https://github.com/oddrationale/carrel/compare/v0.50.0...v0.51.0) (2026-12-31)
 
 

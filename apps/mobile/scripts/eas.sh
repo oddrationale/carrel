@@ -12,7 +12,7 @@
 #
 # Run them as `mise run apk:eas`, `aab:eas`, `play:submit` and `mise run update -- "message"`; eas-cli comes from mise.toml.
 # Auth: EXPO_TOKEN if set, else ~/.config/carrel/expo.token (chmod 600), else an `eas login` session.
-# Signing: EAS signs with the remote Android keystore stored for org.carrel.app, which is the same key
+# Signing: EAS signs with the remote Android keystore stored for com.oddrationale.carrel, which is the same key
 # as ~/.config/carrel/carrel-release.keystore, so EAS and local (`mise run apk`) APKs update each other.
 set -euo pipefail
 

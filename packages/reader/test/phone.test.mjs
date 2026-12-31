@@ -71,7 +71,7 @@ function curiousBook(out, script) {
 <script>top.scriptRan = 1; ${script.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</script></head>
 <body><p>A chapter that looks like any other.</p>
 <img alt="" src="${out}/picture.png" onerror="top.scriptRan = 2"/><img alt="" src="file:///etc/hosts"/>
-<iframe src="file:///data/data/org.carrel.app/files/carrel/places.json"></iframe></body></html>`,
+<iframe src="file:///data/data/com.oddrationale.carrel/files/carrel/places.json"></iframe></body></html>`,
   };
   return Buffer.from(
     zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)]))),
@@ -204,7 +204,7 @@ try {
     const outside = await page.evaluate(async (url) => {
       const tried = await Promise.allSettled([
         fetch(`${url}/a`),
-        fetch('file:///data/data/org.carrel.app/files/carrel/places.json'),
+        fetch('file:///data/data/com.oddrationale.carrel/files/carrel/places.json'),
         new Promise((done, fail) => {
           const x = new XMLHttpRequest();
           x.onload = done;

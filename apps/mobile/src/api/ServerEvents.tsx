@@ -91,7 +91,6 @@ export function ServerEvents() {
           invalidate('derived');
           invalidate('places');
           invalidate('me');
-          invalidate('new-app');
           // Pages that say the server can't be reached.
           void qc.refetchQueries({
             queryKey: [key],

@@ -8,6 +8,7 @@
   "display": "standalone",
   "background_color": "#fafaf9",
   "theme_color": "#1d6b57",
+  "related_applications": [{ "platform": "play", "id": "com.oddrationale.carrel" }],
   "icons": [
     { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },

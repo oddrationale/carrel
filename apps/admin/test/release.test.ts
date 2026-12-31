@@ -151,6 +151,12 @@ describe('release notes', () => {
     expect(notes).toContain('`NEW_THING`');
     expect(notes).toContain('needs a new app');
   });
+  it('say what to do when the app has a new name', () => {
+    const none = { migrations: [], app: true, settings: [] };
+    const notes = readableNotes(body, facts, none, 'other', true);
+    expect(notes).toContain('Delete the old app last.');
+    expect(notes).not.toContain('over the one you have');
+  });
 });
 
 describe('comparing the backups', () => {

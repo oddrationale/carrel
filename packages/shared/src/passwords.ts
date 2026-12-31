@@ -18,6 +18,13 @@ export function passwordsLine(
     : { text: 'To turn off passwords, first sign in with a code by email.' };
 }
 
+/** The question before someone deletes their own account. */
+export const DELETE_ACCOUNT = {
+  title: 'Permanently delete your account?',
+  text: 'Your books, notes and flashcards are deleted too. What you shared stays.',
+  button: 'Delete account',
+};
+
 /** The question before passwords are turned off. It names everyone who couldn't sign in any more. */
 export function passwordsOffWords(people: PersonOnServer[]) {
   const without = people.filter((p) => !p.removedAt && !p.emailConfirmed);

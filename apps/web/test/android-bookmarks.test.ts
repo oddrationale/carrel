@@ -354,6 +354,19 @@ it('goes when they sign out, also when another request hears that the token is g
   expect([gone, disk.list('own')]).toEqual([true, []]);
 });
 
+it('stays when their account can’t be deleted, and so does the sign-in', async () => {
+  save('a');
+  let token: string | null = 'token';
+  const left = leave({
+    letGo: () => void (token = null),
+    revoke: () => Promise.reject(new Error('Sign in again')),
+    clear: async () => phone.signOut(),
+    goBack: () => void (token = 'token'),
+  });
+  await expect(left).rejects.toThrow('Sign in again');
+  expect([token, phone.closed, phone.bookmarks.unsent]).toEqual(['token', false, 1]);
+});
+
 it('an answer for someone who has left changes nothing', async () => {
   save('a');
   connect();

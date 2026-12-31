@@ -56,6 +56,7 @@ import {
   listDevices,
   makeDeviceCode,
   needPasswords,
+  needRecentSignIn,
   passwordsWork,
   redeemCode,
   signOutDevice,
@@ -66,7 +67,7 @@ import { anyoneByEmail } from '../services/email-codes.js';
 import { emailRoutes } from './email-routes.js';
 import { peopleRoutes } from './people-routes.js';
 import type { Credential } from '../services/open-streams.js';
-import { isHere, type Person } from '../services/people.js';
+import { deleteOwnAccount, isHere, type Person } from '../services/people.js';
 import { addSource, requestScan } from '../services/sources.js';
 import { log } from '../lib/log.js';
 import { existsSync } from 'node:fs';
@@ -590,6 +591,33 @@ export function authRoutes(app: AppCtx, inUse: RecentAddresses) {
       return c.json({ user: c.get('user'), ...(helpedAt ? { helpedAt } : {}) }, 200);
     },
   );
+
+  thin(r, IN_APP, 'delete /me', {
+    operationId: 'deleteOwnAccount',
+    summary: 'Delete the person’s own account',
+    'x-carrel': {
+      effect: 'delete',
+      idempotent: true,
+      peopleOnly: 'Ends the person’s access to the server.',
+    },
+    tags: ['auth'],
+    description:
+      'Delete your own account, which needs a sign-in from the last hour. You are signed out everywhere at once, ' +
+      'with your agents and links. After 30 days everything but what you shared is deleted for good; until then ' +
+      'the admin can restore it. The admin’s own account can’t be deleted.',
+    responses: {
+      200: json(OkResponse),
+      401: errors[401],
+      403: json(ApiErrorBody, 'Sign in again first'),
+      409: errors[400],
+    },
+    run: async (ctx, _, c) => {
+      await needRecentSignIn(ctx, c.get('sessionId'));
+      await deleteOwnAccount(ctx);
+      deleteCookie(c, COOKIE_NAME, { path: '/' });
+      return { ok: true as const };
+    },
+  });
 
   return r;
 }

@@ -72,6 +72,8 @@ interface SessionContextValue {
   signInWithEmailCode: (baseUrl: string, request: string, code: string) => Promise<User>;
   /** Also takes their books and places from this phone. Returns whether all of that has gone. */
   signOut: () => Promise<boolean>;
+  /** Deletes the account on the server, and then does what signing out does. When it fails, nothing has changed. */
+  deleteAccount: () => Promise<void>;
   /** Gives up the sign-in on this phone, but not what is on it: to sign in at another address. */
   endSession: () => Promise<void>;
   /**
@@ -328,21 +330,30 @@ export function SessionProvider({
       .catch(() => undefined);
   }, [session]);
 
-  const signOut = useCallback(() => {
-    const phone = session?.phone;
-    return leave({
-      letGo: () => void (tokenRef.current = null),
-      revoke,
-      clear: async () => {
-        // (Someone else can have signed in while that took its time.)
-        if (!phone || !isOpen(phone)) return true;
-        const gone = phone.signOut();
-        await unsureAnswer.set(null);
-        await clearLocal(phone);
-        return gone;
-      },
-    });
-  }, [session, revoke, clearLocal]);
+  const leaveBy = useCallback(
+    (revoke: () => Promise<unknown>) => {
+      const phone = session?.phone;
+      const token = tokenRef.current;
+      return leave({
+        letGo: () => void (tokenRef.current = null),
+        revoke,
+        clear: async () => {
+          // (Someone else can have signed in while that took its time.)
+          if (!phone || !isOpen(phone)) return true;
+          const gone = phone.signOut();
+          await unsureAnswer.set(null);
+          await clearLocal(phone);
+          return gone;
+        },
+        goBack: () => void (tokenRef.current = token),
+      });
+    },
+    [session, clearLocal],
+  );
+  const signOut = useCallback(() => leaveBy(revoke), [leaveBy, revoke]);
+  const deleteAccount = useCallback(async () => {
+    await leaveBy(() => client.deleteAccount());
+  }, [leaveBy, client]);
 
   const endSession = useCallback(async () => {
     await revoke();
@@ -388,6 +399,7 @@ export function SessionProvider({
       signInWithCode,
       signInWithEmailCode,
       signOut,
+      deleteAccount,
       endSession,
       moveServer,
     }),
@@ -402,6 +414,7 @@ export function SessionProvider({
       signInWithCode,
       signInWithEmailCode,
       signOut,
+      deleteAccount,
       endSession,
       moveServer,
     ],

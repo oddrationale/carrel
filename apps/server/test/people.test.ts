@@ -5,7 +5,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createApp } from '../src/api/app.js';
-import { hashPassword } from '../src/lib/auth.js';
+import { hashPassword, hashToken } from '../src/lib/auth.js';
 import { runLibraryJob } from '../src/services/library-jobs.js';
 import { bringBack, removePerson } from '../src/services/people.js';
 import { makeRecoveryCode } from '../src/services/sign-in.js';
@@ -358,6 +358,57 @@ describe('someone who is removed', () => {
   it('gets no sign-in link until they are back', async () => {
     await remove(other);
     expect((await asOwner('POST', `people/${other.id}/sign-in-link`)).status).toBe(404);
+  });
+});
+
+// ---------------------------------------------------------------------------- deleting one's own account
+
+describe('deleting one’s own account', () => {
+  const leave = (bearer: string) => call('DELETE', 'me', undefined, bearer);
+
+  it('is the same as being removed: signed out everywhere, all kept, and the admin can restore it', async () => {
+    const elsewhere = await withAccess(c, other.id);
+    const before = await kept();
+    expect((await leave(other.session)).status).toBe(200);
+    for (const p of [other, elsewhere])
+      for (const bearer of [p.session, p.readToken, p.writeToken])
+        expect((await call('GET', 'books', undefined, bearer)).status).toBe(401);
+    expect((await login(other.email)).status).toBe(401);
+    // Nothing of anyone's has changed, and the others are still signed in.
+    expect(await kept()).toEqual(before);
+    for (const p of [owner, third])
+      expect((await call('GET', 'me', undefined, p.session)).status).toBe(200);
+
+    expect(await listed(other)).toHaveProperty('keptUntil');
+    expect((await back(other)).status).toBe(200);
+    expect((await login(other.email)).status).toBe(200);
+    expect(await listed(other)).not.toHaveProperty('removedAt');
+  });
+
+  it('is not for the admin, agents, or a device that was signed in long ago', async () => {
+    // An OAuth connection, and Ask Carrel, turned on.
+    await ctx.sql`insert into oauth_tokens (token_hash, connection_id, kind, expires_at)
+      values (${hashToken('crl_oauth')}, ${await tokenOf(other)}, 'access', now() + interval '1 hour')`;
+    const at = 'https://example.test';
+    server({
+      agent: { members: true, url: at, api: at, secret: 'fake', key: 'fake', workspace: 'fake' },
+    });
+    await ctx.sql`update users set ask_carrel_allowed = true where id = ${other.id}`;
+    const own = await createAccessToken(
+      { ...other.ctx, config: c.config },
+      { name: 'Ask Carrel', scope: 'write' },
+      { ownAgent: true },
+    );
+    const before = await kept();
+    expect(await leave(owner.session)).toMatchObject({ status: 409, code: 'runs_server' });
+    for (const token of [other.readToken, other.writeToken, own.token, owner.writeToken])
+      expect((await leave(token)).status).toBe(403);
+    expect((await leave('crl_oauth')).status).toBe(401);
+    await ctx.sql`update sessions set created_at = now() - interval '61 minutes'`;
+    expect(await leave(other.session)).toMatchObject({ status: 403, code: 'sign_in_again' });
+    expect(await kept()).toEqual(before);
+    for (const p of [owner, other])
+      expect((await call('GET', 'me', undefined, p.session)).status).toBe(200);
   });
 });
 

@@ -1,12 +1,18 @@
 import type { Device, SignInSettings } from '@carrel/client';
-import { ApiError, passwordsLine, passwordsOffWords } from '@carrel/client';
+import { ApiError, DELETE_ACCOUNT, passwordsLine, passwordsOffWords } from '@carrel/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, ScrollView, View, type TextInput } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useDevices, usePeople, useQueryKey, useSignInSettings } from '@/api/queries';
+import {
+  useDevices,
+  usePeople,
+  useQueryKey,
+  useRunsServer,
+  useSignInSettings,
+} from '@/api/queries';
 import { Button } from '@/components/Button';
 import { Code } from '@/components/Code';
 import { GroupLabel, ListRow } from '@/components/ListRow';
@@ -20,11 +26,15 @@ import { displayHost } from '@/lib/url';
 import { useSession } from '@/session/SessionProvider';
 import { useSnackbar } from '@/ui/Snackbar';
 
+/** The server's API level that lets people delete their own account. */
+const DELETE_ACCOUNT_SINCE = 46;
+
 /** Settings → Devices and password: where you're signed in, signing out there, one's email, and passwords. */
 export default function DevicesScreen() {
   const insets = useSafeAreaInsets();
-  const { client, session } = useSession();
+  const { client, session, deleteAccount } = useSession();
   const snack = useSnackbar();
+  const runsServer = useRunsServer();
   const people = usePeople();
   const qc = useQueryClient();
   const key = useQueryKey();
@@ -78,6 +88,16 @@ export default function DevicesScreen() {
       await client.turnPasswords(true);
       return 'Passwords turned on.';
     });
+
+  const askToDelete = () =>
+    Alert.alert(DELETE_ACCOUNT.title, DELETE_ACCOUNT.text, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: DELETE_ACCOUNT.button,
+        style: 'destructive',
+        onPress: () => void deleteAccount().catch((e: unknown) => snack.show(messageOf(e))),
+      },
+    ]);
 
   return (
     <View className="flex-1 bg-bg">
@@ -137,6 +157,10 @@ export default function DevicesScreen() {
                   />
                 ) : null}
               </Note>
+            ) : null}
+
+            {!runsServer && (client.serverLevel() ?? 0) >= DELETE_ACCOUNT_SINCE ? (
+              <ListRow title={DELETE_ACCOUNT.button} tone="danger" onPress={askToDelete} />
             ) : null}
           </>
         )}

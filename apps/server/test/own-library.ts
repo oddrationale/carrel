@@ -35,7 +35,10 @@ export const usesTheirOwn = (name: 'owner' | 'third') =>
     it.each(['one half', 'the other half'])(
       'can do everything with it, and nobody else sees, hears or loses anything but what is shared: %s',
       async (half) => {
-        const these = routes.filter((_, i) => (i % 2 === 0) === (half === 'one half'));
+        // (The admin hears of a deleted account. people.test.ts has that.)
+        const these = routes
+          .filter((r) => r.key !== 'DELETE /me')
+          .filter((_, i) => (i % 2 === 0) === (half === 'one half'));
         const heard = await hearing(name, async (during) => {
           for (const r of these) {
             const { p, l, marks } = world(name);

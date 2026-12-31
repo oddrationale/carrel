@@ -42,7 +42,7 @@ import { addressChangedMail, confirmMail, signInMail } from '../services/mail-te
 import {
   codeLink,
   passwordsOn,
-  signedInLately,
+  needRecentSignIn,
   turnPasswordsOff,
   type NewDevice,
 } from '../services/sign-in.js';
@@ -215,15 +215,8 @@ export function emailRoutes(
       const { userId, role } = ctx.viewer;
       const { email, request } = c.req.valid('json');
       mailer();
-      if (
-        email !== c.get('user').email.toLowerCase() &&
-        !(await signedInLately(ctx, c.get('sessionId')))
-      )
-        throw new HttpError(
-          403,
-          'sign_in_again',
-          'Sign out, then sign back in to change your email.',
-        );
+      if (email !== c.get('user').email.toLowerCase())
+        await needRecentSignIn(ctx, c.get('sessionId'));
       if (!asksInApp.hit(userId))
         throw tooMany('Too many emails. Use the latest code or wait 1 hour.');
       const made = await makeEmailCode(app, { kind: 'address', email, userId, request });

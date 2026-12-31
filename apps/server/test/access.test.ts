@@ -116,6 +116,7 @@ describe('every route', () => {
   });
 
   it('gives someone else nothing of the owner’s, and lets them change nothing', async () => {
+    await ctx.sql`update sessions set created_at = now() - interval '2 hours'`;
     const before = await everything();
     for (const r of routes) {
       const s = sampleOf(r);

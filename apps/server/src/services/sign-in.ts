@@ -134,14 +134,14 @@ async function disconnectAgents(tx: postgres.TransactionSql, userId: string) {
 }
 
 /**
- * Did whoever uses this device show who they are in the last hour? For what a borrowed device shouldn't be enough for:
- * signing in from another device of theirs shows no more than that one did.
+ * Refuse unless whoever uses this device showed who they are in the last hour. For what a borrowed device shouldn't be
+ * enough for: signing in from another device of theirs shows no more than that one did.
  */
-export async function signedInLately(ctx: PersonCtx, current: string): Promise<boolean> {
+export async function needRecentSignIn(ctx: PersonCtx, current: string): Promise<void> {
   const [s] = await ctx.sql`
     select 1 from sessions
     where id = ${current}::uuid and user_id = ${ctx.viewer.userId}::uuid and coalesce(proven_at, created_at) > now() - interval '1 hour'`;
-  return !!s;
+  if (!s) throw new HttpError(403, 'sign_in_again', 'Sign out, then sign back in to do this.');
 }
 
 /** Drop what has expired. */

@@ -50,6 +50,7 @@ beforeEach(resetWithThree);
 describe.each(NAMES)('%s, asking for what the others have', (name) => {
   it('gets nothing of it from any route, and changes nothing', async () => {
     const { p, others, marks } = world(name);
+    await ctx.sql`update sessions set created_at = now() - interval '2 hours'`;
     const before = await everything(p.id);
     for (const { p: whose, l } of others)
       for (const r of routes.filter((r) => !(name === 'owner' && forTheServer(r.needs)))) {

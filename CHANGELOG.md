@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.0](https://github.com/oddrationale/carrel/compare/v0.49.0...v0.50.0) (2026-12-31)
+
+
+### New
+
+* **android:** Volume buttons can turn pages ([#497](https://github.com/oddrationale/carrel/issues/497)) ([fd2a583](https://github.com/oddrationale/carrel/commit/fd2a5834c81d3deb47ac36d5ef0f0e897ebc6641))
+
 ## [0.49.0](https://github.com/oddrationale/carrel/compare/v0.48.0...v0.49.0) (2026-12-31)
 
 

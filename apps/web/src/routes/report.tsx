@@ -43,6 +43,15 @@ export function ReportProblemPage() {
   const status = useQuery({ queryKey: qk.status, queryFn: api.status });
   const about = useLocation({ select: (l) => l.state.reportAbout });
   const [text, setText] = useState(about ? `${about}\n` : '');
+  // (Ask Carrel beside this page can change what the report is about. What was typed stays.)
+  const [was, setWas] = useState(about);
+  if (about !== was) {
+    setWas(about);
+    if (about) {
+      const typed = was && text.startsWith(`${was}\n`) ? text.slice(was.length + 1) : text;
+      setText(`${about}\n${typed}`.slice(0, MAX_REPORT_TEXT));
+    }
+  }
   const router = useRouter();
   const [picture, setPicture] = useState<Blob | null>(null);
   const [wrong, setWrong] = useState<string | null>(null);

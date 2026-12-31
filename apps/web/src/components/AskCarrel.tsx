@@ -180,7 +180,12 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
   const navigate = useNavigate();
   const ends = answerEnds(messages, isAnswering || !!question);
   const report = () =>
-    void navigate({ to: '/settings/report', state: { reportAbout: REPORT_WORDS.aboutAnswer } });
+    void navigate({
+      to: '/settings/report',
+      state: { reportAbout: REPORT_WORDS.aboutAnswer },
+      // (From the report page itself, Back still leaves it.)
+      replace: location.pathname === '/settings/report',
+    });
   const reply = (q: ChatQuestion, action: 'accept' | 'decline') => {
     atEnd.current = true;
     chat.reply(q, action);

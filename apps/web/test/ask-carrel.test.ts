@@ -174,6 +174,23 @@ test('an answer can be reported, without the chat’s words', async ({ onTestFin
     .toBe('Ask Carrel answer\n');
 });
 
+test('on the report page, an answer beside it is added to what was typed', async ({
+  onTestFinished,
+}) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  // (The panel is open there too, though nothing on that page opens it.)
+  await page.goto(`${url}/settings/report`);
+  await page.getByLabel('What went wrong?').fill('Too long.');
+  await ask(page);
+  fake.write('At sea.');
+  fake.end();
+  await messages(page).getByRole('button', { name: 'Report a problem' }).click();
+  await expect
+    .poll(() => page.getByLabel('What went wrong?').inputValue())
+    .toBe('Ask Carrel answer\nToo long.');
+});
+
 test('Stop keeps the words, also for the agent', async ({ onTestFinished }) => {
   const page = await open('/', onTestFinished);
   await button(page).click();

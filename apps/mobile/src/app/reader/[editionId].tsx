@@ -3,6 +3,7 @@ import {
   isFromReader,
   placeOfHighlight,
   readerLink,
+  volumeButtonsTurn,
   type HighlightDraft,
   type Locator,
   type Moment,
@@ -51,11 +52,13 @@ import {
 } from '@/components/PdfSheets';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
 import { Snippet } from '@/components/Snippet';
+import { SwitchRow } from '@/components/Switch';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { useReadingAwake } from '@/lib/awake';
 import { percent } from '@/lib/format';
 import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
+import { useVolumeButtons } from '@/lib/volume-buttons';
 import type { FoundPlace } from '@/offline/highlights';
 import {
   answerReader,
@@ -111,6 +114,7 @@ function useReaderPrefs() {
   const [flow, setFlowState] = useState<ReaderFlow>('scrolled');
   const [pdfFit, setPdfFitState] = useState<PdfFit | null>(null);
   const [darkenPictures, setDarkenState] = useState(false);
+  const [volumeButtons, setVolumeState] = useState(false);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     void Promise.all([
@@ -119,13 +123,15 @@ function useReaderPrefs() {
       storage.get(KEYS.readerFlow),
       storage.get(KEYS.readerPdfFit),
       storage.get(KEYS.readerPdfPictures),
+      storage.get(KEYS.readerVolumeButtons),
     ])
-      .then(([t, s, f, fit, pictures]) => {
+      .then(([t, s, f, fit, pictures, volume]) => {
         if (t === 'light' || t === 'sepia' || t === 'dark') setThemeState(t);
         if (s && SIZES.includes(Number(s))) setSizeState(Number(s));
         if (f === 'paginated') setFlowState(f);
         if (fit === 'page' || fit === 'width') setPdfFitState(fit);
         if (pictures === 'invert') setDarkenState(true);
+        if (volume === 'on') setVolumeState(true);
       })
       .finally(() => setLoaded(true));
   }, []);
@@ -136,6 +142,7 @@ function useReaderPrefs() {
     flow,
     pdfFit,
     darkenPictures,
+    volumeButtons,
     setTheme: (t: ReaderTheme) => {
       setThemeState(t);
       storage.set(KEYS.readerTheme, t).catch(() => {});
@@ -155,6 +162,10 @@ function useReaderPrefs() {
     setDarkenPictures: (on: boolean) => {
       setDarkenState(on);
       storage.set(KEYS.readerPdfPictures, on ? 'invert' : 'keep').catch(() => {});
+    },
+    setVolumeButtons: (on: boolean) => {
+      setVolumeState(on);
+      storage.set(KEYS.readerVolumeButtons, on ? 'on' : 'off').catch(() => {});
     },
   };
 }
@@ -203,6 +214,8 @@ export default function ReaderScreen() {
   const [ready, setReady] = useState(false);
   /** The book has pages of its own (a picture book, a comic): settings for text don't apply. */
   const [fixed, setFixed] = useState(false);
+  /** The page takes steps: an older server's doesn't, and there the volume buttons stay as they are. */
+  const [steps, setSteps] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** What can be done about the error. */
   const [remedy, setRemedy] = useState<null | 'download' | 'again'>(null);
@@ -394,6 +407,18 @@ export default function ReaderScreen() {
     if (ra.error) snack.show(ra.error);
   }, [ra.error, snack]);
   const showChrome = chrome || ra.on || !!openingError;
+  useVolumeButtons(
+    volumeButtonsTurn({
+      on: prefs.volumeButtons,
+      book: ready && steps && !openingError,
+      sheet: sheet !== null,
+      audio: playerState.playing || playerState.waiting || readAlongBusy,
+    }),
+    (dir) => {
+      touched();
+      send({ type: 'step', dir });
+    },
+  );
   const paged = fixed || pdf || prefs.flow === 'paginated';
   // Pages mustn't be laid out again each time the bars come and go, so there the bars lie over the page.
   const overlay = paged && !ra.on && !openingError;
@@ -549,6 +574,7 @@ export default function ReaderScreen() {
       case 'ready':
         setReady(true);
         setFixed(msg.layout === 'fixed');
+        setSteps(msg.step === true);
         break;
       case 'bookmarks':
         setHere(msg.here as string[]);
@@ -986,6 +1012,7 @@ export default function ReaderScreen() {
         visible={sheet === 'text'}
         onClose={() => setSheet(null)}
         title={fixed || pdf ? 'Page' : 'Text'}
+        scroll
       >
         <View className="gap-5 px-6">
           {pdf ? (
@@ -1094,6 +1121,11 @@ export default function ReaderScreen() {
               })}
             </View>
           </View>
+          <SwitchRow
+            label="Volume buttons turn pages"
+            on={prefs.volumeButtons}
+            onChange={prefs.setVolumeButtons}
+          />
           {pdf && prefs.theme === 'dark' ? (
             <DarkenPictures
               on={prefs.darkenPictures}

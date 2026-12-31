@@ -29,7 +29,7 @@ export const MESSAGES_VERSION = 1;
 
 type OutMessage =
   | PdfOutMessage
-  | { type: 'ready'; title: string; sectionCount: number; layout: ReaderLayout }
+  | { type: 'ready'; title: string; sectionCount: number; layout: ReaderLayout; step: true }
   | { type: 'relocate'; [k: string]: unknown }
   | { type: 'toc'; items: unknown[] }
   | { type: 'searchResults'; query: string; hits: SearchHit[]; total: number; done: boolean }
@@ -69,6 +69,7 @@ type Command = { v?: number } & (
   | { type: 'highlightPhrase'; text: string }
   | { type: 'nextSection' }
   | { type: 'prevSection' }
+  | { type: 'step'; dir: 1 | -1 }
   | { type: 'setSpans'; spans: ReadAlongSpan[]; granularity?: ReadAlongGranularity }
   | { type: 'highlight'; spanIndex?: number | null; index?: number | null }
   | { type: 'spokenAt'; ms: number }
@@ -100,6 +101,7 @@ const COMMANDS = new Set([
   'highlightPhrase',
   'nextSection',
   'prevSection',
+  'step',
   'setSpans',
   'highlight',
   'spokenAt',
@@ -220,7 +222,7 @@ if (srcParam && !src) {
     flow,
     onReady: (info) => {
       showStatus('');
-      post({ type: 'ready', ...info });
+      post({ type: 'ready', ...info, step: true });
     },
     onToc: (items) => post({ type: 'toc', items }),
     onRelocate: (e) => {
@@ -336,6 +338,9 @@ if (srcParam && !src) {
         break;
       case 'prevSection':
         reader.prevSection().catch(fail);
+        break;
+      case 'step':
+        if (cmd.dir === 1 || cmd.dir === -1) reader.step(cmd.dir).catch(fail);
         break;
       case 'setSpans':
         reader.readAlong.setSpans(

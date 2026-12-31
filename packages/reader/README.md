@@ -125,6 +125,7 @@ reader.setFlow('paginated')                           // keeps the place
 reader.clearSelection()
 await reader.nextSection(); await reader.prevSection()
 await reader.scroll(1, 'page')                        // or 'line'; keyboard: wire PageDown/Space/arrows to this
+await reader.step(1)                                  // the same for a button: every press counts
 await reader.turn('right')                            // paginated: to the page on that side; for left and right arrow keys
 reader.location; reader.toc
 reader.destroy()
@@ -286,7 +287,7 @@ also go out as `window.parent.postMessage(msg, '*')`.
 
 | `type` | fields |
 |---|---|
-| `ready` | `title`, `sectionCount`, `layout` (`reflowable`, or `fixed`: hide the settings for text; absent from an older server) |
+| `ready` | `title`, `sectionCount`, `layout` (`reflowable`, or `fixed`: hide the settings for text; absent from an older server), `step: true` (the page takes `step`) |
 | `toc` | `items: { label, href, level }[]` |
 | `relocate` | `locator: { editionId?, cfi, href, fraction }`, `fraction`, `chapterLabel`, `chapterTitle`, `minutesLeftInChapter` (`null` when unknown, as in a fixed layout), `sectionIndex`, `sectionCount`, `moved` (see below; absent from an older server) |
 | `searchResults` | `query`, `hits: { cfi, excerpt, pre, match, post, chapterLabel, href }[]` (first 300), `total`, `done: true` |
@@ -336,6 +337,7 @@ or an iframe.
 | `findHighlights` | `passages: { id, text, before, after, fraction }[]` (see Highlights); replies with `highlightsFound` |
 | `flush` | (before leaving: a scroll that wasn't told yet comes as a `relocate`) |
 | `nextSection` / `prevSection` | |
+| `step` | `dir: 1 \| -1` (a screen or a page on or back; one asked for while the page moves follows it) |
 | `setSpans` | `spans: { href, para, start?, end?, startMs, endMs }[]`, `granularity: 'phrase' \| 'paragraph'` (read-along on; see Read-along above) |
 | `highlight` | `spanIndex` (number, or `null` for no highlight) |
 | `spokenAt` | `ms` (where the audio is, a few times a second while it plays) |

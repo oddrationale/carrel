@@ -4,7 +4,7 @@ import { FlatList, Pressable, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { Button } from './Button';
-import { SwitchVisual } from './Switch';
+import { SwitchRow } from './Switch';
 import { Text } from './Text';
 import { TextField } from './TextField';
 
@@ -158,17 +158,5 @@ export function PdfSizeControls({
 }
 
 export function DarkenPictures({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <Pressable
-      accessibilityRole="switch"
-      accessibilityState={{ checked: on }}
-      onPress={() => onChange(!on)}
-      className="min-h-14 flex-row items-center gap-4"
-    >
-      <Text variant="body-strong" className="flex-1">
-        Invert images
-      </Text>
-      <SwitchVisual on={on} />
-    </Pressable>
-  );
+  return <SwitchRow label="Invert images" on={on} onChange={onChange} />;
 }

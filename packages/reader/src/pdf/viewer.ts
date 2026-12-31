@@ -76,6 +76,8 @@ export class PdfViewer {
   #movedAt = -Infinity;
   /** When a key last made it scroll. */
   #pushedAt = -Infinity;
+  /** Where the last step by a screen is scrolling to, while it may still be on the way. */
+  #heading: { top: number; until: number } | null = null;
   #restUntil = 0;
   /** The last turn of the wheel, and whether it goes on by itself from before `halt` (a touchpad's does). */
   #wheel = { at: -Infinity, by: 0, coasting: false };
@@ -198,11 +200,13 @@ export class PdfViewer {
   #input(): void {
     this.#restUntil = 0;
     this.#wheel.coasting = false;
+    this.#heading = null;
     this.opts.onInput();
   }
 
   /** Stops a scroll that is still going on by itself. The browser may still tell the last of it afterwards. */
   halt(): void {
+    this.#heading = null;
     this.settle();
     const now = performance.now();
     if (now - Math.max(this.#movedAt, this.#pushedAt) < 300) this.#restUntil = now + 300;
@@ -261,6 +265,7 @@ export class PdfViewer {
   }
 
   goTo(place: PdfPlace): void {
+    this.#heading = null;
     this.#place = place;
     this.#putBack();
     this.#read(place);
@@ -302,6 +307,8 @@ export class PdfViewer {
 
   /** Puts the pages where they belong, and (unless told not to) the place back to the top of the screen. */
   #arrange(keepPlace = true): void {
+    // (Not when `#learnInView` moves things a little during a scroll: that passes false.)
+    if (keepPlace) this.#heading = null;
     const { layout } = this;
     layout.arrange();
     this.#inner.style.width = `${layout.width}px`;
@@ -344,6 +351,7 @@ export class PdfViewer {
 
   /** Zooms so that this point of the pages is at `x` and `y` in the view. */
   #zoomAt(zoom: number, point: { left: number; top: number }, x: number, y: number): void {
+    this.#heading = null;
     const { layout, el } = this;
     const page = layout.pageAt(point.top);
     const old = layout.box(page);
@@ -368,10 +376,17 @@ export class PdfViewer {
   scroll(direction: 1 | -1, unit: 'page' | 'line'): void {
     const { layout } = this;
     if (unit === 'page' && layout.fit === 'page' && layout.zoom <= 1) return this.step(direction);
+    const now = performance.now();
+    const { scrollTop, scrollHeight, clientHeight } = this.el;
+    // A second step before the first has arrived goes on from where that one was going.
+    const heading = this.#heading && now < this.#heading.until ? this.#heading.top : scrollTop;
     this.#input();
-    this.#pushedAt = performance.now();
-    this.el.scrollBy({
-      top: direction * (unit === 'page' ? this.el.clientHeight * 0.9 : 84),
+    this.#pushedAt = now;
+    const top = heading + direction * (unit === 'page' ? clientHeight * 0.9 : 84);
+    const within = Math.max(0, Math.min(scrollHeight - clientHeight, top));
+    if (unit === 'page') this.#heading = { top: within, until: now + 600 };
+    this.el.scrollTo({
+      top: within,
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
   }

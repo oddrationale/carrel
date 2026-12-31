@@ -32,6 +32,7 @@ export const KEYS = {
   readerFlow: 'carrel.readerFlow',
   readerPdfFit: 'carrel.readerPdfFit',
   readerPdfPictures: 'carrel.readerPdfPictures',
+  readerVolumeButtons: 'carrel.readerVolumeButtons',
   booksView: 'carrel.booksView',
   booksSort: 'carrel.booksSort',
   playbackRate: 'carrel.playbackRate',

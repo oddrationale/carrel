@@ -509,6 +509,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
   const jump = host.goTo.bind(host);
   host.goTo = (target) => {
     nextTurn = 0; // it was meant for the page they are leaving
+    steps = 0;
     return jump(target);
   };
   /** Right-to-left books turn the other way. */
@@ -609,6 +610,35 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     const distance =
       unit === 'page' ? Math.max(lh, Math.floor((r.size - lh * 2) / lh) * lh) : lh * 3;
     return dir > 0 ? r.next(distance) : r.prev(distance);
+  };
+
+  /** Steps that were asked for and aren't made yet. Forward counts up. */
+  let steps = 0;
+  let stepping = false;
+  /** A screen on or back, for a button. Every press counts, also one made while the page still moves. */
+  const step = async (dir: 1 | -1): Promise<void> => {
+    steps += dir;
+    if (stepping) return;
+    stepping = true;
+    try {
+      while (steps && !destroyed) {
+        // (The paginator ignores what is asked of it while it moves.)
+        let last;
+        do {
+          last = moving;
+          await last?.catch(() => {});
+        } while (moving !== last);
+        const next = Math.sign(steps) as 1 | -1 | 0;
+        if (!next) break;
+        steps -= next;
+        await scrollBy(next, 'page');
+      }
+    } catch (err) {
+      steps = 0;
+      console.warn('[reader] could not move', err);
+    } finally {
+      stepping = false;
+    }
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -1085,6 +1115,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     if (!book) return;
     // (First, because a turn still reports where it ends.)
     nextTurn = 0;
+    steps = 0;
     await moving;
     clearPlace();
     userMoved();
@@ -1246,6 +1277,7 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     scroll(dir, unit = 'page') {
       return scrollBy(dir, unit);
     },
+    step,
     turn(side) {
       return turnPage(towards(side));
     },

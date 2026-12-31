@@ -19,6 +19,7 @@ import {
   type BookDetail,
   type DerivedItem,
   type Edition,
+  REPORT_WORDS,
   type SeenBy,
   type SharedDerivedItem,
 } from '@carrel/client';
@@ -42,6 +43,7 @@ import {
   useCoverSource,
   useDecks,
   useInvalidateLibrary,
+  useTakesReports,
 } from '@/api/queries';
 import { AddFileSheet } from '@/components/AddFileSheet';
 import { AskButton } from '@/components/AskButton';
@@ -246,6 +248,7 @@ export default function BookScreen() {
   const [files, setFiles] = useState<FilesAt | null>(null);
   const [ask, setAsk] = useState<AskSharing | null>(null);
   const away = useAway();
+  const takesReports = useTakesReports();
   const whoSees = useWhoSees();
   // (Not over something else that they have opened since.)
   const lastShared = useRef(snack.show);
@@ -702,6 +705,20 @@ export default function BookScreen() {
           label="Add file…"
           onPress={() => setSheet('add')}
         />
+        {book.sharedBy && takesReports ? (
+          <SheetAction
+            disabled={away}
+            icon="flag"
+            label={REPORT_WORDS.title}
+            onPress={() => {
+              setSheet(null);
+              router.push({
+                pathname: '/report',
+                params: { about: REPORT_WORDS.aboutBook(book.title) },
+              });
+            }}
+          />
+        ) : null}
         {mine ? (
           <>
             <SheetAction

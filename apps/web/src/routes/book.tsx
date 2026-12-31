@@ -9,6 +9,7 @@ import {
   Ellipsis,
   EyeOff,
   FileText,
+  Flag,
   FolderInput,
   Headphones,
   Layers,
@@ -36,6 +37,7 @@ import {
   ONLY_YOU,
   openable,
   readEdition,
+  REPORT_WORDS,
   SHARED_IN_TRASH,
   sharedLine,
   shelvesFor,
@@ -154,6 +156,7 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
     audiobook ?? own.find((e) => e.kind === 'audiobook'),
   ].filter((e) => !!e);
   const mine = canChangeBook(book);
+  const navigate = useNavigate();
   const home = useQuery(libraryHomeOptions);
   const sure = useHowSure()(book.id, [book]);
   /** Who sees the book: someone else's is theirs to change, and one's own is as sure as the last answer. */
@@ -185,6 +188,21 @@ function BookView({ book, onBack }: { book: BookDetail; onBack: () => void }) {
                 <button role="menuitem" type="button" onClick={() => (close(), setDialog('add'))}>
                   <Plus size={20} strokeWidth={1.75} /> Add file…
                 </button>
+                {book.sharedBy && (
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onClick={() => {
+                      close();
+                      void navigate({
+                        to: '/settings/report',
+                        state: { reportAbout: REPORT_WORDS.aboutBook(book.title) },
+                      });
+                    }}
+                  >
+                    <Flag size={20} strokeWidth={1.75} /> {REPORT_WORDS.title}
+                  </button>
+                )}
                 {mine && (
                   <>
                     <button

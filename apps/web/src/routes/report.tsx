@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ImagePlus } from 'lucide-react';
 import {
@@ -31,10 +31,19 @@ async function redrawn(file: File): Promise<Blob> {
   );
 }
 
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    /** Which book or what a report is about, when it was opened from there. Never in the address. */
+    reportAbout?: string;
+  }
+}
+
 /** "Report a problem": what went wrong, a screenshot if they like, and everything else that goes along. */
 export function ReportProblemPage() {
   const status = useQuery({ queryKey: qk.status, queryFn: api.status });
-  const [text, setText] = useState('');
+  const about = useLocation({ select: (l) => l.state.reportAbout });
+  const [text, setText] = useState(about ? `${about}\n` : '');
+  const router = useRouter();
   const [picture, setPicture] = useState<Blob | null>(null);
   const [wrong, setWrong] = useState<string | null>(null);
   const [page] = useState(lastPage);
@@ -60,7 +69,8 @@ export function ReportProblemPage() {
     },
     onSuccess: async () => {
       say(WORDS.sent);
-      await navigate({ to: '/settings' });
+      if (about) router.history.back();
+      else await navigate({ to: '/settings' });
     },
     onError: (e) => setWrong(errorMessage(e)),
   });
@@ -77,9 +87,20 @@ export function ReportProblemPage() {
   return (
     <div className="mx-auto flex w-full max-w-[640px] flex-col gap-2">
       <div className="-mx-2 -mt-2 flex items-center lg:-mt-4">
-        <Link to="/settings" className="iconbtn" aria-label="Back to Settings">
-          <ChevronLeft size={24} />
-        </Link>
+        {about ? (
+          <button
+            type="button"
+            className="iconbtn"
+            aria-label="Back"
+            onClick={() => router.history.back()}
+          >
+            <ChevronLeft size={24} />
+          </button>
+        ) : (
+          <Link to="/settings" className="iconbtn" aria-label="Back to Settings">
+            <ChevronLeft size={24} />
+          </Link>
+        )}
       </div>
       <h1 className="text-display">{WORDS.title}</h1>
       <p className="text-caption text-text-muted">{WORDS.whoSees}</p>

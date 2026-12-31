@@ -1,5 +1,4 @@
 import { appIsTooOld } from '@carrel/client';
-import * as Linking from 'expo-linking';
 import * as Updates from 'expo-updates';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, View } from 'react-native';
@@ -13,15 +12,13 @@ import { Button } from './Button';
 import { Logo } from './Logo';
 import { Text } from './Text';
 
-const RELEASES = 'https://github.com/oddrationale/carrel/releases/latest';
-
 /** looking: for an update over the air; ready: one is here; install: only a new app will do. */
 type Phase = 'looking' | 'ready' | 'install' | 'offline';
 
 const TEXT: Record<Phase, string> = {
   looking: 'Downloading the new version…',
   ready: 'The update is ready.',
-  install: 'Download and install the new version.',
+  install: 'Install the new version where you got Carrel.',
   offline: 'Can’t download the update. Check your connection.',
 };
 
@@ -81,21 +78,8 @@ export function UpdateNeeded() {
             onPress={() => void Updates.reloadAsync().catch(() => setPhase('install'))}
           />
         ) : null}
-        {phase === 'install' ? (
-          <Button
-            label="Download page"
-            variant="primary"
-            block
-            onPress={() => void Linking.openURL(RELEASES)}
-          />
-        ) : null}
         {phase === 'install' || phase === 'offline' ? (
-          <Button
-            label="Try again"
-            variant={phase === 'offline' ? 'primary' : 'outlined'}
-            block
-            onPress={() => void look()}
-          />
+          <Button label="Try again" variant="primary" block onPress={() => void look()} />
         ) : null}
       </View>
       <View className="flex-1" />

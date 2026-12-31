@@ -158,6 +158,22 @@ test('an answer comes word by word, and says when it looks something up', async 
   expect(asked()[1]!.body.input.messages[0].content).toBe('And then?');
 });
 
+test('an answer can be reported, without the chat’s words', async ({ onTestFinished }) => {
+  const page = await open('/', onTestFinished);
+  await button(page).click();
+  await ask(page);
+  const report = messages(page).getByRole('button', { name: 'Report a problem' });
+  fake.write('At sea.');
+  await reads(page, 'At sea.');
+  // Not while it is being written.
+  expect(await report.count()).toBe(0);
+  fake.end();
+  await report.click();
+  await expect
+    .poll(() => page.getByLabel('What went wrong?').inputValue())
+    .toBe('Ask Carrel answer\n');
+});
+
 test('Stop keeps the words, also for the agent', async ({ onTestFinished }) => {
   const page = await open('/', onTestFinished);
   await button(page).click();

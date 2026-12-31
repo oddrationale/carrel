@@ -2,8 +2,8 @@
  * Ask Carrel: the chat with Carrel's own agent, as in the web app. How it talks to the server is in
  * `@carrel/client/chat`. It is only loaded when it's opened.
  */
-import type { Chat } from '@carrel/client';
-import { answerLink, isPerson, useChat } from '@carrel/client/chat';
+import { REPORT_WORDS, type Chat } from '@carrel/client';
+import { answerEnds, answerLink, isPerson, useChat } from '@carrel/client/chat';
 import { useQuery } from '@tanstack/react-query';
 import { uuid } from 'expo';
 import { router } from 'expo-router';
@@ -234,6 +234,9 @@ function OneChat({
     },
   });
   const last = messages.at(-1);
+  const ends = answerEnds(messages, isAnswering || !!question);
+  const report = () =>
+    router.push({ pathname: '/report', params: { about: REPORT_WORDS.aboutAnswer } });
 
   // The last line stays in sight, unless one has scrolled up to read.
   const box = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -282,7 +285,14 @@ function OneChat({
               <Text accessibilityLabel={`You: ${m.text}`}>{m.text}</Text>
             </View>
           ) : m.getType() === 'ai' && m.text ? (
-            <Markdown key={m.id ?? i} source={m.text} link={AnswerLink} />
+            <View key={m.id ?? i}>
+              <Markdown source={m.text} link={AnswerLink} />
+              {ends.has(m) ? (
+                <View className="-ml-3 flex-row">
+                  <Button label={REPORT_WORDS.title} variant="text" size="sm" onPress={report} />
+                </View>
+              ) : null}
+            </View>
           ) : null,
         )}
         {question ? (

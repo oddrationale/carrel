@@ -4,13 +4,14 @@ import {
   askNote,
   otherTimeZone,
   REPORT_WORDS,
-  REPORTS_SINCE,
+  PRIVACY_URL,
   scopeLabel,
   timeZoneLabel,
   type PeopleResponse,
 } from '@carrel/client';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
+import * as Linking from 'expo-linking';
 import { router, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, View } from 'react-native';
@@ -25,6 +26,7 @@ import {
   useUpdateServer,
   useServerStatus,
   useSettings,
+  useTakesReports,
   useSources,
   useUpdateSettings,
 } from '@/api/queries';
@@ -109,9 +111,7 @@ export default function SettingsScreen() {
   const [addressErr, setAddressErr] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
 
-  // (A server from before reports doesn't take them.)
-  const level = status.data?.apiLevel ?? client.serverLevel();
-  const takesReports = level === undefined || level >= REPORTS_SINCE;
+  const takesReports = useTakesReports();
   const host = session ? displayHost(session.serverUrl) : '';
   const tooOld = status.error instanceof ApiError && status.error.code === 'server_too_old';
   const connection = status.isSuccess
@@ -312,6 +312,11 @@ export default function SettingsScreen() {
           devices.data ? `Signed in on ${plural(devices.data.items.length, 'device')}` : ' ',
         )}
         {takesReports ? link(REPORT_WORDS.title, '/report') : null}
+        <ListRow
+          title="Privacy policy"
+          chevron
+          onPress={() => void Linking.openURL(PRIVACY_URL).catch(() => {})}
+        />
         <ListRow title="Sign out" tone="danger" onPress={confirmSignOut} />
 
         {settings.isError && !session?.ended ? (

@@ -211,6 +211,7 @@ export { createCardAnswers, newAnswerId } from './answers.js';
 export type { AnswerStore, UnsureAnswer } from './answers.js';
 export { createServerClock } from './clock.js';
 export { SCREEN_IDLE_MS, screenAwake } from './screen-awake.js';
+export { volumeButtonsTurn } from './volume-buttons.js';
 export type { Moment, ServerClock } from './clock.js';
 export { createPlaceKeeper, createPlaceSender, followReading, isRefused } from './places.js';
 export type { PlaceStore, PlaceToKeep, UnsavedPlace } from './places.js';

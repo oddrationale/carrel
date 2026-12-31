@@ -152,6 +152,44 @@ try {
     }
   }
 
+  for (const flow of ['scrolled', 'paginated']) {
+    step(`${flow}: quick steps, as of the volume buttons, all count, on over a chapter's end and back`);
+    const near = { href: 'c0.xhtml', para: 29 };
+    const scroller = (page) =>
+      page.evaluate(() => {
+        const { start, size } = document.querySelector('foliate-view').renderer;
+        return { start, size };
+      });
+    const walk = async (quick) => {
+      const opened = await open(flow, near);
+      const { page, send, settle, last } = opened;
+      const places = [];
+      for (const dir of [1, -1]) {
+        for (let i = 0; i < 5; i++) {
+          const before = { ...(await scroller(page)), section: (await last()).sectionIndex };
+          await send({ type: 'step', dir });
+          if (quick) {
+            await settle(20);
+            continue;
+          }
+          await settle(900);
+          const after = { ...(await scroller(page)), section: (await last()).sectionIndex };
+          // Within a chapter the screens overlap, so no line is passed over.
+          if (flow === 'scrolled' && after.section === before.section)
+            assert.ok(Math.abs(after.start - before.start) < before.size - 30, 'no line skipped');
+        }
+        if (quick) await settle(3000);
+        places.push({ section: (await last()).sectionIndex, ...(await scroller(page)) });
+      }
+      await page.context().close();
+      return places;
+    };
+    const slow = await walk(false);
+    assert.equal(slow[0].section, 1, 'on into the next chapter');
+    assert.equal(slow[1].section, 0, 'and back into the one before');
+    assert.deepEqual(await walk(true), slow);
+  }
+
   step('a search hit is there to look at; reading on from it is a move');
   {
     const { page, msgs, waitFor, settle, last, read } = await open('scrolled', null, {

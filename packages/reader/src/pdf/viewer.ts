@@ -76,6 +76,8 @@ export class PdfViewer {
   #movedAt = -Infinity;
   /** When a key last made it scroll. */
   #pushedAt = -Infinity;
+  /** Where the last step by a screen is scrolling to, while it may still be on the way. */
+  #heading: { top: number; until: number } | null = null;
   #restUntil = 0;
   /** The last turn of the wheel, and whether it goes on by itself from before `halt` (a touchpad's does). */
   #wheel = { at: -Infinity, by: 0, coasting: false };
@@ -198,6 +200,7 @@ export class PdfViewer {
   #input(): void {
     this.#restUntil = 0;
     this.#wheel.coasting = false;
+    this.#heading = null;
     this.opts.onInput();
   }
 
@@ -368,10 +371,17 @@ export class PdfViewer {
   scroll(direction: 1 | -1, unit: 'page' | 'line'): void {
     const { layout } = this;
     if (unit === 'page' && layout.fit === 'page' && layout.zoom <= 1) return this.step(direction);
+    const now = performance.now();
+    const { scrollTop, scrollHeight, clientHeight } = this.el;
+    // A second step before the first has arrived goes on from where that one was going.
+    const heading = this.#heading && now < this.#heading.until ? this.#heading.top : scrollTop;
     this.#input();
-    this.#pushedAt = performance.now();
-    this.el.scrollBy({
-      top: direction * (unit === 'page' ? this.el.clientHeight * 0.9 : 84),
+    this.#pushedAt = now;
+    const top = heading + direction * (unit === 'page' ? clientHeight * 0.9 : 84);
+    const within = Math.max(0, Math.min(scrollHeight - clientHeight, top));
+    if (unit === 'page') this.#heading = { top: within, until: now + 600 };
+    this.el.scrollTo({
+      top: within,
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
   }

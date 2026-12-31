@@ -19,7 +19,7 @@ import type {
 } from './types.js';
 
 export type PdfOutMessage =
-  | { type: 'ready'; sectionCount: number; pageCount: number; layout: 'pdf' }
+  | { type: 'ready'; sectionCount: number; pageCount: number; layout: 'pdf'; step: true }
   | { type: 'relocate'; [k: string]: unknown }
   | { type: 'move'; [k: string]: unknown }
   | { type: 'toc'; items: PdfTocItem[] }
@@ -46,6 +46,7 @@ type PdfCommand =
   | { type: 'setFit'; fit: PdfFit }
   | { type: 'zoomBy'; factor: number }
   | { type: 'setSrc'; src?: string }
+  | { type: 'step'; dir: 1 | -1 }
   | { type: 'clearSelection' };
 
 /** How long the app has to answer `renewLink`. Then the reader asks again. */
@@ -99,7 +100,7 @@ export function startPdf(page: {
       }),
     onReady: ({ pageCount }) => {
       page.showStatus('');
-      post({ type: 'ready', sectionCount: pageCount, pageCount, layout: 'pdf' });
+      post({ type: 'ready', sectionCount: pageCount, pageCount, layout: 'pdf', step: true });
     },
     onToc: (items) => post({ type: 'toc', items }),
     onRelocate: (e) => post({ type: 'relocate', ...place(e) }),
@@ -171,6 +172,9 @@ export function startPdf(page: {
         if (src || !cmd.src) for (const end of renewing) end(src);
         break;
       }
+      case 'step':
+        if (cmd.dir === 1 || cmd.dir === -1) reader.scroll(cmd.dir, 'page');
+        break;
       case 'clearSelection':
         reader.clearSelection();
         break;

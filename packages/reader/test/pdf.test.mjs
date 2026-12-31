@@ -385,6 +385,19 @@ try {
     await t.close();
   }
 
+  step('steps in quick succession, as of the volume buttons, all count');
+  {
+    const t = await open();
+    await t.drawn();
+    for (let i = 0; i < 3; i++) await t.send({ type: 'step', dir: 1 });
+    const screen = await t.page.evaluate(() => innerHeight);
+    await t.waitFor(async () => (await t.scrollTop()) > screen * 2.5, 'three screens on');
+    await t.send({ type: 'step', dir: -1 });
+    await t.settle(800);
+    assert.ok((await t.scrollTop()) < screen * 2, 'and one back');
+    await t.close();
+  }
+
   step('dark: light text on dark paper, pictures keep their colours unless asked');
   {
     const t = await open({ theme: 'dark', start: JSON.stringify({ href: '#page=2' }) });

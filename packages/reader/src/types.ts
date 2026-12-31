@@ -281,6 +281,8 @@ export interface ReaderHandle {
   prevSection(): Promise<void>;
   /** Scroll by a page or three lines (always a page when paginated); continues into the next/previous section at the edges. */
   scroll(direction: 1 | -1, unit?: 'page' | 'line'): Promise<void>;
+  /** A screen or a page on (1) or back. Unlike `scroll`, one asked for while the page moves follows it. */
+  step(direction: 1 | -1): Promise<void>;
   /** Paginated: turn to the page on this side (in a right-to-left book the next one is on the left). */
   turn(side: 'left' | 'right'): Promise<void>;
   /** The last reported place, if any. */

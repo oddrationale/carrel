@@ -267,6 +267,7 @@ export {
   mergeWords,
   type MergeAs,
   passwordsLine,
+  DELETE_ACCOUNT,
   passwordsOffWords,
   onlyYouLine,
   sharingWords,
@@ -561,6 +562,8 @@ export function createClient(opts: ClientOptions) {
     login: (body: LoginRequest) => post<AuthResponse>('/auth/login', body),
     logout: () => post<OkResponse>('/auth/logout'),
     me: () => get<MeResponse>('/me'),
+    /** One's own account, not for whoever runs the server. Needs a sign-in from the last hour. */
+    deleteAccount: () => del<OkResponse>('/me'),
     signInWithCode: (body: CodeSignInRequest) => post<AuthResponse>('/auth/code', body),
     devices: () => get<DevicesResponse>('/auth/devices'),
     signOutDevice: (id: string) => del<OkResponse>(`/auth/devices/${enc(id)}`),

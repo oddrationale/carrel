@@ -273,6 +273,7 @@ export const OPERATIONS: Record<string, Listed> = {
   setServerPasswords: 'changes',
   setAskCarrelAccess: 'changes',
   removePerson: 'changes',
+  deleteOwnAccount: 'changes',
   restorePerson: 'changes',
   createPersonSignInLink: 'changes',
   createInvitation: 'changes',

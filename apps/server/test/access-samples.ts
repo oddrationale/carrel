@@ -86,6 +86,8 @@ export const ROUTES: Record<string, (l: FullLibrary, token: string) => RouteSamp
   'GET /connections': () => ({ path: '/connections', other: 200 }),
   'GET /skills.zip': () => ({ path: '/skills.zip', other: 200 }),
   'GET /me': () => ({ path: '/me', other: 200 }),
+  // (These sessions are too old for it. people.test.ts does it with a new one.)
+  'DELETE /me': () => ({ path: '/me', other: 403, owner: 409 }),
   'GET /auth/sign-in': () => ({ path: '/auth/sign-in', other: 200 }),
   'GET /auth/devices': () => ({ path: '/auth/devices', other: 200 }),
   'GET /events': () => ({ path: '/events', other: 200 }),

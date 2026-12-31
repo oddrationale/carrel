@@ -288,8 +288,14 @@ function OneChat({
             <View key={m.id ?? i}>
               <Markdown source={m.text} link={AnswerLink} />
               {ends.has(m) ? (
-                <View className="-ml-3 flex-row">
-                  <Button label={REPORT_WORDS.title} variant="text" size="sm" onPress={report} />
+                <View className="-ml-3.5 flex-row">
+                  <IconButton
+                    icon="flag"
+                    label={REPORT_WORDS.title}
+                    size={18}
+                    color={colors['text-muted']}
+                    onPress={report}
+                  />
                 </View>
               ) : null}
             </View>

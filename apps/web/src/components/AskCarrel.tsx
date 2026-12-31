@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, MessagesSquare, Plus, Square, Trash2 } from 'lucide-react';
+import { ArrowUp, Flag, MessagesSquare, Plus, Square, Trash2 } from 'lucide-react';
 import { answerEnds, answerLink, isPerson, useChat, type ChatQuestion } from '@carrel/client/chat';
 import { REPORT_WORDS, type Chat } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
@@ -242,10 +242,12 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
                   {ends.has(m) && (
                     <button
                       type="button"
-                      className="btn btn-sm btn-text -ml-3 text-text-muted"
+                      className="iconbtn -ml-3.5 text-text-muted"
+                      aria-label={REPORT_WORDS.title}
+                      title={REPORT_WORDS.title}
                       onClick={report}
                     >
-                      {REPORT_WORDS.title}
+                      <Flag size={18} strokeWidth={1.75} />
                     </button>
                   )}
                 </div>

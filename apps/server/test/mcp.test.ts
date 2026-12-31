@@ -251,6 +251,7 @@ describe('access tokens', () => {
       ['GET', '/access-tokens'],
       ['POST', '/access-tokens'],
       ['GET', '/me'],
+      ['DELETE', '/me'],
       ['GET', '/settings'],
       ['PATCH', '/settings'],
       ['GET', '/backups'],

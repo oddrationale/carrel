@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { askNote } from '@carrel/client';
 import {
@@ -34,17 +34,16 @@ import {
   type TokenScope,
 } from '@carrel/shared';
 import { ABOUT } from '../lib/about';
-import { setAsking, useOwnAgent } from '../lib/ask';
+import { useOwnAgent } from '../lib/ask';
 import { api, errorMessage, qk } from '../lib/api';
 import { useRunsServer } from '../lib/me';
 import { applyTheme } from '../lib/theme';
-import { meQuery, signedOut } from '../lib/places';
-import { sender } from '../lib/upload';
+import { meQuery } from '../lib/places';
+import { useLeave } from '../lib/use-leave';
 import { Segmented, PageLoading } from '../components/ui';
 import { AttentionRow } from '../components/AttentionRow';
 import { useSnack } from '../components/Snackbar';
 import { InstallDialog, canInstall } from '../components/InstallHint';
-import { audio } from '../audio/engine';
 import { plural } from '../lib/format';
 import { backupLine } from './backups';
 import { connectionsLine } from './connections';
@@ -168,7 +167,6 @@ export function SettingsPage() {
   const backups = useQuery({ queryKey: qk.backups, queryFn: api.backups, enabled: runs === true });
   const qc = useQueryClient();
   const say = useSnack();
-  const navigate = useNavigate();
 
   const patch = useMutation({
     mutationFn: (p: Partial<Pick<Settings, 'newCardsPerDay' | 'theme' | 'timeZone'>>) =>
@@ -191,14 +189,7 @@ export function SettingsPage() {
 
   const logout = useMutation({
     mutationFn: () => api.logout(),
-    onSettled: async () => {
-      audio.close(false);
-      signedOut();
-      setAsking({ open: false, chat: null });
-      sender.forget();
-      qc.clear();
-      await navigate({ to: '/login', search: { redirect: undefined } });
-    },
+    onSettled: useLeave(),
   });
 
   if (settings.isPending) return <PageLoading />;

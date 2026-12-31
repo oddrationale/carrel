@@ -649,6 +649,29 @@ test('taking the last file others can open out of a shared book offers to stop s
   }
 }, 30_000);
 
+test('a book that someone else shared can be reported, and one’s own has no such action', async () => {
+  for (const sharedBy of [sam, undefined]) {
+    const { page, close } = await open(`/books/${id(10)}`, {
+      shown: { ...book, ...(sharedBy ? { sharedBy } : {}) },
+    });
+    try {
+      await page.getByRole('button', { name: 'More actions' }).click();
+      const report = page.getByRole('menuitem', { name: 'Report a problem' });
+      expect(await report.count()).toBe(sharedBy ? 1 : 0);
+      if (!sharedBy) continue;
+      await report.click();
+      expect(await page.getByLabel('What went wrong?').inputValue()).toBe(
+        `Book: “${book.title}”\n`,
+      );
+      expect(page.url()).not.toContain('Made');
+      await page.getByRole('button', { name: 'Back' }).click();
+      await page.getByRole('heading', { name: book.title, exact: true }).waitFor();
+    } finally {
+      await close();
+    }
+  }
+}, 30_000);
+
 test('a question about one book doesn’t follow to another one', async () => {
   const { page, close } = await open(`/books/${id(10)}`, {
     shown: { ...book, shared: false, editions: book.editions.slice(0, 2) },

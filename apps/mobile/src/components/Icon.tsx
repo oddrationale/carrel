@@ -109,6 +109,7 @@ const ICONS = {
     { d: 'M15 20v-5h5M8 9h8' },
   ],
   pencil: [{ d: 'M4 20h4L18.6 9.4a2.1 2.1 0 0 0-3-3L5 17v3z' }, { d: 'M14 8l3 3' }],
+  flag: [{ d: 'M5 21V4' }, { d: 'M5 4h13l-3 4.5 3 4.5H5' }],
   trash: [{ d: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3' }],
   folder: [
     {

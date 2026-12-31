@@ -20,6 +20,9 @@ export const REPORT_WORDS = {
   sent: 'Report sent.',
   notAPicture: 'Choose a PNG, JPEG or WebP picture.',
   tooLarge: 'Choose a screenshot under 10 MB.',
+  /** What a report starts with, when it was opened from a book or an answer. */
+  aboutBook: (title: string) => `Book: “${title}”`,
+  aboutAnswer: 'Ask Carrel answer',
 } as const;
 
 /** The kind of page someone was on. Never a title, search words or an id. */

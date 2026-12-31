@@ -11,7 +11,7 @@ import * as Device from 'expo-device';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -33,7 +33,9 @@ export default function ReportScreen() {
   const { client } = useSession();
   const status = useServerStatus();
   const snack = useSnackbar();
-  const [text, setText] = useState('');
+  // Which book or what it is about, when it was opened from there.
+  const { about } = useLocalSearchParams<{ about?: string }>();
+  const [text, setText] = useState(about ? `${about}\n` : '');
   const [picture, setPicture] = useState<string | null>(null);
   const [wrong, setWrong] = useState<string | null>(null);
   const [page] = useState(lastPage);

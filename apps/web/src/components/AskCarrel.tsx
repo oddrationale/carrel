@@ -3,11 +3,11 @@
  * (`@carrel/client/chat`).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useRouter } from '@tanstack/react-router';
+import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, MessagesSquare, Plus, Square, Trash2 } from 'lucide-react';
-import { answerLink, isPerson, useChat, type ChatQuestion } from '@carrel/client/chat';
-import type { Chat } from '@carrel/shared';
+import { ArrowUp, Flag, MessagesSquare, Plus, Square, Trash2 } from 'lucide-react';
+import { answerEnds, answerLink, isPerson, useChat, type ChatQuestion } from '@carrel/client/chat';
+import { REPORT_WORDS, type Chat } from '@carrel/shared';
 import { api, errorMessage, qk } from '../lib/api';
 import { setAsking, showChat, useAsking } from '../lib/ask';
 import { ago } from '../lib/format';
@@ -177,6 +177,15 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
     },
   });
   const last = messages.at(-1);
+  const navigate = useNavigate();
+  const ends = answerEnds(messages, isAnswering || !!question);
+  const report = () =>
+    void navigate({
+      to: '/settings/report',
+      state: { reportAbout: REPORT_WORDS.aboutAnswer },
+      // (From the report page itself, Back still leaves it.)
+      replace: location.pathname === '/settings/report',
+    });
   const reply = (q: ChatQuestion, action: 'accept' | 'decline') => {
     atEnd.current = true;
     chat.reply(q, action);
@@ -225,9 +234,22 @@ function OneChat({ chat: id, text: start }: { chat: string | null; text: string 
             ) : (
               m.getType() === 'ai' &&
               m.text && (
-                <div key={m.id ?? i} ref={m === last ? answer : undefined}>
-                  <span className="sr-only">Carrel: </span>
-                  <Markdown text={m.text} link={AnswerLink} />
+                <div key={m.id ?? i} className="flex flex-col items-start">
+                  <div ref={m === last ? answer : undefined} className="self-stretch">
+                    <span className="sr-only">Carrel: </span>
+                    <Markdown text={m.text} link={AnswerLink} />
+                  </div>
+                  {ends.has(m) && (
+                    <button
+                      type="button"
+                      className="iconbtn -ml-3.5 text-text-muted"
+                      aria-label={REPORT_WORDS.title}
+                      title={REPORT_WORDS.title}
+                      onClick={report}
+                    >
+                      <Flag size={18} strokeWidth={1.75} />
+                    </button>
+                  )}
                 </div>
               )
             ),

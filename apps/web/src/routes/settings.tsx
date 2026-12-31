@@ -16,12 +16,15 @@ import {
   DatabaseBackup,
   BookUp,
   Users,
+  ExternalLink,
   Flag,
   Inbox,
   Sparkles,
+  Shield,
 } from 'lucide-react';
 import {
   otherTimeZone,
+  PRIVACY_URL,
   REPORT_WORDS,
   scopeLabel,
   timeZoneLabel,
@@ -382,6 +385,18 @@ export function SettingsPage() {
           <span className="min-w-0 flex-1 text-body">{REPORT_WORDS.title}</span>
           <ChevronRight size={20} className="text-text-muted" />
         </Link>
+        <a
+          href={PRIVACY_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="flex min-h-[72px] items-center gap-4 px-4 py-3 hover:bg-surface-2"
+        >
+          <span className="flex w-6 flex-none justify-center text-text-muted">
+            <Shield size={22} strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1 text-body">Privacy policy</span>
+          <ExternalLink size={20} className="text-text-muted" />
+        </a>
       </Section>
 
       <Section title="Account">

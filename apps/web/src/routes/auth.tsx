@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { CircleAlert } from 'lucide-react';
-import type { User } from '@carrel/shared';
+import { PRIVACY_URL, TERMS_URL, type User } from '@carrel/shared';
 import { ABOUT } from '../lib/about';
 import { api, ApiError, errorMessage, qk, queryClient } from '../lib/api';
 import { ownPath } from '../lib/redirect';
@@ -48,6 +48,21 @@ export function FormError({ children }: { children: ReactNode }) {
     >
       <CircleAlert size={18} className="mt-px flex-none" />
       <span>{children}</span>
+    </p>
+  );
+}
+
+/** Under the button of each screen where someone signs in or makes an account. */
+export function AcceptTerms() {
+  const link = (href: string, words: string) => (
+    <a href={href} target="_blank" rel="noreferrer" className="text-primary underline">
+      {words}
+    </a>
+  );
+  return (
+    <p className="-mt-2 text-center text-caption text-text-muted">
+      By signing in, you accept the {link(TERMS_URL, 'terms')} and{' '}
+      {link(PRIVACY_URL, 'privacy policy')}.
     </p>
   );
 }
@@ -201,6 +216,7 @@ export function LoginPage() {
               ? 'Sending…'
               : 'Email me a code'}
         </button>
+        <AcceptTerms />
         <div className="-my-2 flex flex-col items-center">
           {byPassword && byEmail && (
             <button
@@ -297,6 +313,7 @@ function CheckEmail({
         <button type="submit" className="btn btn-primary btn-block mt-1" disabled={!!busy}>
           {busy === 'code' ? 'Signing in…' : 'Sign in'}
         </button>
+        <AcceptTerms />
         <div className="-my-2 flex flex-col items-center">
           <button
             type="button"
@@ -439,6 +456,7 @@ export function CodePage() {
         <button type="submit" className="btn btn-primary btn-block mt-1" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+        <AcceptTerms />
         <Link
           to="/login"
           search={{ redirect: search.redirect }}
@@ -583,6 +601,7 @@ export function SetupPage() {
         <button type="submit" className="btn btn-primary btn-block mt-1" disabled={busy}>
           {busy ? 'Creating account…' : 'Create account'}
         </button>
+        <AcceptTerms />
       </form>
     </AuthFrame>
   );

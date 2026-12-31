@@ -10,7 +10,7 @@ import { EmailCodeField } from '../components/EmailCode';
 import { isIOS, isStandalone } from '../lib/ios';
 import { loadDraft, saveDraft, type InvitationDraft } from '../lib/invitation-draft';
 import { sender } from '../lib/upload';
-import { AuthFrame, CODE_INPUT, deviceName, FormError } from './auth';
+import { AcceptTerms, AuthFrame, CODE_INPUT, deviceName, FormError } from './auth';
 import { meQuery, newSession } from '../lib/places';
 
 const APP = 'https://github.com/oddrationale/carrel/releases/latest';
@@ -266,6 +266,7 @@ function Accept({
           <button type="submit" className="btn btn-primary btn-block" disabled={!!busy}>
             {busy === 'accept' ? 'Creating account…' : 'Create account'}
           </button>
+          <AcceptTerms />
           <div className="-my-2 flex flex-col items-center">
             <button
               type="button"
@@ -368,6 +369,7 @@ function Accept({
         <button type="submit" className="btn btn-primary btn-block" disabled={!!busy || noWay}>
           {busy ? 'Loading…' : needsCode ? 'Email me a code' : 'Create account'}
         </button>
+        <AcceptTerms />
       </form>
     </AuthFrame>
   );

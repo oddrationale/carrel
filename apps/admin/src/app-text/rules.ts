@@ -12,8 +12,8 @@ const LONG = 6;
  * sees it. One that takes some away lowers it.
  */
 export const WORDS: Record<App, number> = {
-  web: 396,
-  android: 566,
+  web: 403, // The terms have to be accepted where people sign in.
+  android: 575, // The same line about the terms on the sign-in screen.
   shared: 968, // Members need to know the admin can read their chats, and what deleting their account takes away.
   server: 1354,
   questions: 265,

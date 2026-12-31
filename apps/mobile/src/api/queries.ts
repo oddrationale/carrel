@@ -1,5 +1,6 @@
 import {
   firstTimeZone,
+  REPORTS_SINCE,
   wasRefused,
   type BookLettersQuery,
   type BooksQuery,
@@ -32,6 +33,13 @@ export function useServerStatus() {
     staleTime: 60_000,
     retry: 0,
   });
+}
+
+/** Whether this server takes "Report a problem". (One from before reports doesn't.) */
+export function useTakesReports() {
+  const { client } = useSession();
+  const level = useServerStatus().data?.apiLevel ?? client.serverLevel();
+  return level === undefined || level >= REPORTS_SINCE;
 }
 
 export function useSettings() {

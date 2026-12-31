@@ -13,6 +13,21 @@ export const isPerson = (m: BaseMessage | undefined) => m?.getType() === 'human'
 /** The model has written this, so far. Not a step in which it looks something up. */
 export const isAnswer = (m: BaseMessage | undefined): m is BaseMessage =>
   m?.getType() === 'ai' && !!m.text && !callsOf(m).length;
+/**
+ * The last words of each answer, where what can be done with an answer goes. None for one still being written.
+ */
+export function answerEnds(messages: BaseMessage[], unfinished: boolean): Set<BaseMessage> {
+  const ends = new Set<BaseMessage>();
+  let last: BaseMessage | undefined;
+  for (const m of messages) {
+    if (isPerson(m)) {
+      if (last) ends.add(last);
+      last = undefined;
+    } else if (m.getType() === 'ai' && m.text) last = m;
+  }
+  if (last && !unfinished) ends.add(last);
+  return ends;
+}
 const callsOf = (m: BaseMessage | undefined) =>
   (m as (BaseMessage & { tool_calls?: { name: string }[] }) | undefined)?.tool_calls ?? [];
 /** It runs a program on the chat's own computer (apps/agent/sandbox). */

@@ -156,6 +156,8 @@ export {
   REPORT_WORDS,
   sawPage,
   lastPage,
+  PRIVACY_URL,
+  TERMS_URL,
 } from '@carrel/shared';
 export {
   booksOnShelf,

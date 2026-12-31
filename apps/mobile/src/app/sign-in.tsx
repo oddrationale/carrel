@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, ScrollView, View, type TextInput } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AcceptTerms } from '@/components/AcceptTerms';
 import { Button } from '@/components/Button';
 import { TopBar } from '@/components/Screen';
 import { Text } from '@/components/Text';
@@ -250,14 +251,17 @@ export default function SignInScreen() {
               </Text>
             </View>
           ) : null}
-          <Button
-            label={mode === 'login' && !byPassword ? 'Email me a code' : 'Sign in'}
-            variant="primary"
-            block
-            loading={busy === 'sign-in' || (busy === 'email' && mode === 'login' && !byPassword)}
-            disabled={!!busy}
-            onPress={() => void submit()}
-          />
+          <View className="gap-3">
+            <Button
+              label={mode === 'login' && !byPassword ? 'Email me a code' : 'Sign in'}
+              variant="primary"
+              block
+              loading={busy === 'sign-in' || (busy === 'email' && mode === 'login' && !byPassword)}
+              disabled={!!busy}
+              onPress={() => void submit()}
+            />
+            <AcceptTerms />
+          </View>
           <View>
             {mode === 'login' && byPassword && byEmail ? (
               <Button

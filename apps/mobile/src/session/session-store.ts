@@ -55,19 +55,27 @@ export function createSessionStore(vault: Vault) {
 
 /**
  * For good, with what is on the phone. `letGo` comes first: once the token is revoked, the answer to a request that was
- * still under way says that the sign-in has ended. That must not close the phone before it is cleared.
+ * still under way says that the sign-in has ended. That must not close the phone before it is cleared. When `revoke`
+ * fails they stay signed in, and `goBack` undoes `letGo`.
  */
 export async function leave<T>({
   letGo,
   revoke,
   clear,
+  goBack,
 }: {
   letGo: () => void;
-  revoke: () => Promise<void>;
+  revoke: () => Promise<unknown>;
   clear: () => Promise<T>;
+  goBack?: () => void;
 }): Promise<T> {
   letGo();
-  await revoke();
+  try {
+    await revoke();
+  } catch (error) {
+    goBack?.();
+    throw error;
+  }
   return clear();
 }
 

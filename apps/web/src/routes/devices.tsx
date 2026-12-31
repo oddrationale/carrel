@@ -2,7 +2,13 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, Monitor, Smartphone } from 'lucide-react';
-import { passwordsLine, passwordsOffWords, type Device, type SignInSettings } from '@carrel/shared';
+import {
+  DELETE_ACCOUNT,
+  passwordsLine,
+  passwordsOffWords,
+  type Device,
+  type SignInSettings,
+} from '@carrel/shared';
 import { api, ApiError, errorMessage, qk } from '../lib/api';
 import { Dialog } from '../components/Dialog';
 import { EmailCodeField, usePendingEmail } from '../components/EmailCode';
@@ -10,7 +16,9 @@ import { DeviceCode } from '../components/OneTimeCode';
 import { useSnack } from '../components/Snackbar';
 import { PageLoading, Spinner } from '../components/ui';
 import { ago, plural } from '../lib/format';
+import { useRunsServer } from '../lib/me';
 import { meQuery } from '../lib/places';
+import { useLeave } from '../lib/use-leave';
 
 /** One line for Settings: "Signed in on 3 devices". */
 export const devicesLine = (devices: Device[] | undefined): string =>
@@ -22,6 +30,7 @@ export function DevicesPage() {
   const signIn = useQuery({ queryKey: qk.signIn, queryFn: api.signInSettings });
   const [leaving, setLeaving] = useState<Device | 'others' | null>(null);
   const [changing, setChanging] = useState(false);
+  const runs = useRunsServer();
 
   if (devices.isPending) return <PageLoading />;
   if (!devices.data) return <p className="text-body text-danger">{errorMessage(devices.error)}</p>;
@@ -89,8 +98,64 @@ export function DevicesPage() {
         </div>
       </section>
 
+      {runs === false && <DeleteAccount />}
+
       <SignOutDialog leaving={leaving} onClose={() => setLeaving(null)} />
       {changing && <PasswordDialog onClose={() => setChanging(false)} />}
+    </div>
+  );
+}
+
+function DeleteAccount() {
+  const say = useSnack();
+  const leave = useLeave();
+  const [asking, setAsking] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api.deleteAccount(),
+    onSuccess: leave,
+    onError: (e) => {
+      setAsking(false);
+      say(errorMessage(e));
+    },
+  });
+  return (
+    <div className="mt-6">
+      <button
+        type="button"
+        className="btn btn-danger-outline"
+        onClick={() => setAsking(true)}
+        data-testid="delete-account"
+      >
+        {DELETE_ACCOUNT.button}
+      </button>
+      <Dialog
+        open={asking}
+        onClose={() => setAsking(false)}
+        title={DELETE_ACCOUNT.title}
+        footer={
+          <>
+            <span className="flex-1" />
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setAsking(false)}
+              data-autofocus
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-outline"
+              onClick={() => remove.mutate()}
+              disabled={remove.isPending}
+            >
+              {DELETE_ACCOUNT.button}
+            </button>
+          </>
+        }
+      >
+        <p className="text-body">{DELETE_ACCOUNT.text}</p>
+      </Dialog>
     </div>
   );
 }

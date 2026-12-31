@@ -133,6 +133,13 @@ async function lockPerson(tx: postgres.TransactionSql, id: string) {
 
 export async function removePerson(ctx: PersonCtx, id: string): Promise<void> {
   checkRunsServer(ctx);
+  await remove(ctx, id);
+}
+
+/** The same as being removed, for oneself. */
+export const deleteOwnAccount = (ctx: PersonCtx): Promise<void> => remove(ctx, ctx.viewer.userId);
+
+async function remove(ctx: PersonCtx, id: string): Promise<void> {
   await ctx.sql.begin(async (tx) => {
     const u = await lockPerson(tx, id);
     if (u.role === 'owner') throw conflict('The admin can’t be removed.', 'runs_server');

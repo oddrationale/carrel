@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.0](https://github.com/oddrationale/carrel/compare/v0.48.0...v0.49.0) (2026-12-31)
+
+
+### New
+
+* **android:** Carrel is a new app to install, com.oddrationale.carrel ([#490](https://github.com/oddrationale/carrel/issues/490)) ([1a45a33](https://github.com/oddrationale/carrel/commit/1a45a33a888d3ced3bf7c278c322ed76179c6890))
+
 ## [0.48.0](https://github.com/oddrationale/carrel/compare/v0.47.1...v0.48.0) (2026-12-30)
 
 

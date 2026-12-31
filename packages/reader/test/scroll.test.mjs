@@ -153,7 +153,9 @@ try {
   }
 
   for (const flow of ['scrolled', 'paginated']) {
-    step(`${flow}: quick steps, as of the volume buttons, all count, on over a chapter's end and back`);
+    step(
+      `${flow}: quick steps, as of the volume buttons, all count, on over a chapter's end and back`,
+    );
     const near = { href: 'c0.xhtml', para: 29 };
     const scroller = (page) =>
       page.evaluate(() => {

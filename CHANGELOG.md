@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.51.0](https://github.com/oddrationale/carrel/compare/v0.50.0...v0.51.0) (2026-12-31)
+
+
+### New
+
+* You can delete your own account ([#503](https://github.com/oddrationale/carrel/issues/503)) ([89815df](https://github.com/oddrationale/carrel/commit/89815df856cea588c003f8eb58f26cd78451ce06))
+
 ## [0.50.0](https://github.com/oddrationale/carrel/compare/v0.49.0...v0.50.0) (2026-12-31)
 
 

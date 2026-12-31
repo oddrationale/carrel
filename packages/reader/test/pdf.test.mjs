@@ -395,6 +395,16 @@ try {
     await t.send({ type: 'step', dir: -1 });
     await t.settle(800);
     assert.ok((await t.scrollTop()) < screen * 2, 'and one back');
+    // A step right after a jump goes on from where the jump went.
+    await t.send({ type: 'goToPage', page: 30 });
+    await t.at(30);
+    const jumped = await t.scrollTop();
+    await t.send({ type: 'step', dir: 1 });
+    await t.send({ type: 'goToPage', page: 30 });
+    await t.send({ type: 'step', dir: 1 });
+    await t.settle(1500);
+    const on = (await t.scrollTop()) - jumped;
+    assert.ok(on > screen * 0.5 && on < screen * 1.2, `${on} past the page`);
     await t.close();
   }
 

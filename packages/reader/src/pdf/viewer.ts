@@ -206,6 +206,7 @@ export class PdfViewer {
 
   /** Stops a scroll that is still going on by itself. The browser may still tell the last of it afterwards. */
   halt(): void {
+    this.#heading = null;
     this.settle();
     const now = performance.now();
     if (now - Math.max(this.#movedAt, this.#pushedAt) < 300) this.#restUntil = now + 300;
@@ -264,6 +265,7 @@ export class PdfViewer {
   }
 
   goTo(place: PdfPlace): void {
+    this.#heading = null;
     this.#place = place;
     this.#putBack();
     this.#read(place);
@@ -305,6 +307,8 @@ export class PdfViewer {
 
   /** Puts the pages where they belong, and (unless told not to) the place back to the top of the screen. */
   #arrange(keepPlace = true): void {
+    // (Not when `#learnInView` moves things a little during a scroll: that passes false.)
+    if (keepPlace) this.#heading = null;
     const { layout } = this;
     layout.arrange();
     this.#inner.style.width = `${layout.width}px`;
@@ -347,6 +351,7 @@ export class PdfViewer {
 
   /** Zooms so that this point of the pages is at `x` and `y` in the view. */
   #zoomAt(zoom: number, point: { left: number; top: number }, x: number, y: number): void {
+    this.#heading = null;
     const { layout, el } = this;
     const page = layout.pageAt(point.top);
     const old = layout.box(page);

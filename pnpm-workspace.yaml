@@ -7,10 +7,12 @@ allowBuilds:
   '@tanstack/react-router': false
   skills: false
 catalog:
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   vitest: 5.1.2
-  vite-plus: 1.11.1
+  vite-plus: 1.12.0
 overrides:
+  # Remove once Expo's CLI and code signing packages require the patched version.
+  node-forge: 1.5.0
   vite@*: 'catalog:'
   vitest@*: 'catalog:'
   # The server's database library can also work with the Android app's, and would take all of Expo with it.
@@ -23,71 +25,5 @@ overrides:
 # needs itself. Take the line out again once the version is one week old.
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  # Already in the lockfile when the rule came in (published 2026-12-16 to 12-18).
-  # They are all old enough from 2026-12-26: delete from here to the end of this block then.
-  - '@babel/core@7.29.21'
-  - '@babel/generator@7.29.21'
-  - '@babel/parser@7.29.21'
-  - '@expo/cli@58.1.26'
-  - '@expo/metro-config@58.0.28'
-  - '@expo/router-server@58.0.28'
-  - '@modelcontextprotocol/client@2.6.0'
-  - '@modelcontextprotocol/core@2.6.0'
-  - '@modelcontextprotocol/server@2.6.0'
-  - '@pnpm/exe.android-arm64@12.30.1'
-  - '@pnpm/exe.android-x64@12.30.1'
-  - '@pnpm/exe.darwin-arm64@12.30.1'
-  - '@pnpm/exe.darwin-x64@12.30.1'
-  - '@pnpm/exe.freebsd-x64@12.30.1'
-  - '@pnpm/exe.linux-arm64@12.30.1'
-  - '@pnpm/exe.linux-arm64-musl@12.30.1'
-  - '@pnpm/exe.linux-loong64@12.30.1'
-  - '@pnpm/exe.linux-ppc64@12.30.1'
-  - '@pnpm/exe.linux-riscv64@12.30.1'
-  - '@pnpm/exe.linux-s390x@12.30.1'
-  - '@pnpm/exe.linux-x64@12.30.1'
-  - '@pnpm/exe.linux-x64-musl@12.30.1'
-  - '@pnpm/exe.netbsd-x64@12.30.1'
-  - '@pnpm/exe.win32-arm64@12.30.1'
-  - '@pnpm/exe.win32-x64@12.30.1'
-  - '@radix-ui/react-collection@1.2.4'
-  - '@radix-ui/react-id@1.1.7'
-  - '@radix-ui/react-presence@1.1.15'
-  - '@radix-ui/react-primitive@2.2.4'
-  - '@radix-ui/react-roving-focus@1.2.6'
-  - '@radix-ui/react-slot@1.5.4'
-  - '@radix-ui/react-tabs@1.2.6'
-  - '@radix-ui/react-use-controllable-state@1.3.4'
-  - '@radix-ui/utils@0.0.6'
-  - '@tanstack/query-core@5.108.9'
-  - '@tanstack/react-query@5.108.9'
-  - '@voidzero-dev/vite-plus-core@8.4.4001'
-  - '@voidzero-dev/vite-plus-darwin-arm64@1.11.1'
-  - '@voidzero-dev/vite-plus-darwin-x64@1.11.1'
-  - '@voidzero-dev/vite-plus-linux-arm64-gnu@1.11.1'
-  - '@voidzero-dev/vite-plus-linux-arm64-musl@1.11.1'
-  - '@voidzero-dev/vite-plus-linux-x64-gnu@1.11.1'
-  - '@voidzero-dev/vite-plus-linux-x64-musl@1.11.1'
-  - '@voidzero-dev/vite-plus-win32-arm64-msvc@1.11.1'
-  - '@voidzero-dev/vite-plus-win32-x64-msvc@1.11.1'
-  - 'babel-preset-expo@58.0.31'
-  - 'baseline-browser-mapping@2.11.45'
-  - 'brace-expansion@5.1.6'
-  - 'caniuse-lite@1.0.30001835'
-  - 'core-js-compat@3.52.0'
-  - 'electron-to-chromium@1.5.513'
-  - 'expo@58.1.4'
-  - 'expo-modules-core@58.2.3'
-  - 'expo-router@58.1.1'
-  - 'expo-server@58.1.2'
-  - 'expo-updates@58.0.24'
-  - 'get-tsconfig@4.14.8'
-  - 'lucide-react@1.94.0'
-  - 'magic-string@1.5.1'
-  - 'node-releases@2.0.70'
-  - 'pg-boss@12.43.0'
-  - 'pnpm@12.30.1'
-  - 'react-native-css@0.0.0-nightly.f4c68a5'
-  - 'sax@2.0.0'
-  - 'vite-plus@1.11.1'
-  - 'ws@7.5.16 || 8.23.4'
+  # GHSA-6jp5-wpxx-g65c and related advisories. Remove after 2027-01-03 18:30 UTC.
+  - 'node-forge@1.5.0'

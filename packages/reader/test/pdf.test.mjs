@@ -401,8 +401,14 @@ try {
     const jumped = await t.scrollTop();
     await t.send({ type: 'step', dir: 1 });
     await t.send({ type: 'goToPage', page: 30 });
+    // Until a frame shows the jump. A step in the same frame as the jump, which only a script can manage, is
+    // stopped by the browser together with the scroll that the jump cancelled.
+    await t.page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
     await t.send({ type: 'step', dir: 1 });
-    await t.settle(1500);
+    await t.waitFor(async () => (await t.scrollTop()) - jumped > screen * 0.5, 'a screen on');
+    await t.settle(800);
     const on = (await t.scrollTop()) - jumped;
     assert.ok(on > screen * 0.5 && on < screen * 1.2, `${on} past the page`);
     await t.close();

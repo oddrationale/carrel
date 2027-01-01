@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { spanFrom } from '@carrel/client';
 import type { ReaderHandle } from '@carrel/reader';
 import type { AlignmentResponse, AlignmentSpan, BookDetail, ReadAlong } from '@carrel/shared';
 import { api, errorMessage, qk, queryClient } from '../lib/api';
@@ -115,7 +116,11 @@ export function useReadAlong({
         }
         if (opts.fromAudio) {
           armed.current = true;
-          const synced = spanIndexAt(al.spans, audio.getSnapshot().positionMs) != null;
+          const ms = audio.getSnapshot().positionMs;
+          const synced = spanIndexAt(al.spans, ms) != null;
+          // In a stretch that isn't synced, such as an introduction: turn to where the text goes on.
+          const next = synced ? null : spanFrom(al.spans, ms);
+          if (next != null) await r.readAlong.highlight(next);
           setState((s) => ({ ...s, loading: false, synced }));
           return;
         }

@@ -28,6 +28,7 @@ import { Text } from '@/components/Text';
 import { TranscriptSheet } from '@/components/TranscriptSheet';
 import { clock, timeLeft } from '@/lib/format';
 import { openReader } from '@/lib/navigation';
+import { isSynced } from '@/lib/read-along';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSnackbarInset } from '@/ui/Snackbar';
 
@@ -148,10 +149,10 @@ export default function PlayerScreen() {
   const readAlong = () => {
     if (fromReader) return router.back();
     if (!detail.data) return;
-    // Following a narration: keep the audio where it is and let the text catch up. Otherwise switch to
-    // the narrated edition, starting from the reading place.
+    // A synced recording: keep the audio where it is and let the text catch up. Otherwise switch to the
+    // book's read-along one, starting from the reading place.
     openReader(detail.data, {
-      readAlong: edition?.narration ? 'audio' : 'reading',
+      readAlong: isSynced(detail.data, book.editionId) ? 'audio' : 'reading',
       // The synced ebook, which may not be the one Read opens.
       ...(pair ? { editionId: pair.ebookEditionId } : {}),
     });

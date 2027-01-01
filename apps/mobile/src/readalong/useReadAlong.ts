@@ -1,9 +1,15 @@
-import type { AlignmentResponse, AlignmentSpan, BookDetail } from '@carrel/client';
+import {
+  spanFrom,
+  type AlignmentResponse,
+  type AlignmentSpan,
+  type BookDetail,
+} from '@carrel/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { player } from '@/audio';
 import { playBook, useNowPlaying } from '@/audio/nowPlaying';
+import { isSynced } from '@/lib/read-along';
 import { useSession } from '@/session/SessionProvider';
 
 /** Index of the span playing at `ms`, or null in an unsynced stretch. Spans are sorted and don't overlap. */
@@ -32,7 +38,8 @@ player.subscribe((e) => {
   clock.rate = e.state.rate || 1;
 });
 function positionNow() {
-  if (!clock.playing) return clock.pos;
+  // (Paused before this module was loaded, there was no status update to take it from.)
+  if (!clock.playing) return player.getState().positionMs;
   return clock.pos + Math.min(1000, Date.now() - clock.at) * clock.rate;
 }
 
@@ -54,8 +61,8 @@ type Send = (cmd: Record<string, unknown>) => void;
 /**
  * Read-along in the reader: the aligned (narrated) audiobook drives the reader's spoken highlight
  * (bridge: setSpans / highlight / clearReadAlong / spanAt / spanOnScreen in, readAlongSeek / spanAt /
- * spanOnScreen out), and a tap on a paragraph seeks the audio. The audiobook is the narration loaded now (if it belongs to this
- * book), else the book's read-along one. A PDF has none.
+ * spanOnScreen out), and a tap on a paragraph seeks the audio. The audiobook is the one loaded now if it belongs to this
+ * book and is synced, else the book's read-along one. A PDF has none.
  */
 export function useReadAlong({
   book,
@@ -70,10 +77,8 @@ export function useReadAlong({
 }) {
   const { client, phone } = useSession();
   const np = useNowPlaying();
-  const loadedNarration =
-    book &&
-    np.book?.bookId === book.id &&
-    book.editions.find((e) => e.id === np.book!.editionId)?.narration
+  const loaded =
+    book && np.book?.bookId === book.id && isSynced(book, np.book.editionId, ebookEditionId)
       ? np.book.editionId
       : undefined;
   const fallback =
@@ -81,7 +86,7 @@ export function useReadAlong({
       ? book.readAlong.audioEditionId
       : undefined;
   const pdf = book?.editions.find((e) => e.id === ebookEditionId)?.format === 'pdf';
-  const audioEditionId = pdf ? undefined : (loadedNarration ?? fallback);
+  const audioEditionId = pdf ? undefined : (loaded ?? fallback);
 
   const [on, setOn] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -151,8 +156,8 @@ export function useReadAlong({
 
   /**
    * Where the audio starts. 'reading': where it was, if that is on the page now (so pausing and starting
-   * again goes on from the same words), else at the top of the page. 'audio': follow wherever the audio
-   * is. A place: at those words.
+   * again goes on from the same words), else at the top of the page. 'audio': the audio stays where it is
+   * and the text goes there. A place: at those words.
    */
   const start = useCallback(
     async (from: 'reading' | 'audio' | ReaderPlace) => {
@@ -175,8 +180,11 @@ export function useReadAlong({
         setOn(true);
         const loaded = np.book?.editionId === audioEditionId && !player.getState().idle;
         if (from === 'audio') {
+          const ms = await audioPlace(audioEditionId);
           if (!loaded)
             await playBook({ client, phone }, book, { editionId: audioEditionId, autoplay: true });
+          // Also from a stretch that isn't synced, such as an introduction: the page shows what's next.
+          highlight(spanFrom(al.spans, ms ?? 0));
         } else {
           let startAtMs: number | undefined;
           let i: number | null = null;

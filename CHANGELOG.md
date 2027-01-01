@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.52.1](https://github.com/oddrationale/carrel/compare/v0.52.0...v0.52.1) (2027-01-01)
+
+
+### Fixed
+
+* Read along from the player starts where you are listening ([#509](https://github.com/oddrationale/carrel/issues/509)) ([58dc7a2](https://github.com/oddrationale/carrel/commit/58dc7a220feac9c2ef894cb8eedf1e0b678bbafb))
+
 ## [0.52.0](https://github.com/oddrationale/carrel/compare/v0.51.0...v0.52.0) (2026-12-31)
 
 

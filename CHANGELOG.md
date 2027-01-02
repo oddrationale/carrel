@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.0](https://github.com/oddrationale/carrel/compare/v0.52.1...v0.53.0) (2027-01-02)
+
+
+### New
+
+* Search inside PDFs ([#511](https://github.com/oddrationale/carrel/issues/511)) ([d37781d](https://github.com/oddrationale/carrel/commit/d37781de52e4495fe34d87d87f3da9535c0465e1))
+
 ## [0.52.1](https://github.com/oddrationale/carrel/compare/v0.52.0...v0.52.1) (2027-01-01)
 
 

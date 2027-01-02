@@ -31,7 +31,7 @@ import { isIOS, setStatusBarColor } from '../lib/ios';
 import { pct, plural } from '../lib/format';
 import { Spinner } from '../components/ui';
 import { ReadAlongBar, useReadAlong } from '../audio/ReadAlong';
-import { useAudio, usePlayButton } from '../audio/engine';
+import { audio, useAudio, usePlayButton } from '../audio/engine';
 import { useSnack } from '../components/Snackbar';
 import { lookUpPlace } from '../lib/places';
 import { useSavePlace } from '../lib/save-place';
@@ -240,6 +240,8 @@ function ReaderView({
     book,
     currentHref: loc?.locator.href,
   });
+  const alongOn = useRef(false);
+  alongOn.current = along.state.on;
   const seekRef = useRef(along.seekToSpan);
   seekRef.current = along.seekToSpan;
   const autoAlong = useRef(search.along === 1);
@@ -306,7 +308,8 @@ function ReaderView({
       onRelocate(e) {
         awake.touched();
         setLoc(e);
-        placed(e);
+        // (The voice goes back a little after a pause; their reading place doesn't.)
+        if (!(alongOn.current && audio.hearingAgain)) placed(e);
       },
       onToc: (items) => setToc(items),
       onBookmarks: marks.setHere,

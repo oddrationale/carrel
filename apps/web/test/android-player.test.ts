@@ -1705,6 +1705,29 @@ describe('after a pause, on the phone', () => {
     expect(saved()).toBe(62_000);
   });
 
+  it('does not go back again when paused just short of the saved place', async () => {
+    const lib = library();
+    await playBook(lib, book, { editionId: 'a' });
+    heard(2);
+    heard(60);
+    progressPlayer.pause();
+    heard(60);
+    await settle();
+    vi.setSystemTime(Date.now() + 2 * 60 * MINUTE);
+    progressPlayer.play();
+    heard(60);
+    await settle();
+    // (Played up to there, which is no jump.)
+    for (let seconds = 41; seconds <= 59; seconds += 3) heard(seconds);
+    progressPlayer.pause();
+    heard(59);
+    progressPlayer.play();
+    heard(59);
+    await settle();
+    expect(progressPlayer.getState().positionMs).toBe(59_000);
+    expect(phone.lastPlace('a')?.locator.audioMs).toBe(60_000);
+  });
+
   it('does not go back from a place they chose', async () => {
     const lib = library();
     await playBook(lib, book, { editionId: 'a' });

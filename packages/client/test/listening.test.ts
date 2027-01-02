@@ -27,6 +27,10 @@ describe('going on after a pause', () => {
     expect(resumeAt({ ms: 3000, at: 0 }, 3000, 48 * 60 * MIN, [0])).toBe(0);
   });
 
+  it('does not go back again while a place is still held', () => {
+    expect(resumeAt({ ms: 100_000, at: 0 }, 99_000, 48 * 60 * MIN, [0], 100_000)).toBe(99_000);
+  });
+
   it('leaves a place they chose during the pause alone', () => {
     expect(resumeAt({ ms: 100_000, at: 0 }, 400_000, 48 * 60 * MIN, [0])).toBe(400_000);
     expect(resumeAt(null, 400_000, 48 * 60 * MIN, [0])).toBe(400_000);

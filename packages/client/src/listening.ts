@@ -25,15 +25,17 @@ const REWINDS = [
 
 /**
  * Where to go on after a pause: a little earlier, the longer it was. Only from the place they paused at (else
- * they chose another one), and never before one of `starts` (of the chapter and of the file).
+ * they chose another one), and never before one of `starts` (of the chapter and of the file). Not again while a
+ * place is `held`: the one they were at before going back, kept until they are past it or choose another.
  */
 export function resumeAt(
   pause: Pause | null,
   positionMs: number,
   now: number,
   starts: readonly number[],
+  held: number | null = null,
 ): number {
-  if (!pause || Math.abs(positionMs - pause.ms) > 1500) return positionMs;
+  if (held !== null || !pause || Math.abs(positionMs - pause.ms) > 1500) return positionMs;
   const back = REWINDS.find(([after]) => now - pause.at >= after)?.[1];
   if (!back) return positionMs;
   const floor = starts.reduce((f, s) => (s <= positionMs && s > f ? s : f), 0);

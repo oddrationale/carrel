@@ -876,6 +876,24 @@ describe('after a pause', () => {
     await vi.waitFor(() => expect(saved()).toBe(61_000));
   });
 
+  it('does not go back again when paused just short of the saved place', async () => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(60);
+    audio.pause();
+    await vi.waitFor(() => expect(saved()).toBe(60_000));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+    audio.play();
+    el.at(59);
+    audio.pause();
+    audio.play();
+    expect(el.currentTime).toBe(59);
+    el.at(59.5);
+    audio.pause();
+    expect(puts()).toHaveLength(1);
+  });
+
   it('does not go back from a place they chose', async () => {
     const audio = await start(ANDROID);
     current(audio).at(60);

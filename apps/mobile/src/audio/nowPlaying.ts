@@ -217,7 +217,7 @@ function noteJump(from: number, to: number) {
 /** Where to go on from `positionMs`, a little before it after a pause. */
 function afterPause(positionMs: number, chapters: Chapter[]) {
   const starts = [...tracks, ...chapters].map((x) => x.startMs);
-  const ms = resumeAt(pause, positionMs, Date.now(), starts);
+  const ms = resumeAt(pause, positionMs, Date.now(), starts, held);
   setPause(null);
   if (ms < positionMs) held = positionMs;
   return ms;
@@ -600,6 +600,12 @@ async function lookElsewhere(
   onElsewhere?.(there, () => {
     if (stillLoaded()) void player.seekTo(ms);
   });
+}
+
+/** Playing a part again after a pause: where the text goes meanwhile isn't reading. */
+export function hearingAgain() {
+  const { playing, waiting } = player.getState();
+  return held !== null && (playing || waiting);
 }
 
 export function setRate(rate: number) {

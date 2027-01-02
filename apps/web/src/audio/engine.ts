@@ -285,6 +285,11 @@ class AudioEngine {
     this.listeners.forEach((l) => l());
   }
 
+  /** Playing a part again after a pause: where the text goes meanwhile isn't reading. */
+  get hearingAgain() {
+    return this.held !== null && this.wantsToPlay;
+  }
+
   /** The underlying element (tests and devtools). */
   get element() {
     return this.el;
@@ -857,6 +862,7 @@ class AudioEngine {
       positionMs,
       Date.now(),
       [...tracks, ...chapters].map((x) => x.startMs),
+      this.held,
     );
     if (back >= positionMs) return;
     this.held = positionMs;

@@ -32,6 +32,8 @@ export function fold(raw: string) {
 }
 
 const AROUND = 50;
+/** Enough of the text for that, with white space. Not all of it: a page can have thousands of matches. */
+const NEAR = 4 * AROUND;
 
 /** As one would write it on one line. */
 const oneLine = (raw: string) => raw.replace(/[-\u00ad\u2010]\n/g, '').replace(/\s+/g, ' ');
@@ -41,13 +43,13 @@ export function* findIn(raw: string, wanted: string) {
   const { text, from, to } = fold(raw);
   for (let i = text.indexOf(wanted); i >= 0; i = text.indexOf(wanted, i + wanted.length)) {
     const [start, end] = [from[i]!, to[i + wanted.length - 1]!];
-    const pre = oneLine(raw.slice(0, start)).trimStart();
+    const pre = oneLine(raw.slice(Math.max(0, start - NEAR), start)).trimStart();
     const match = oneLine(raw.slice(start, end));
-    const post = oneLine(raw.slice(end)).trimEnd();
+    const post = oneLine(raw.slice(end, end + NEAR)).trimEnd();
     const words: Pick<SearchHit, 'pre' | 'match' | 'post'> = {
-      pre: pre.length > AROUND ? `…${pre.slice(-AROUND)}` : pre,
+      pre: start > NEAR || pre.length > AROUND ? `…${pre.slice(-AROUND)}` : pre,
       match,
-      post: post.length > AROUND ? `${post.slice(0, AROUND)}…` : post,
+      post: raw.length > end + NEAR || post.length > AROUND ? `${post.slice(0, AROUND)}…` : post,
     };
     yield { start, end, ...words };
   }

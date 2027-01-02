@@ -284,7 +284,8 @@ export default function PdfReaderView({
       <div className="relative min-h-0 flex-1">
         <div
           ref={host}
-          className="absolute inset-0"
+          // Beside the search panel: a match can be anywhere on a page.
+          className={`absolute inset-0 ${panel === 'search' ? 'min-[900px]:right-[400px]' : ''}`}
           data-testid="reader-host"
           onPointerDownCapture={selection.onPointer}
         />

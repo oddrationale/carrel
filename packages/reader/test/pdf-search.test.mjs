@@ -33,6 +33,13 @@ assert.deepEqual(found('America the', 'cat'), []);
   assert.match(hit.post, /^thing to see x .*…$/);
 }
 
+{
+  const raw = 'a few words '.repeat(4000);
+  const start = performance.now();
+  assert.equal([...findIn(raw, 'w')].length, 8000);
+  assert.ok(performance.now() - start < 1000, 'many matches on a page take no time');
+}
+
 const pages = Array.from({ length: 1000 }, () => ({}));
 pages[11] = { lines: ['Above', ...Array(25).fill('Nothing'), 'A light-', 'house keeper'] };
 pages[29] = { lines: ['A Lighthouse, a lighthouse'] };

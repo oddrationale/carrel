@@ -1,8 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { API_LEVEL_HEADER, type Moment } from '@carrel/client';
+import {
+  addJump,
+  API_LEVEL_HEADER,
+  resumeAt,
+  skipSeconds,
+  type PlayerJump,
+  type Moment,
+  type Pause,
+} from '@carrel/client';
 import type { AudioTrack, BookDetail, Chapter, Progress } from '@carrel/shared';
 import { api, qk, queryClient } from '../lib/api';
 import { isIOS } from '../lib/ios';
+import { readPref, writePref } from '../lib/prefs';
 import {
   lookUpPlace,
   places,
@@ -42,6 +51,8 @@ export interface AudioSnapshot {
   reconnecting: boolean;
   rate: number;
   sleep: SleepTimer;
+  /** Where they jumped from, in this audiobook. */
+  jumps: PlayerJump[];
   error: string | null;
 }
 
@@ -60,10 +71,16 @@ const PREPARE_SEC = 60;
 /** iOS, with the screen locked: start the next file this long before the current one ends. */
 const OVERLAP_SEC = 0.4;
 
-function readRate(): number {
-  const r = Number(localStorage.getItem(RATE_KEY));
+/** The book's own speed, else the last one chosen. */
+function readRate(bookId?: string): number {
+  const own = bookId ? localStorage.getItem(`${RATE_KEY}.${bookId}`) : null;
+  const r = Number(own ?? localStorage.getItem(RATE_KEY));
   return r >= 0.5 && r <= 3 ? r : 1;
 }
+
+/** Of whoever is signed in: places in a book are theirs. */
+const pausedKey = (editionId: string) => `audio.paused.${places.person}.${editionId}`;
+const jumpsKey = (editionId: string) => `audio.jumps.${places.person}.${editionId}`;
 
 /**
  * iOS: this is what the user is listening to, not a sound effect. It goes on with the screen locked and
@@ -101,9 +118,12 @@ class AudioEngine {
     reconnecting: false,
     rate: readRate(),
     sleep: { kind: 'off' },
+    jumps: [],
     error: null,
   };
   private trackIndex = -1;
+  /** Back after a pause, they hear again from before this place. It stays the saved one until they are past it. */
+  private held: number | null = null;
   private pendingSeekSec: number | null = null;
   private lastSavedAt = 0;
   private lastSavedMs = -1;
@@ -129,7 +149,10 @@ class AudioEngine {
   constructor() {
     this.el = this.makeElement();
     if (isIOS) this.spare = this.makeElement();
-    window.addEventListener('pagehide', () => void this.save(true, true));
+    window.addEventListener('pagehide', () => {
+      if (this.snap.playing) this.notePause();
+      void this.save(true, true);
+    });
     window.addEventListener('offline', () => {
       if (this.trackIndex >= 0) this.interruptedAt ??= this.moved.at;
     });
@@ -165,6 +188,7 @@ class AudioEngine {
         el.pause();
         return;
       }
+      if (!this.wantsToPlay) this.rewind();
       this.wantsToPlay = true;
       this.set({ playing: true, error: null });
       this.updatePositionState(true);
@@ -188,6 +212,7 @@ class AudioEngine {
         (this.wantsToPlay && navigator.onLine === false)
       )
         return;
+      if (this.snap.playing) this.notePause();
       this.wantsToPlay = false;
       this.clearStall();
       this.set({ playing: false, loading: false });
@@ -290,6 +315,7 @@ class AudioEngine {
       if (autoplay) this.play();
       return;
     }
+    if (this.snap.playing) this.notePause();
     if (this.snap.editionId) void this.save(true);
     this.cancelRecovery();
     this.interruptedAt = null;
@@ -366,6 +392,17 @@ class AudioEngine {
     const saved = progress?.locator.audioMs ?? 0;
     let start = opts.startMs ?? saved;
     if (start >= durationMs - 1000) start = 0;
+    this.held = null;
+    // Going on from the saved place, after a pause.
+    if (opts.startMs == null && this.wantsToPlay) {
+      const back = resumeAt(
+        readPref<Pause | null>(pausedKey(editionId), null),
+        start,
+        Date.now(),
+        [...tracks, ...chapters].map((x) => x.startMs),
+      );
+      if (back < start) [this.held, start] = [start, back];
+    }
     this.trackIndex = -1;
     this.set({
       editionId,
@@ -385,6 +422,8 @@ class AudioEngine {
       durationMs,
       positionMs: start,
       sleep: { kind: 'off' },
+      rate: readRate(book?.id),
+      jumps: readPref<PlayerJump[]>(jumpsKey(editionId), []),
     });
     this.moved = places.moved();
     if (progress) this.moved.at = Date.parse(progress.updatedAt);
@@ -400,7 +439,9 @@ class AudioEngine {
 
   /** Stop and forget the current audiobook (hides the mini player). */
   close(save = true) {
+    if (save && this.snap.playing) this.notePause();
     if (save) void this.save(true);
+    this.held = null;
     this.cancelRecovery();
     window.clearTimeout(this.saveTimer);
     this.interruptedAt = null;
@@ -694,6 +735,7 @@ class AudioEngine {
     this.unlock();
     this.set({});
     if (this.fetching) return; // It starts once the tracks are here.
+    if (!this.snap.playing) this.rewind();
     if (!this.snap.tracks.length) {
       // They couldn't be fetched last time: try again.
       this.load(this.snap.editionId).catch(() => this.set({ error: 'Can’t load this audiobook.' }));
@@ -711,6 +753,7 @@ class AudioEngine {
     } else void this.playEl();
   }
   pause() {
+    if (this.snap.playing) this.notePause();
     this.wantsToPlay = false;
     this.allowNativeResume = false;
     this.reloadNeeded ||= this.snap.reconnecting;
@@ -727,6 +770,7 @@ class AudioEngine {
   }
   seek(ms: number, { moved = true } = {}) {
     const clamped = Math.max(0, Math.min(this.snap.durationMs - 250, ms));
+    this.noteJump(clamped);
     if (this.reloadNeeded) {
       if (moved) this.markPlace();
       this.trackIndex = this.trackAt(clamped);
@@ -740,6 +784,13 @@ class AudioEngine {
   }
   skip(deltaMs: number) {
     this.seek(this.snap.positionMs + deltaMs);
+  }
+  /** As far as they chose in Settings. */
+  back() {
+    this.skip(-skipSeconds(readPref('skipBack', 30)) * 1000);
+  }
+  forward() {
+    this.skip(skipSeconds(readPref('skipForward', 30)) * 1000);
   }
   chapterIndexAt(ms = this.snap.positionMs): number {
     const c = this.snap.chapters;
@@ -773,6 +824,8 @@ class AudioEngine {
       el.defaultPlaybackRate = rate;
     }
     localStorage.setItem(RATE_KEY, String(rate));
+    const bookId = this.snap.book?.id;
+    if (bookId) localStorage.setItem(`${RATE_KEY}.${bookId}`, String(rate));
     this.set({ rate });
     this.updatePositionState(true);
   }
@@ -786,6 +839,41 @@ class AudioEngine {
     const endsAt = Date.now() + kind * 60_000;
     this.sleepTimer = window.setTimeout(() => this.pauseForSleep(), kind * 60_000);
     this.set({ sleep: { kind: 'time', endsAt, minutes: kind } });
+  }
+
+  private notePause() {
+    const { editionId, positionMs } = this.snap;
+    // (While they hear a part again, the pause before it stays the one that counts.)
+    if (editionId && this.held === null)
+      writePref(pausedKey(editionId), { ms: Math.round(positionMs), at: Date.now() });
+  }
+
+  /** Play after a pause starts a little earlier, without that becoming their place. */
+  private rewind() {
+    const { editionId, positionMs, tracks, chapters } = this.snap;
+    if (!editionId || !tracks.length) return;
+    const back = resumeAt(
+      readPref<Pause | null>(pausedKey(editionId), null),
+      positionMs,
+      Date.now(),
+      [...tracks, ...chapters].map((x) => x.startMs),
+    );
+    if (back >= positionMs) return;
+    this.held = positionMs;
+    if (this.reloadNeeded) this.set({ positionMs: back });
+    else this.loadAt(back, false, { moved: false });
+  }
+
+  /** They are going from where they are to `to`. */
+  private noteJump(to: number) {
+    this.held = null;
+    const { editionId, positionMs, tracks } = this.snap;
+    if (!editionId || !tracks.length || Math.abs(to - positionMs) < 1000) return;
+    const jumps = addJump(this.snap.jumps, positionMs, to, Date.now());
+    writePref(jumpsKey(editionId), jumps);
+    // (A place that was chosen isn't rewound, also when they come back to it.)
+    writePref(pausedKey(editionId), null);
+    this.set({ jumps });
   }
 
   private markPlace() {
@@ -813,6 +901,7 @@ class AudioEngine {
       this.pendingSeekSec = null;
     }
     const ms = track.startMs + this.el.currentTime * 1000;
+    if (this.held !== null && ms >= this.held) this.held = null;
     const moved = ms - this.snap.positionMs;
     if (Math.abs(moved) >= 1) this.markPlace();
     if (moved > 0 && this.wantsToPlay && !this.el.paused) {
@@ -877,6 +966,7 @@ class AudioEngine {
     const { editionId, durationMs, chapters } = this.snap;
     if (!editionId || !durationMs || !this.snap.tracks.length || !this.placeChanged) return;
     const ms = Math.round(this.snap.positionMs);
+    if (this.held !== null && ms < this.held) return;
     if (!refresh && Math.abs(ms - this.lastSavedMs) < 1000) return;
     this.placeChanged = false;
     this.lastSavedMs = ms;
@@ -909,6 +999,7 @@ class AudioEngine {
     this.interruptedAt = null;
     this.stopWithError('Playing on another device.');
     const ms = progress.locator.audioMs ?? Math.round(progress.fraction * this.snap.durationMs);
+    this.noteJump(ms);
     this.moved = { ...places.moved(), at: Date.parse(progress.updatedAt) };
     this.lastSavedMs = ms;
     this.trackIndex = this.trackAt(ms);
@@ -931,8 +1022,8 @@ class AudioEngine {
     on('play', () => this.play());
     on('pause', () => this.pause());
     on('stop', () => this.pause());
-    on('seekbackward', (d) => this.skip(-(d.seekOffset ?? 30) * 1000));
-    on('seekforward', (d) => this.skip((d.seekOffset ?? 30) * 1000));
+    on('seekbackward', (d) => (d.seekOffset ? this.skip(-d.seekOffset * 1000) : this.back()));
+    on('seekforward', (d) => (d.seekOffset ? this.skip(d.seekOffset * 1000) : this.forward()));
     on('previoustrack', () => this.prevChapter());
     on('nexttrack', () => this.nextChapter());
     on('seekto', (d) => {

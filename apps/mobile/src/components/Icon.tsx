@@ -170,7 +170,10 @@ export function Icon({
   size = 24,
   color,
   strokeWidth = 1.5,
+  seconds = 30,
 }: {
+  /** On the skip icons. */
+  seconds?: number;
   name: IconName;
   size?: number;
   color: string;
@@ -216,7 +219,7 @@ export function Icon({
           stroke="none"
           fill={color}
         >
-          30
+          {seconds}
         </SvgText>
       ) : null}
     </Svg>

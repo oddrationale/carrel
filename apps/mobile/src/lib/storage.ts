@@ -3,6 +3,8 @@ import * as SecureStore from 'expo-secure-store';
 /** Small key/value store on top of expo-secure-store (keys: letters, digits, ".", "-", "_"). */
 export const storage = {
   get: (key: string) => SecureStore.getItemAsync(key),
+  /** Read at once, for the player: it has to know before it starts. */
+  getNow: (key: string) => SecureStore.getItem(key),
   set: (key: string, value: string) => SecureStore.setItemAsync(key, value),
   remove: (key: string) => SecureStore.deleteItemAsync(key),
   async getJSON<T>(key: string): Promise<T | null> {
@@ -35,7 +37,10 @@ export const KEYS = {
   readerVolumeButtons: 'carrel.readerVolumeButtons',
   booksView: 'carrel.booksView',
   booksSort: 'carrel.booksSort',
+  /** The last chosen speed; a book's own has `.<bookId>` after it. */
   playbackRate: 'carrel.playbackRate',
+  skipBack: 'carrel.skipBack',
+  skipForward: 'carrel.skipForward',
   /** Whether they were asked about notifications: lib/askToNotify.ts */
   askedToNotify: 'carrel.askedToNotify',
 } as const;

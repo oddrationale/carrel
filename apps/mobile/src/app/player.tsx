@@ -1,4 +1,4 @@
-import { editionName, readEdition, type Bookmark } from '@carrel/client';
+import { earlierPlaces, editionName, readEdition, type Bookmark } from '@carrel/client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -86,7 +86,7 @@ export default function PlayerScreen() {
   const { width, height } = useWindowDimensions();
   const { colors } = useTheme();
   const cover = useCoverSource();
-  const { book, sleep } = useNowPlaying();
+  const { book, sleep, jumps, skipBack, skipForward } = useNowPlaying();
   const st = usePlayerState();
   const button = usePlayButton();
   const detail = useBook(book?.bookId);
@@ -169,12 +169,12 @@ export default function PlayerScreen() {
     .filter(Boolean)
     .join(' · ');
 
-  /** By the chapters as they are now: a bookmark moves when a chapter's audio is replaced. */
-  const where = (b: Bookmark) => {
-    const ms = msOf(b.locator);
+  const whereAt = (ms: number) => {
     const { chapter: c } = chapterAt(chapters, ms);
     return [...(c?.title ? [c.title] : []), clock(ms - (c?.startMs ?? 0))];
   };
+  /** By the chapters as they are now: a bookmark moves when a chapter's audio is replaced. */
+  const where = (b: Bookmark) => whereAt(msOf(b.locator));
   const bookmarkHere = () => {
     const ms = Math.round(player.getState().positionMs);
     addBookmark({
@@ -304,8 +304,9 @@ export default function PlayerScreen() {
           <IconButton
             icon="replay30"
             size={28}
-            label="Back 30 seconds"
-            onPress={() => void player.seekBy(-30_000)}
+            seconds={skipBack}
+            label={`Back ${skipBack} seconds`}
+            onPress={() => void player.skipBack()}
           />
           <Pressable
             accessibilityRole="button"
@@ -319,8 +320,9 @@ export default function PlayerScreen() {
           <IconButton
             icon="forward30"
             size={28}
-            label="Forward 30 seconds"
-            onPress={() => void player.seekBy(30_000)}
+            seconds={skipForward}
+            label={`Forward ${skipForward} seconds`}
+            onPress={() => void player.skipForward()}
           />
           <IconButton icon="skipNext" label="Next chapter" onPress={nextChapter} />
         </View>
@@ -356,6 +358,11 @@ export default function PlayerScreen() {
       <Sheet visible={sheet === 'chapters'} onClose={() => setSheet(null)} title={book.title}>
         <ContentsTabs
           label="Chapters"
+          history={earlierPlaces(jumps).map((ms) => ({ ms, parts: whereAt(ms) }))}
+          onReturn={(ms) => {
+            setSheet(null);
+            void player.seekTo(ms).then(() => player.play());
+          }}
           bookmarks={bookmarks}
           where={where}
           onPick={(b) => {

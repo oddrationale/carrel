@@ -8,6 +8,7 @@ import {
   scopeLabel,
   timeZoneLabel,
   type PeopleResponse,
+  SKIP_CHOICES,
 } from '@carrel/client';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
@@ -30,6 +31,7 @@ import {
   useSources,
   useUpdateSettings,
 } from '@/api/queries';
+import { setSkip, useNowPlaying } from '@/audio/nowPlaying';
 import { Button } from '@/components/Button';
 import { LargeTitleScreen } from '@/components/Screen';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
@@ -106,8 +108,11 @@ export default function SettingsScreen() {
       ),
   });
   const snack = useSnackbar();
-  const [sheet, setSheet] = useState<null | 'appearance' | 'ask' | 'newCards' | 'server'>(null);
+  const [sheet, setSheet] = useState<
+    null | 'appearance' | 'ask' | 'newCards' | 'server' | 'skipBack' | 'skipForward'
+  >(null);
   const [address, setAddress] = useState('');
+  const { skipBack, skipForward } = useNowPlaying();
   const [addressErr, setAddressErr] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
 
@@ -301,6 +306,18 @@ export default function SettingsScreen() {
 
         <GroupLabel>App</GroupLabel>
         <ListRow
+          title="Skip back"
+          value={`${skipBack} s`}
+          chevron
+          onPress={() => setSheet('skipBack')}
+        />
+        <ListRow
+          title="Skip forward"
+          value={`${skipForward} s`}
+          chevron
+          onPress={() => setSheet('skipForward')}
+        />
+        <ListRow
           title="Appearance"
           value={APPEARANCE.find((a) => a.value === preference)?.label}
           chevron
@@ -337,6 +354,17 @@ export default function SettingsScreen() {
         value={preference}
         onChange={pickAppearance}
       />
+      {(['skipBack', 'skipForward'] as const).map((which) => (
+        <ChoiceSheet
+          key={which}
+          visible={sheet === which}
+          onClose={() => setSheet(null)}
+          title={which === 'skipBack' ? 'Skip back' : 'Skip forward'}
+          options={SKIP_CHOICES.map((s) => ({ value: s, label: `${s} seconds` }))}
+          value={which === 'skipBack' ? skipBack : skipForward}
+          onChange={(s) => setSkip(which, s)}
+        />
+      ))}
       <ChoiceSheet
         visible={sheet === 'ask'}
         onClose={() => setSheet(null)}

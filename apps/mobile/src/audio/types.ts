@@ -78,6 +78,11 @@ export interface CarrelPlayer {
   seekTo(ms: number): Promise<void>;
   /** Relative seek (e.g. ±30 s). */
   seekBy(deltaMs: number): Promise<void>;
+  /** As far as they chose in Settings. */
+  skipBack(): Promise<void>;
+  skipForward(): Promise<void>;
+  /** In seconds; also for the lock screen and notification. */
+  setSkips(back: number, forward: number): void;
   setRate(rate: number): void;
   /** Update lock-screen metadata (e.g. when the chapter changes). */
   setNowPlaying(meta: NowPlaying): void;

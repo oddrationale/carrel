@@ -18,7 +18,7 @@ function base({ size = 24, ...rest }: P) {
   };
 }
 
-export function Replay30(p: P) {
+export function Replay({ seconds, ...p }: P & { seconds: number }) {
   return (
     <svg {...base(p)}>
       <path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5" />
@@ -33,13 +33,13 @@ export function Replay30(p: P) {
         fill="currentColor"
         fontFamily="Instrument Sans Variable, Instrument Sans, sans-serif"
       >
-        30
+        {seconds}
       </text>
     </svg>
   );
 }
 
-export function Forward30(p: P) {
+export function Forward({ seconds, ...p }: P & { seconds: number }) {
   return (
     <svg {...base(p)}>
       <path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5" />
@@ -54,7 +54,7 @@ export function Forward30(p: P) {
         fill="currentColor"
         fontFamily="Instrument Sans Variable, Instrument Sans, sans-serif"
       >
-        30
+        {seconds}
       </text>
     </svg>
   );

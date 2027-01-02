@@ -177,6 +177,7 @@ function BookmarkDialog({
 export function ContentsTabs({
   marks,
   highlights,
+  history,
   pal,
   label,
   onGo,
@@ -185,6 +186,8 @@ export function ContentsTabs({
   marks: Bookmarks;
   /** Only where there can be any */
   highlights?: Highlights;
+  /** In the player: where they jumped from, newest first. */
+  history?: { ms: number; parts: string[] }[];
   /** The page's colours. No `pal`: the app's, in a dialog. */
   pal?: Pal;
   /** What the first tab is called, as the button that opens the panel. */
@@ -192,7 +195,7 @@ export function ContentsTabs({
   onGo: (locator: Pick<Locator, 'cfi' | 'href' | 'audioMs'>) => void;
   children: ReactNode;
 }) {
-  const [tab, setTab] = useState<'contents' | 'bookmarks' | 'highlights'>('contents');
+  const [tab, setTab] = useState<'contents' | 'bookmarks' | 'highlights' | 'history'>('contents');
   return (
     <>
       <div
@@ -225,11 +228,31 @@ export function ContentsTabs({
                   },
                 ]
               : []),
+            ...(history ? [{ value: 'history' as const, label: 'History' }] : []),
           ]}
         />
       </div>
       {tab === 'contents' ? (
         children
+      ) : tab === 'history' && history ? (
+        !history.length ? (
+          <p className="px-5 text-caption text-text-muted">No earlier places.</p>
+        ) : (
+          <ol className="flex flex-col">
+            {history.map(({ ms, parts: [title, ...rest] }) => (
+              <li key={ms}>
+                <button
+                  type="button"
+                  className="flex min-h-14 w-full flex-col justify-center px-5 py-2 text-left hover:bg-[color-mix(in_srgb,currentColor_6%,transparent)]"
+                  onClick={() => onGo({ audioMs: ms })}
+                >
+                  <span className="w-full break-words">{title}</span>
+                  <span className="text-caption text-text-muted tabular">{rest.join(' · ')}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        )
       ) : tab === 'highlights' && highlights && pal ? (
         <HighlightList marks={highlights} pal={pal} onGo={(h) => onGo(placeOfHighlight(h))} />
       ) : !marks.list.length ? (

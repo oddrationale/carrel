@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.54.0](https://github.com/oddrationale/carrel/compare/v0.53.0...v0.54.0) (2027-01-02)
+
+
+### New
+
+* Audiobooks remember their speed, and you choose how far skips jump ([#512](https://github.com/oddrationale/carrel/issues/512)) ([bf469d2](https://github.com/oddrationale/carrel/commit/bf469d2d3beec561cb8d8f4bf7ad1c4a4cfc0a21))
+
 ## [0.53.0](https://github.com/oddrationale/carrel/compare/v0.52.1...v0.53.0) (2027-01-02)
 
 

@@ -251,8 +251,8 @@ export interface ReaderHandle {
   /** Resolves once the book is open and the first place is shown. */
   readonly ready: Promise<void>;
   goTo(target: ReaderLocator | string, opts?: GoToOptions): Promise<void>;
-  /** Search the whole book. Hits arrive section by section. */
-  search(query: string): AsyncIterable<SearchHit>;
+  /** Search the whole book, until `signal` ends it. Hits arrive section by section. */
+  search(query: string, signal?: AbortSignal): AsyncIterable<SearchHit>;
   /**
    * Open a search hit given by the server (a section href + a phrase from the passage):
    * finds the phrase in that section, scrolls to it and marks it. Falls back to the section

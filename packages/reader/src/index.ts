@@ -1047,13 +1047,13 @@ export function createReader(container: HTMLElement, opts: ReaderOptions): Reade
     return searchMatcher(textWalker, { defaultLocale });
   };
 
-  async function* search(query: string): AsyncGenerator<SearchHit> {
+  async function* search(query: string, signal?: AbortSignal): AsyncGenerator<SearchHit> {
     await ready;
     const q = query.replace(/\s+/g, ' ').trim();
     if (!book || !q) return;
     const matcher = matcherFor();
     for (const [index, section] of book.sections.entries()) {
-      if (destroyed) return;
+      if (destroyed || signal?.aborted) return;
       if (!section.createDocument) continue;
       const doc = await section.createDocument();
       for (const { range, excerpt } of matcher(doc, q)) {

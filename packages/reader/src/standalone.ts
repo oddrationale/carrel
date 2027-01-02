@@ -4,6 +4,7 @@
  */
 import { createReader } from './index.js';
 import type { PdfOutMessage } from './standalone-pdf.js';
+import { type SearchResults, searchCommands } from './standalone-search.js';
 import { palettes } from './theme.js';
 import type {
   ReadAlongGranularity,
@@ -16,7 +17,6 @@ import type {
   ReaderLayout,
   ReaderLocator,
   ReaderTheme,
-  SearchHit,
   SelectionEvent,
 } from './types.js';
 
@@ -32,7 +32,7 @@ type OutMessage =
   | { type: 'ready'; title: string; sectionCount: number; layout: ReaderLayout; step: true }
   | { type: 'relocate'; [k: string]: unknown }
   | { type: 'toc'; items: unknown[] }
-  | { type: 'searchResults'; query: string; hits: SearchHit[]; total: number; done: boolean }
+  | SearchResults
   | { type: 'matchResult'; href: string; found: boolean }
   | { type: 'error'; message: string }
   | { type: 'bookmarks'; here: string[] }
@@ -109,7 +109,6 @@ const COMMANDS = new Set([
   'spanAt',
   'spanOnScreen',
 ]);
-const MAX_HITS = 300;
 
 const params = new URLSearchParams(location.search);
 const edition = params.get('edition') ?? undefined;
@@ -246,22 +245,7 @@ if (srcParam && !src) {
   });
   window.carrel = { handle, reader };
 
-  let searchRun = 0;
-  const runSearch = async (query: string) => {
-    const run = ++searchRun;
-    const hits: SearchHit[] = [];
-    let total = 0;
-    try {
-      for await (const hit of reader.search(query)) {
-        if (run !== searchRun) return;
-        total++;
-        if (hits.length < MAX_HITS) hits.push(hit);
-      }
-    } catch (err) {
-      post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
-    }
-    if (run === searchRun) post({ type: 'searchResults', query, hits, total, done: true });
-  };
+  const finder = searchCommands(reader, post);
 
   function handle(input: Command | string) {
     let cmd: Command;
@@ -286,12 +270,11 @@ if (srcParam && !src) {
       }
       case 'search': {
         const q = (cmd.query ?? cmd.q ?? '').trim();
-        if (q) void runSearch(q);
+        if (q) void finder.search(q);
         break;
       }
       case 'clearSearch':
-        searchRun++;
-        reader.clearHighlights();
+        finder.clear();
         break;
       case 'setTheme':
         setPageTheme(cmd.theme);

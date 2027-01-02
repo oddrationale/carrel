@@ -115,6 +115,63 @@ patch(
       }`,
 );
 
+// To read the text of a page, PDF.js first loads everything the page uses, its pictures too. Searching a
+// scanned book would fetch the whole file, to find that it has no text. A picture is left empty then: only
+// what it says about itself is read. (Just while that one thing is fetched: pages are drawn meanwhile.)
+patch(
+  `  makeStream(dict, cipherTransform) {
+    const lexer = this.lexer;`,
+  `  makeStream(dict, cipherTransform) {
+    if (this.xref?.withoutPictures && isName(dict.get("Subtype"), "Image")) {
+      const picture = new NullStream();
+      picture.dict = dict;
+      picture.isLeftOut = true;
+      return picture;
+    }
+    const lexer = this.lexer;`,
+);
+patch(
+  `          currentNode = this.xref.fetch(currentNode);
+        } catch (ex) {
+          if (!(ex instanceof MissingDataException)) {
+            warn(\`ObjectLoader.#walk`,
+  `          this.xref.withoutPictures = this.keys === RESOURCES_KEYS_TEXT_CONTENT;
+          try {
+            currentNode = this.xref.fetch(currentNode);
+          } finally {
+            this.xref.withoutPictures = false;
+          }
+          if (currentNode?.isLeftOut) {
+            continue;
+          }
+        } catch (ex) {
+          if (!(ex instanceof MissingDataException)) {
+            warn(\`ObjectLoader.#walk`,
+);
+patch(
+  `                xobj = xref.fetch(xobj);
+              }
+              if (!(xobj instanceof BaseStream)) {
+                throw new FormatError("XObject should be a stream");
+              }
+              const {
+                dict
+              } = xobj;`,
+  `                xref.withoutPictures = true;
+                try {
+                  xobj = xref.fetch(xobj);
+                } finally {
+                  xref.withoutPictures = false;
+                }
+              }
+              if (!(xobj instanceof BaseStream)) {
+                throw new FormatError("XObject should be a stream");
+              }
+              const {
+                dict
+              } = xobj;`,
+);
+
 const { code, errors } = await minify('pdf.worker.mjs', worker, { module: true });
 if (errors?.length) throw new Error(errors.map((e) => e.message).join('\n'));
 mkdirSync(out, { recursive: true });
@@ -122,7 +179,8 @@ writeFileSync(
   resolve(out, 'pdf.worker.mjs'),
   `/* PDF.js ${version}, Copyright Mozilla Foundation, Apache License 2.0 (see LICENSE).
    Changed for Carrel: finds pages in a flat page tree without reading the others, doesn't read a
-   contents list without end, and says when a picture was too large to show (packages/reader/scripts/build-pdfjs.mjs). */\n${code}\n`,
+   contents list without end, says when a picture was too large to show, and reads a page's text without
+   its pictures (packages/reader/scripts/build-pdfjs.mjs). */\n${code}\n`,
 );
 
 cpSync(resolve(from, 'LICENSE'), resolve(out, 'LICENSE'));

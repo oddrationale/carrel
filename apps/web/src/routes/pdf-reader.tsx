@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { ChevronDown, ChevronLeft, List, Minus, Plus, Undo2, ZoomIn } from 'lucide-react';
+import { ChevronDown, ChevronLeft, List, Minus, Plus, Search, Undo2, ZoomIn } from 'lucide-react';
 import {
   createPdfReader,
   parsePlace,
@@ -24,10 +24,11 @@ import { useSavePlace } from '../lib/save-place';
 import { useReadingAwake } from '../lib/awake';
 import { Spinner, Switch } from '../components/ui';
 import { barButton, Drawer, PALETTE, ThemeChoice, type Pal } from '../components/reader-parts';
+import { BookSearch } from '../components/BookSearch';
 import { ContentsTabs, useBookmarks, type BookmarkPlace } from '../components/Bookmarks';
 import { useHighlights, useSelection } from '../components/Highlights';
 
-type Panel = null | 'contents' | 'view';
+type Panel = null | 'contents' | 'view' | 'search';
 
 export default function PdfReaderView({
   editionId,
@@ -77,7 +78,7 @@ export default function PdfReaderView({
   const [toc, setToc] = useState<PdfTocItem[] | null>(null);
   const [zoom, setZoom] = useState<PdfZoomEvent | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
-  /** Where to go back to, after a link in the PDF or a link to this place in it. */
+  /** Where to go back to, after a link in the PDF, a search hit or a link to this place in it. */
   const [wayBack, setWayBack] = useState<{ href: string; label: string } | null>(null);
   const { saveNow, begin, placed } = useSavePlace(editionId, bookId, () =>
     readerRef.current?.flush(),
@@ -169,6 +170,11 @@ export default function PdfReaderView({
     const onKey = (e: KeyboardEvent) => {
       const r = readerRef.current;
       if (!r || !ready || e.defaultPrevented) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setPanel('search');
+        return;
+      }
       if (e.key === 'Escape' && panel) {
         setPanel(null);
         return;
@@ -261,6 +267,16 @@ export default function PdfReaderView({
             >
               <ZoomIn size={22} />
             </button>
+            <button
+              type="button"
+              className="iconbtn"
+              style={barButton(pal, panel === 'search')}
+              aria-label="Search in book"
+              aria-pressed={panel === 'search'}
+              onClick={() => setPanel(panel === 'search' ? null : 'search')}
+            >
+              <Search size={22} />
+            </button>
           </>
         )}
       </header>
@@ -268,7 +284,8 @@ export default function PdfReaderView({
       <div className="relative min-h-0 flex-1">
         <div
           ref={host}
-          className="absolute inset-0"
+          // Beside the search panel: a match can be anywhere on a page.
+          className={`absolute inset-0 ${panel === 'search' ? 'min-[900px]:right-[400px]' : ''}`}
           data-testid="reader-host"
           onPointerDownCapture={selection.onPointer}
         />
@@ -323,6 +340,22 @@ export default function PdfReaderView({
             onPictures={setPictures}
             onClose={() => setPanel(null)}
           />
+        )}
+        {panel === 'search' && (
+          <Drawer
+            pal={pal}
+            title="Search in book"
+            onClose={() => (setPanel(null), readerRef.current?.clearHighlights())}
+          >
+            <BookSearch
+              pal={pal}
+              reader={readerRef.current}
+              onPick={(hit) => {
+                void readerRef.current?.goTo(hit.href, { highlight: true });
+                if (window.innerWidth < 900) setPanel(null);
+              }}
+            />
+          </Drawer>
         )}
         {panel === 'contents' && (
           <Drawer pal={pal} title={bookTitle} onClose={() => setPanel(null)}>

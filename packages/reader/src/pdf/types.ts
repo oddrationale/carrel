@@ -1,5 +1,6 @@
 import type {
   FoundHighlight,
+  GoToOptions,
   HighlightArea,
   Passage,
   ReaderBookmark,
@@ -8,6 +9,7 @@ import type {
   ReaderTheme,
   ReaderTocItem,
   RelocateEvent,
+  SearchHit,
   SelectionEvent,
   TapEvent,
 } from '../types.js';
@@ -44,6 +46,9 @@ export interface PdfSelectionEvent extends Pick<SelectionEvent, 'text' | 'at'> {
     locator: { page: number; areas: HighlightArea[] };
   };
 }
+
+/** As for an EPUB. `href` names the page and the words on it, and `chapterLabel` is the page. */
+export type PdfSearchHit = Omit<SearchHit, 'cfi'>;
 
 export interface PdfTocItem extends ReaderTocItem {
   /** Missing until it has been looked up, and for an entry that leads nowhere. */
@@ -99,8 +104,11 @@ export interface PdfReaderOptions {
   /** A tap on a highlight, instead of `onTap`. */
   onHighlight?(id: string): void;
   onZoom?(e: PdfZoomEvent): void;
-  /** A link in the PDF was followed: where the reader was, to offer the way back. */
-  onFollow?(from: PdfRelocateEvent): void;
+  /**
+   * A link in the PDF was followed, or a search hit: where the reader was, to offer the way back. `hit`: the page of
+   * the hit. From one hit to the next it stays the place from before the first.
+   */
+  onFollow?(from: PdfRelocateEvent, hit?: number): void;
   /** Someone wants the file itself, because a picture in it is too large to show. Omit to not offer it. */
   onDownload?(): void;
   fetch?: typeof fetch;
@@ -111,9 +119,18 @@ export interface PdfReaderOptions {
 export interface PdfReaderHandle {
   /** Resolves once the first place is shown. */
   readonly ready: Promise<void>;
-  /** A saved place, `#page=12`, an entry of the contents list, or a fraction. */
-  goTo(target: ReaderLocator | string): Promise<void>;
+  /**
+   * A saved place, `#page=12`, an entry of the contents list, or a fraction. With `highlight`, the `href` of a search
+   * hit: marks it, and that isn't reading (`moved` is false).
+   */
+  goTo(target: ReaderLocator | string, opts?: GoToOptions): Promise<void>;
   goToPage(page: number): Promise<void>;
+  /** Search the whole book, page by page. A new search ends the one before. */
+  search(query: string, signal?: AbortSignal): AsyncIterable<PdfSearchHit>;
+  /** False when a search has gone through the whole book and no page had text. */
+  readonly hasText: boolean;
+  /** Takes the mark of a search hit away. */
+  clearHighlights(): void;
   /** The book's bookmarks, to hear which are on the page (`onBookmarks`). Replaces any earlier ones. */
   setBookmarks(bookmarks: ReaderBookmark[]): void;
   /** All the book's highlights: the last is on top. Replaces any earlier ones. */

@@ -4,16 +4,18 @@
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { findPassages } from '../passages.js';
-import type { HighlightArea, ReaderBookmark, ReaderLocator } from '../types.js';
+import type { GoToOptions, HighlightArea, ReaderBookmark, ReaderLocator } from '../types.js';
 import { type OpenPdf, isSmall, loadPdfjs, openPdf } from './document.js';
 import { type PdfHighlight, partOf, watchSelection } from './highlights.js';
 import type { Dest } from './page.js';
 import { type PdfPlace, formatPlace, fractionOf, parsePlace, placeFor } from './place.js';
+import { findIn, fold } from './search.js';
 import { PdfError, type PdfSource } from './source.js';
 import type {
   PdfReaderHandle,
   PdfReaderOptions,
   PdfRelocateEvent,
+  PdfSearchHit,
   PdfTocItem,
   PdfZoomEvent,
 } from './types.js';
@@ -40,6 +42,11 @@ interface OutlineNode {
 interface Entry extends PdfTocItem {
   dest: Dest | null;
 }
+
+/** The `href` of a search hit: the page, and which of its letters. */
+const FOUND = /^#page=(\d+)&found=(\d+)-(\d+)$/;
+/** How long a search may keep the browser from drawing a frame. */
+const BUSY_MS = 10;
 
 /** Where a highlight is, as it is kept. */
 const highlightPlace = (page: number, areas: HighlightArea[], pageCount: number) => ({
@@ -87,6 +94,8 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
   };
 
   let highlights: PdfHighlight[] = [];
+  /** The search hit that was gone to, and where they were before they looked at hits. */
+  let hit: { page: number; areas: HighlightArea[]; from: PdfRelocateEvent } | null = null;
   const unwatch = new AbortController();
   let selection: ReturnType<typeof watchSelection> | undefined;
 
@@ -203,9 +212,32 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
   const goToPlace = (place: PdfPlace) => {
     if (gone || !viewer) return;
     viewer.halt();
+    clearHighlights();
     viewer.goTo(place);
     onMove();
     tell();
+  };
+
+  const clearHighlights = () => {
+    hit = null;
+    viewer?.drawHighlights();
+  };
+
+  const goToHit = async (page: number, from: number, to: number) => {
+    viewer?.halt();
+    const mine = ++moves;
+    const areas = await measure(page, from, to).catch(() => []);
+    if (!viewer || gone || mine !== moves) return;
+    viewer.halt();
+    // (Where they have read until now still counts.)
+    if (moved) tell();
+    // Near the last one they are still looking for the right one.
+    const before = hit && Math.abs(viewer.page - hit.page) < 2 ? hit.from : locationNow();
+    hit = { page, areas, from: before };
+    viewer.drawHighlights();
+    viewer.goToArea(page, areas[0] ?? { x: 0, y: 0, width: 0, height: 0 });
+    tell();
+    if (before.page !== page) opts.onFollow?.(before, page);
   };
 
   /** Goes where this leads, unless they have moved by the time it is known. Returns whether it did. */
@@ -346,6 +378,7 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       small,
       look: () => ({ theme, pictures }),
       highlightsOn: (page) => highlights.filter((h) => h.page === page),
+      hitOn: (page) => (hit?.page === page ? hit.areas : []),
       ...(opts.fit ? { fit: opts.fit } : {}),
       onMove,
       onArrange: () => {
@@ -421,29 +454,72 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     open = null;
   }
 
+  /** The text of each page that was looked through, also as it is compared. */
+  const texts = new Map<number, { raw: string; folded: string }>();
+  const textOf = async (number: number) => {
+    let text = texts.get(number);
+    if (!text) {
+      await whenDrawn();
+      reopenWhenHeavy(true);
+      const { items } = await ask(async (doc) =>
+        (await doc.getPage(number)).getTextContent({ includeMarkedContent: false }),
+      );
+      // (As it is in the text layer.)
+      const raw = items.map((t) => ('str' in t ? t.str + (t.hasEOL ? '\n' : '') : '')).join('');
+      text = { raw, folded: fold(raw).text };
+      texts.set(number, text);
+    }
+    return text;
+  };
+
+  /** Where a part of the text of a page is on it. */
+  const measure = async (number: number, from: number, to: number) => {
+    await whenDrawn();
+    if (gone) throw new Error('Closed');
+    return viewer!.measure(number, (page) => partOf(page, from, to).areas);
+  };
+
+  let searches = 0;
+  let hasText = true;
+  async function* search(query: string, signal?: AbortSignal): AsyncGenerator<PdfSearchHit> {
+    const mine = ++searches;
+    await ready;
+    const wanted = fold(query).text.trim();
+    if (!wanted) return;
+    let some = false;
+    let since = performance.now();
+    for (let page = 1; page <= viewer!.layout.pageCount; page++) {
+      if (performance.now() - since > BUSY_MS) {
+        await new Promise((r) => setTimeout(r));
+        since = performance.now();
+      }
+      // (A page that can't be read has nothing to find.)
+      const text = await textOf(page).catch(() => null);
+      if (gone || signal?.aborted || mine !== searches) return;
+      some ||= !!text?.folded.trim();
+      if (!text?.folded.includes(wanted)) continue;
+      for (const { start, end, pre, match, post } of findIn(text.raw, wanted)) {
+        const href = `#page=${page}&found=${start}-${end}`;
+        const excerpt = pre + match + post;
+        yield { href, excerpt, pre, match, post, chapterLabel: `Page ${page}` };
+      }
+    }
+    hasText = some;
+  }
+
   const findHighlights: PdfReaderHandle['findHighlights'] = async (passages) => {
     await ready;
     const pageCount = viewer!.layout.pageCount;
     const found = await findPassages(
       passages,
       pageCount,
-      async (i) => {
-        await whenDrawn();
-        const { items } = await ask(async (doc) =>
-          (await doc.getPage(i + 1)).getTextContent({ includeMarkedContent: false }),
-        );
-        // (As it is in the text layer.)
-        return items.map((t) => ('str' in t ? t.str + (t.hasEOL ? '\n' : '') : '')).join('');
-      },
+      async (i) => (await textOf(i + 1)).raw,
       (i, y) => fractionOf({ page: i + 1, y }, pageCount),
     );
     const answer: Awaited<ReturnType<PdfReaderHandle['findHighlights']>> = [];
     for (const { id } of passages) {
       const at = found.get(id);
-      await whenDrawn();
-      if (gone) throw new Error('Closed');
-      const areas =
-        at && (await viewer!.measure(at.part + 1, (page) => partOf(page, at.from, at.to).areas));
+      const areas = at && (await measure(at.part + 1, at.from, at.to));
       answer.push({
         id,
         place: areas?.length ? highlightPlace(at!.part + 1, areas, pageCount) : null,
@@ -452,10 +528,12 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
     return answer;
   };
 
-  const goTo = async (target: ReaderLocator | string) => {
+  const goTo = async (target: ReaderLocator | string, { highlight }: GoToOptions = {}) => {
     await ready;
     if (!viewer) return;
     const href = typeof target === 'string' ? target : target.href;
+    const found = highlight && FOUND.exec(href ?? '');
+    if (found) return goToHit(Number(found[1]), Number(found[2]), Number(found[3]));
     if (href?.startsWith(OUTLINE)) {
       const entry = entries[Number(href.slice(OUTLINE.length))];
       if (entry) await goWhenFound(() => placeOf(entry.dest));
@@ -475,6 +553,11 @@ export function createPdfReader(root: HTMLElement, opts: PdfReaderOptions): PdfR
       const n = Math.min(viewer.layout.pageCount, Math.max(1, Math.round(page) || 1));
       goToPlace({ page: n, y: 0 });
     },
+    search,
+    get hasText() {
+      return hasText;
+    },
+    clearHighlights,
     setBookmarks(next) {
       bookmarks = next;
       toldBookmarks = null;

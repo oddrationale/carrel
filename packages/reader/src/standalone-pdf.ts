@@ -9,6 +9,7 @@ import type {
   PdfSelectionEvent,
   PdfTocItem,
 } from './pdf/index.js';
+import { type SearchResults, searchCommands } from './standalone-search.js';
 import type {
   FoundHighlight,
   Passage,
@@ -19,7 +20,14 @@ import type {
 } from './types.js';
 
 export type PdfOutMessage =
-  | { type: 'ready'; sectionCount: number; pageCount: number; layout: 'pdf'; step: true }
+  | {
+      type: 'ready';
+      sectionCount: number;
+      pageCount: number;
+      layout: 'pdf';
+      step: true;
+      search: true;
+    }
   | { type: 'relocate'; [k: string]: unknown }
   | { type: 'move'; [k: string]: unknown }
   | { type: 'toc'; items: PdfTocItem[] }
@@ -29,14 +37,23 @@ export type PdfOutMessage =
   | { type: 'highlightTap'; id: string }
   | { type: 'highlightsFound'; found: FoundHighlight<unknown>[] }
   | { type: 'zoom'; fit: PdfFit; zoom: number; percent: number }
-  | { type: 'follow'; page: number; href: string }
+  | { type: 'follow'; page: number; href: string; hit?: number }
+  | SearchResults
   | { type: 'renewLink' }
   /** They asked for the file itself. */
   | { type: 'download' }
   | { type: 'error'; message: string; problem: PdfProblem };
 
 type PdfCommand =
-  | { type: 'goTo'; target?: ReaderLocator | string; locator?: ReaderLocator; href?: string }
+  | {
+      type: 'goTo';
+      target?: ReaderLocator | string;
+      locator?: ReaderLocator;
+      href?: string;
+      highlight?: boolean;
+    }
+  | { type: 'search'; query: string }
+  | { type: 'clearSearch' }
   | { type: 'goToPage'; page: number }
   | { type: 'setBookmarks'; bookmarks: ReaderBookmark[] }
   | { type: 'setHighlights'; highlights: ReaderHighlight[] }
@@ -100,7 +117,14 @@ export function startPdf(page: {
       }),
     onReady: ({ pageCount }) => {
       page.showStatus('');
-      post({ type: 'ready', sectionCount: pageCount, pageCount, layout: 'pdf', step: true });
+      post({
+        type: 'ready',
+        sectionCount: pageCount,
+        pageCount,
+        layout: 'pdf',
+        step: true,
+        search: true,
+      });
     },
     onToc: (items) => post({ type: 'toc', items }),
     onRelocate: (e) => post({ type: 'relocate', ...place(e) }),
@@ -111,7 +135,8 @@ export function startPdf(page: {
     onSelect: (e) => post({ type: 'selection', ...(e ?? { text: null }) }),
     onHighlight: (id) => post({ type: 'highlightTap', id }),
     onZoom: (e) => post({ type: 'zoom', ...e }),
-    onFollow: (from) => post({ type: 'follow', page: from.page, href: from.locator.href }),
+    onFollow: (from, hit) =>
+      post({ type: 'follow', page: from.page, href: from.locator.href, ...(hit && { hit }) }),
     onDownload: () => post({ type: 'download' }),
     onError: (error) => {
       page.showStatus(error.message);
@@ -126,6 +151,7 @@ export function startPdf(page: {
     if (pdfKey(reader, e)) e.preventDefault();
   });
 
+  const finder = searchCommands(reader, post);
   const flush = () => reader.flush();
   addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', flush);
@@ -135,9 +161,15 @@ export function startPdf(page: {
     switch (cmd.type) {
       case 'goTo': {
         const target = cmd.target ?? cmd.locator ?? cmd.href;
-        if (target) void reader.goTo(target).catch(() => {});
+        if (target) void reader.goTo(target, { highlight: !!cmd.highlight }).catch(() => {});
         break;
       }
+      case 'search':
+        void finder.search(String(cmd.query));
+        break;
+      case 'clearSearch':
+        finder.clear();
+        break;
       case 'goToPage':
         void reader.goToPage(Number(cmd.page)).catch(() => {});
         break;

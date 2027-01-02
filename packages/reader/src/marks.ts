@@ -7,7 +7,10 @@ const usable = (rects: DOMRectList | DOMRect[]) =>
   Array.from(rects).filter((r) => r.width > 0.5 && r.height > 0.5);
 
 /** Search hit: tonal fill + 2px accent underline (prototype `.page mark.hit`). */
-export function drawHit(rects: DOMRectList, options?: Record<string, unknown>): SVGElement {
+export function drawHit(
+  rects: DOMRectList | DOMRect[],
+  options?: Record<string, unknown>,
+): SVGElement {
   const p = options?.palette as Palette;
   const g = svg('g');
   const fill = svg('g');

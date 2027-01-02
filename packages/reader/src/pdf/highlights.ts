@@ -3,6 +3,7 @@ import { highlightColors } from '@carrel/ui-tokens';
 import {
   type LineBox,
   type VisibleLines,
+  drawHit,
   highlightMark,
   lineBoxes,
   linesInView,
@@ -155,9 +156,13 @@ export function watchSelection(
   return { moved: () => told && soon() };
 }
 
-/** The highlights of one page, in its colours. `look`: those of its paper, which in the dark can be a light scan. */
+/**
+ * The highlights of one page and over them the search hit, in its colours. `look`: those of its paper, which in the dark
+ * can be a light scan.
+ */
 export function drawOnPage(
   highlights: PdfHighlight[],
+  hit: HighlightArea[],
   { width, height }: { width: number; height: number },
   look: ReaderTheme,
 ): SVGSVGElement {
@@ -165,18 +170,20 @@ export function drawOnPage(
   el.setAttribute('class', 'highlights');
   el.setAttribute('aria-hidden', 'true');
   const palette = { ...palettes[look], bg: PAPER[look] };
+  const boxOf = (a: HighlightArea) =>
+    new DOMRect(a.x * width, a.y * height, a.width * width, a.height * height);
   for (const { id, areas, color, note } of highlights) {
     const seen = highlightColors[color]?.[look];
     if (!seen) continue;
-    const lines = areas.map((a) => ({
-      left: a.x * width,
-      right: (a.x + a.width) * width,
-      top: a.y * height,
-      bottom: (a.y + a.height) * height,
-    }));
+    const lines = areas.map(boxOf);
     // (Beside the text there may be more text. The edge of a page is nearly always empty.)
     const signX = () => width - 22;
     el.append(highlightMark(lines, { id, color: seen, palette, ...(note && { signX }) }));
+  }
+  if (hit.length) {
+    const mark = drawHit(hit.map(boxOf), { palette });
+    mark.setAttribute('class', 'hit');
+    el.append(mark);
   }
   return el;
 }

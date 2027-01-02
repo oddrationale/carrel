@@ -133,7 +133,7 @@ async function main() {
     await send({ type: 'search', query: 'Call me Ishmael' });
     const [results] = await waitFor(
       async () => {
-        const r = await msgs('searchResults');
+        const r = (await msgs('searchResults')).filter((m) => m.done);
         return r.length ? r : null;
       },
       'searchResults',

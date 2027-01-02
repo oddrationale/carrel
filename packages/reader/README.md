@@ -147,11 +147,13 @@ const reader = createPdfReader(containerEl, {
   onMove(e) {},                             // the same at every scroll event, for a host that can't call flush()
   onToc(items) {},                          // [{ label, href, level, page? }], again when the pages are known
   onZoom({ fit, zoom, percent }) {}, onTap({ x, y }) {}, onReady({ pageCount }) {},
-  onFollow(from) {},                        // a link in the PDF was followed: offer the way back
+  onFollow(from, hit) {},                   // a link in the PDF or a search hit (on page `hit`) was followed: offer the way back
   onError(e) {},                            // e.problem: password, damaged, missing, connection, signed-out, too-large, failed
   renewUrl: async () => newUrl,             // when the address has run out
 })
 await reader.goTo('#page=12'); await reader.goToPage(12)
+for await (const hit of reader.search('ishmael', signal)) await reader.goTo(hit.href, { highlight: true })
+reader.hasText                              // false when a search found no text in the whole PDF (a scan)
 reader.setFit('page'); reader.zoomBy(1.25); reader.setTheme('sepia'); reader.setPictures('invert')
 reader.flush()                              // before saving when they leave: tells a move that wasn't told yet
 reader.setBookmarks([{ id, href }])         // onBookmarks(here): those on the page being read
@@ -290,7 +292,7 @@ also go out as `window.parent.postMessage(msg, '*')`.
 | `ready` | `title`, `sectionCount`, `layout` (`reflowable`, or `fixed`: hide the settings for text; absent from an older server), `step: true` (the page takes `step`) |
 | `toc` | `items: { label, href, level }[]` |
 | `relocate` | `locator: { editionId?, cfi, href, fraction }`, `fraction`, `chapterLabel`, `chapterTitle`, `minutesLeftInChapter` (`null` when unknown, as in a fixed layout), `sectionIndex`, `sectionCount`, `moved` (see below; absent from an older server) |
-| `searchResults` | `query`, `hits: { cfi, excerpt, pre, match, post, chapterLabel, href }[]` (first 300), `total`, `done: true` |
+| `searchResults` | `query`, `hits: { cfi, excerpt, pre, match, post, chapterLabel, href }[]` (the first 300 until now), `total`, `done` (`false` while it is still searching; then more of these follow) |
 | `matchResult` | `href`, `found` (after `goToFirstMatch` or `q`/`href`) |
 | `tap` | `x`, `y` (0..1). A tap on the text. Use it to toggle the app's chrome. In pages, taps near the edges turn the page instead |
 | `selection` | `text`, `cfi`, `href`, `at`, `highlight` (see Highlights; the last two are absent from an older server); `text: null` when the selection goes away |
@@ -303,13 +305,14 @@ also go out as `window.parent.postMessage(msg, '*')`.
 
 For a PDF, `ready` has `layout: 'pdf'`, `pageCount` and no `title`, `toc` items have `page`, `relocate` has `page` and
 `pageCount` and no `cfi`, `error` has `problem` (see above), `tap` and `highlightTap` are the same, `selection` is as
-under Highlights, and there are:
+under Highlights, `ready` has `search: true` (the page takes `search`; an older server's doesn't), `searchResults` has hits
+without a `cfi` and with the page as `chapterLabel`, and `noText: true` when there is no text in the whole PDF, and there are:
 
 | `type` | fields |
 |---|---|
 | `move` | As `relocate`, at every scroll event. Only remember it, to save it when the page is closed |
 | `zoom` | `fit`, `zoom` (1 is fitted), `percent` |
-| `follow` | `page`, `href`: where the reader was when they followed a link in the PDF |
+| `follow` | `page`, `href`: where the reader was when they followed a link in the PDF or a search hit. `hit`: the page of the hit |
 | `download` | They asked for the file itself, because a picture in it is too large to show |
 | `renewLink` | The link to the file has run out. Answer with `setSrc` |
 | `bookmarks` | `here`: the ids of the bookmarks on the page, in the order given. After `setBookmarks`, and when a move changes them |
@@ -345,7 +348,8 @@ or an iframe.
 | `spanAt` | optional `locator` (`{ cfi?, href?, fraction? }` or a CFI string; default: the current place), optional `id`; replies with a `spanAt` message |
 | `spanOnScreen` | `spanIndex`, optional `id`; replies with a `spanOnScreen` message |
 
-For a PDF: `goTo` (with `href`, `locator` or `target`), `setTheme`, `clearSelection`, `setHighlights`, `findHighlights`, `setBookmarks` (a
+For a PDF: `goTo` (with `href`, `locator` or `target`, and `highlight: true` for the `href` of a search hit), `search`,
+`clearSearch`, `setTheme`, `clearSelection`, `setHighlights`, `findHighlights`, `setBookmarks` (a
 bookmark is on the page when the page of its `href` is the one being read, `page` in `relocate`; so save one
 with that page: `#page=<page>` if the locator's `href` names another), and
 

@@ -425,7 +425,7 @@ async function main() {
         step('a search hit is marked on its page, on either side');
         await send({ type: 'search', query: 'page number 4' });
         const [found] = await waitFor(async () => {
-          const r = await msgs('searchResults');
+          const r = (await msgs('searchResults')).filter((m) => m.done);
           return r.length ? r : null;
         }, 'search results');
         assert.equal(found.total, 1);

@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
-import type { ReaderTheme } from '../types.js';
+import type { HighlightArea, ReaderTheme } from '../types.js';
 import { LEFT_OUT } from './assets.js';
 import { freeCanvas, isKeptScan, recolour } from './colours.js';
 import type { Pdfjs } from './document.js';
@@ -15,6 +15,8 @@ export interface PageContext {
   doc(): Promise<PDFDocumentProxy>;
   look(): { theme: ReaderTheme; pictures: PdfPictures };
   highlightsOn(page: number): PdfHighlight[];
+  /** Where the search hit is on this page. */
+  hitOn(page: number): HighlightArea[];
   /** Pixels for one of CSS, at most, however fine the screen is. */
   maxDensity: number;
   /** Pixels a drawing of a whole page may have, and one of the part that is on screen when zoomed in. */
@@ -125,10 +127,11 @@ export class PdfPage {
     this.#highlights?.remove();
     this.#highlights = null;
     const list = this.ctx.highlightsOn(this.number);
-    if (!list.length) return;
+    const hit = this.ctx.hitOn(this.number);
+    if (!list.length && !hit.length) return;
     const { theme, pictures } = this.ctx.look();
     const light = theme === 'dark' && isKeptScan(pictures, this.#pictures);
-    this.#highlights = drawOnPage(list, this.#box, light ? 'light' : theme);
+    this.#highlights = drawOnPage(list, hit, this.#box, light ? 'light' : theme);
     this.el.append(this.#highlights);
   }
 

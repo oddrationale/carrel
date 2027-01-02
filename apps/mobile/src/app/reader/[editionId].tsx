@@ -9,7 +9,7 @@ import {
   type Moment,
   type Progress,
 } from '@carrel/client';
-import type { SelectionEvent } from '@carrel/reader';
+import type { SearchHit, SelectionEvent } from '@carrel/reader';
 import { dark, light, type Palette } from '@carrel/ui-tokens';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -20,6 +20,7 @@ import {
   ActivityIndicator,
   AppState,
   BackHandler,
+  FlatList,
   Linking,
   Pressable,
   ScrollView,
@@ -51,11 +52,11 @@ import {
   type PdfTocItem,
 } from '@/components/PdfSheets';
 import { ChoiceSheet, Sheet } from '@/components/Sheet';
-import { Snippet } from '@/components/Snippet';
+import { Snippet, type SnippetText } from '@/components/Snippet';
 import { SwitchRow } from '@/components/Switch';
 import { FONT_FAMILY, Text } from '@/components/Text';
 import { useReadingAwake } from '@/lib/awake';
-import { percent } from '@/lib/format';
+import { percent, plural } from '@/lib/format';
 import { placeAfter, readerPlaceState } from '@/lib/reader-place';
 import { KEYS, storage } from '@/lib/storage';
 import { useVolumeButtons } from '@/lib/volume-buttons';
@@ -92,6 +93,22 @@ interface Relocate {
   pageCount?: number;
   /** They scrolled or went somewhere. Opening the book or zooming isn't reading. */
   moved: boolean;
+}
+
+interface FoundPassage {
+  snippet: SnippetText;
+  label: string | null;
+  /** What tells the page to go there. */
+  go: { type: string; href: string } & Record<string, unknown>;
+}
+
+/** What a PDF's page has found so far. */
+interface Found {
+  query: string;
+  hits: Omit<SearchHit, 'cfi'>[];
+  total: number;
+  done: boolean;
+  noText?: true;
 }
 
 function paletteFor(t: ReaderTheme): Palette {
@@ -216,6 +233,8 @@ export default function ReaderScreen() {
   const [fixed, setFixed] = useState(false);
   /** The page takes steps: an older server's doesn't, and there the volume buttons stay as they are. */
   const [steps, setSteps] = useState(false);
+  /** The page can search a PDF: an older server's can't. */
+  const [canSearch, setCanSearch] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** What can be done about the error. */
   const [remedy, setRemedy] = useState<null | 'download' | 'again'>(null);
@@ -238,7 +257,24 @@ export default function ReaderScreen() {
   };
   const [searchText, setSearchText] = useState(params.q ? '' : '');
   const [searchQ, setSearchQ] = useState('');
-  const search = useSearch(searchQ, params.bookId, 50);
+  const search = useSearch(pdf ? '' : searchQ, params.bookId, 50);
+  /** In a PDF the page searches, so that works without a connection too. */
+  const [found, setFound] = useState<Found | null>(null);
+  const searching = !!searchQ && (pdf ? !found?.done : search.isFetching && !search.data);
+  const passages: FoundPassage[] = pdf
+    ? (found?.hits ?? []).map(({ pre, match, post, chapterLabel, href }) => ({
+        snippet: [pre, match, post].map((text, i) => ({ text, mark: i === 1 })),
+        label: chapterLabel,
+        go: { type: 'goTo', href, highlight: true },
+      }))
+    : ((searchQ && search.data?.passages) || []).map((p) => ({
+        snippet: p.snippet,
+        label: p.chapterLabel,
+        go: { type: 'goToFirstMatch', href: p.href, phrase: p.snippet },
+      }));
+  const passageTotal = pdf
+    ? (found?.total ?? 0)
+    : (search.data?.passageTotalsByBook.reduce((n, t) => n + t.total, 0) ?? 0);
 
   /** Where they moved to, and when, until it is saved. */
   const pending = useRef<{ place: Relocate; at: Moment } | null>(null);
@@ -340,6 +376,8 @@ export default function ReaderScreen() {
 
   /** Loads the page again, at the place where it was. */
   const openAgain = () => {
+    setSearchQ('');
+    setFound(null);
     resume.current = newest.current ?? resume.current;
     setError(null);
     setRemedy(null);
@@ -575,6 +613,7 @@ export default function ReaderScreen() {
         setReady(true);
         setFixed(msg.layout === 'fixed');
         setSteps(msg.step === true);
+        setCanSearch(msg.search === true);
         break;
       case 'bookmarks':
         setHere(msg.here as string[]);
@@ -597,13 +636,16 @@ export default function ReaderScreen() {
         download();
         break;
       case 'follow': {
-        const { page, href } = msg as unknown as { page: number; href: string };
-        snack.show('Followed a link', {
+        const { page, href, hit } = msg as unknown as { page: number; href: string; hit?: number };
+        snack.show(hit ? `Page ${hit}` : 'Followed a link', {
           action: `Back to page ${page}`,
           onAction: () => send({ type: 'goTo', href }),
         });
         break;
       }
+      case 'searchResults':
+        if (msg.query === searchQ) setFound(msg as unknown as Found);
+        break;
       case 'relocate': {
         const r = msg as unknown as Relocate;
         setLoc(r);
@@ -652,6 +694,17 @@ export default function ReaderScreen() {
     setSheet('bookmark');
   };
   const addBookmark = useAddBookmark(editionId, editBookmark);
+
+  const startSearch = (query: string) => {
+    setSearchQ(query);
+    if (!pdf) return;
+    setFound(null);
+    send(query ? { type: 'search', query } : { type: 'clearSearch' });
+  };
+  const closeSearch = () => {
+    setSheet(null);
+    if (pdf && searching) startSearch('');
+  };
 
   const title = book.data?.title ?? edition?.title ?? '';
   const chapterLabel = loc?.chapterLabel || loc?.chapterTitle || '';
@@ -737,27 +790,27 @@ export default function ReaderScreen() {
                 onPress={() => setSheet('text')}
               />
             ) : (
-              <>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Text and theme"
-                  onPress={() => setSheet('text')}
-                  className="h-12 w-12 items-center justify-center"
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Text and theme"
+                onPress={() => setSheet('text')}
+                className="h-12 w-12 items-center justify-center"
+              >
+                <Text
+                  tone="none"
+                  style={{ color: pal.text, fontSize: 20, lineHeight: 24, fontWeight: '600' }}
                 >
-                  <Text
-                    tone="none"
-                    style={{ color: pal.text, fontSize: 20, lineHeight: 24, fontWeight: '600' }}
-                  >
-                    Aa
-                  </Text>
-                </Pressable>
-                <IconButton
-                  icon="search"
-                  label="Search in book"
-                  color={pal.text}
-                  onPress={() => setSheet('search')}
-                />
-              </>
+                  Aa
+                </Text>
+              </Pressable>
+            )}
+            {openingError || (pdf && !canSearch) ? null : (
+              <IconButton
+                icon="search"
+                label="Search in book"
+                color={pal.text}
+                onPress={() => setSheet('search')}
+              />
             )}
           </View>
         </View>
@@ -1147,54 +1200,57 @@ export default function ReaderScreen() {
         onChange={(v) => setRate(Number(v))}
       />
 
-      <Sheet visible={sheet === 'search'} onClose={() => setSheet(null)} title="Search in book">
+      <Sheet visible={sheet === 'search'} onClose={closeSearch} title="Search in book">
         <View className="px-6 pb-2">
           <SearchBox
             value={searchText}
             onChange={setSearchText}
-            onSubmit={() => setSearchQ(searchText.trim())}
+            onSubmit={() => startSearch(searchText.trim())}
           />
         </View>
-        <ScrollView style={{ maxHeight: height * 0.5 }} keyboardShouldPersistTaps="handled">
-          {searchQ && search.isFetching && !search.data ? (
-            <ActivityIndicator className="py-4" />
-          ) : null}
-          {searchQ && search.isError && !search.data ? (
-            <Text muted className="px-6 py-2">
-              {session?.ended ? 'Sign in again to search.' : 'Can’t search offline.'}
-            </Text>
-          ) : null}
-          {searchQ && search.data ? (
-            search.data.passages.length ? (
-              <>
-                <Text variant="group-label" muted className="px-6 pb-1 pt-2">
-                  {`${search.data.passageTotalsByBook.reduce((n, t) => n + t.total, 0)} passages`}
-                </Text>
-                {search.data.passages.map((p) => (
-                  <Pressable
-                    key={`${p.href}#${p.para}`}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      setSheet(null);
-                      send({ type: 'goToFirstMatch', href: p.href, phrase: p.snippet });
-                    }}
-                    className="gap-0.5 px-6 py-3"
-                  >
-                    <Snippet html={p.snippet} numberOfLines={3} />
-                    <Text variant="caption" muted>
-                      {p.chapterLabel}
-                    </Text>
-                  </Pressable>
-                ))}
-              </>
-            ) : (
-              <Text
-                variant="body-strong"
-                className="px-6 py-2"
-              >{`No results for “${searchQ}”`}</Text>
-            )
-          ) : null}
-        </ScrollView>
+        <FlatList
+          style={{ maxHeight: height * 0.5 }}
+          keyboardShouldPersistTaps="handled"
+          data={passages}
+          keyExtractor={(_, i) => String(i)}
+          ListHeaderComponent={
+            passages.length ? (
+              <Text variant="group-label" muted className="px-6 pb-1 pt-2">
+                {plural(passageTotal, 'passage')}
+              </Text>
+            ) : undefined
+          }
+          ListFooterComponent={
+            searching ? (
+              <ActivityIndicator className="py-4" />
+            ) : searchQ && !pdf && search.isError && !search.data ? (
+              <Text muted className="px-6 py-2">
+                {session?.ended ? 'Sign in again to search.' : 'Can’t search offline.'}
+              </Text>
+            ) : (pdf ? found : searchQ && search.data) && !passages.length ? (
+              <Text variant="body-strong" className="px-6 py-2">
+                {found?.noText ? 'This PDF has no text.' : `No results for “${searchQ}”`}
+              </Text>
+            ) : undefined
+          }
+          renderItem={({ item: { snippet, label, go } }) => (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setSheet(null);
+                // (In a PDF the bars would lie over what was found.)
+                if (pdf) setChrome(false);
+                send(go);
+              }}
+              className="gap-0.5 px-6 py-3"
+            >
+              <Snippet html={snippet} ellipsis={!pdf} numberOfLines={3} />
+              <Text variant="caption" muted>
+                {label}
+              </Text>
+            </Pressable>
+          )}
+        />
       </Sheet>
     </View>
   );

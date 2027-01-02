@@ -22,6 +22,7 @@ const tests = [
   'pdf',
   'pdf-highlights',
   'pdf-loading',
+  'pdf-search',
   'bookmarks',
   'highlights',
   'phone',

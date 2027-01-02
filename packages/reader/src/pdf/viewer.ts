@@ -1,5 +1,5 @@
 import { highlightAt } from '../marks.js';
-import type { ReaderTheme, TapEvent } from '../types.js';
+import type { HighlightArea, ReaderTheme, TapEvent } from '../types.js';
 import { MAX_ZOOM, MIN_ZOOM, PdfLayout, type Size, TALLEST } from './layout.js';
 import { type PageContext, PdfPage } from './page.js';
 import { type PdfPlace, fractionOf } from './place.js';
@@ -14,7 +14,7 @@ const FLING = 4;
 
 export interface ViewerOptions extends Pick<
   PageContext,
-  'pdfjs' | 'doc' | 'look' | 'highlightsOn' | 'onDest' | 'onAction' | 'onDownload'
+  'pdfjs' | 'doc' | 'look' | 'highlightsOn' | 'hitOn' | 'onDest' | 'onAction' | 'onDownload'
 > {
   root: HTMLElement;
   pageCount: number;
@@ -97,6 +97,7 @@ export class PdfViewer {
       doc: opts.doc,
       look: opts.look,
       highlightsOn: opts.highlightsOn,
+      hitOn: opts.hitOn,
       onDest: opts.onDest,
       onAction: opts.onAction,
       onDownload: opts.onDownload,
@@ -273,6 +274,22 @@ export class PdfViewer {
     this.#update();
   }
 
+  /**
+   * To something on a page: with the top of the page, or if that is too far away with it in the middle of the screen.
+   * So the page it is on is also the one being read.
+   */
+  goToArea(page: number, { x, y }: HighlightArea): void {
+    const { layout, el } = this;
+    const box = layout.box(page);
+    const middle = layout.topOf({ page, y }) - el.clientHeight / 2;
+    const isWhole = box.height <= el.clientHeight;
+    this.goTo(isWhole || middle <= box.top ? { page, y: 0 } : layout.placeAt(middle));
+    // (Zoomed in, it can be beside the screen.)
+    const left = box.left + x * box.width;
+    if (left < el.scrollLeft || left > el.scrollLeft + el.clientWidth * 0.75)
+      el.scrollLeft = left - el.clientWidth / 4;
+  }
+
   #putBack(): void {
     this.el.scrollTop = Math.max(0, this.layout.topOf(this.#place));
     this.#put = this.el.scrollTop;
@@ -444,6 +461,7 @@ export class PdfViewer {
     const page = new PdfPage(number, {
       ...this.#ctx,
       highlightsOn: () => [],
+      hitOn: () => [],
       onSize: (_, { width, height }) =>
         page.place({ left: 0, top: 0, width: width * scale, height: height * scale }, scale),
     });

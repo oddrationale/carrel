@@ -38,6 +38,7 @@ pages[11] = { lines: ['Above', ...Array(25).fill('Nothing'), 'A light-', 'house 
 pages[29] = { lines: ['A Lighthouse, a lighthouse'] };
 pages[39] = { rotate: 90, lines: ['Turned: a lighthouse'] };
 pages[899] = { lines: ['The last lighthouse'] };
+pages[949] = { size: [432, 2160], lines: [...Array(100).fill('Tall'), 'A lighthouse'] };
 // Every picture is some 280 KB, so looking through the pages is less than fetching the file.
 const [width, height] = [300, 320];
 const scans = Array.from({ length: 60 }, () => ({
@@ -124,7 +125,7 @@ try {
 
   step('finds them in a long book, tells what it has found on the way, and doesn’t move');
   const all = await t.find('LIGHTHOUSE');
-  assert.equal(all.total, 5);
+  assert.equal(all.total, 6);
   assert.deepEqual(
     all.hits.map((h) => [h.chapterLabel, h.match]),
     [
@@ -133,11 +134,12 @@ try {
       ['Page 30', 'lighthouse'],
       ['Page 40', 'lighthouse'],
       ['Page 900', 'lighthouse'],
+      ['Page 950', 'lighthouse'],
     ],
   );
   assert.equal(all.noText, undefined);
   const early = (await t.msgs('searchResults')).filter((m) => !m.done);
-  assert.ok(early.length && early[0].total < 5, 'some came before the end');
+  assert.ok(early.length && early[0].total < 6, 'some came before the end');
   assert.equal((await t.msgs('relocate')).length, told);
 
   step('goes there, marks every line of it, and doesn’t take it for reading');
@@ -159,6 +161,9 @@ try {
   assert.deepEqual(await t.marksOn(30), [{ page: 30, text: 'lighthouse', isOnScreen: true }]);
   await show(3);
   assert.deepEqual(await t.marksOn(40), [{ page: 40, text: 'lighthouse', isOnScreen: true }]);
+  // (A page that is much taller than the others.)
+  await show(5);
+  assert.deepEqual(await t.marksOn(950), [{ page: 950, text: 'lighthouse', isOnScreen: true }]);
   assert.equal((await t.last('follow')).page, 5);
   assert.ok((await t.msgs('relocate')).slice(told).every((r) => !r.moved));
   // (Unless they have gone on reading from somewhere else.)

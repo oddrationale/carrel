@@ -21,7 +21,7 @@ export const MINI_PLAYER_SPACE = 72;
  * "1. Loomings · 9 min left", back 30 and play/pause, and a thin chapter progress line.
  */
 export function MiniPlayer() {
-  const { book } = useNowPlaying();
+  const { book, skipBack } = useNowPlaying();
   const st = usePlayerState();
   const button = usePlayButton();
   const { colors } = useTheme();
@@ -72,8 +72,9 @@ export function MiniPlayer() {
         </View>
         <IconButton
           icon="replay30"
-          label="Back 30 seconds"
-          onPress={() => void player.seekBy(-30_000)}
+          seconds={skipBack}
+          label={`Back ${skipBack} seconds`}
+          onPress={() => void player.skipBack()}
         />
         <Pressable
           accessibilityRole="button"

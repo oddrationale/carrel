@@ -38,7 +38,7 @@ const AndroidWebView = WebView as unknown as React.ComponentType<
 >;
 
 import { usePlayerState } from '@/audio';
-import { setRate } from '@/audio/nowPlaying';
+import { hearingAgain, setRate } from '@/audio/nowPlaying';
 import { useBook, useProgress, useQueryKey, useSearch } from '@/api/queries';
 import { Button, IconButton } from '@/components/Button';
 import { BookmarkSheet, ContentsTabs, useAddBookmark, useBookmarks } from '@/components/Bookmarks';
@@ -577,6 +577,8 @@ export default function ReaderScreen() {
 
   /** They are here now: saved in a moment, or when they leave. */
   const reached = (r: Relocate) => {
+    // (The voice goes back a little after a pause; their reading place doesn't.)
+    if (ra.on && hearingAgain()) return;
     if (!isReading({ fraction: r.fraction, moved: r.moved })) return;
     pending.current = { place: r, at: places.moved() };
     if (timer.current) clearTimeout(timer.current);

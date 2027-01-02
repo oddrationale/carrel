@@ -119,9 +119,17 @@ vi.mock('../../mobile/node_modules/expo-audio', () => ({
 const { ExpoAudioPlayer } = await import('../../mobile/src/audio/expoAudio');
 const progressPlayer = new ExpoAudioPlayer();
 vi.mock('../../mobile/src/audio/index', () => ({ player: progressPlayer }));
+/** What the phone keeps for the player. */
+const keeps = vi.hoisted(() => new Map<string, string>());
 vi.mock('../../mobile/src/lib/storage', () => ({
-  KEYS: { playbackRate: 'rate' },
-  storage: { get: async () => null },
+  KEYS: { playbackRate: 'rate', skipBack: 'back', skipForward: 'forward' },
+  storage: {
+    get: async (key: string) => keeps.get(key) ?? null,
+    getNow: (key: string) => keeps.get(key) ?? null,
+    set: async (key: string, value: string) => void keeps.set(key, value),
+    setJSON: async (key: string, value: unknown) => void keeps.set(key, JSON.stringify(value)),
+    remove: async (key: string) => void keeps.delete(key),
+  },
 }));
 vi.mock('../../mobile/node_modules/react-native', () => ({
   AppState: { addEventListener: (_: string, tell: (s: string) => void) => void screens.add(tell) },
@@ -266,6 +274,7 @@ afterEach(() => {
   signOut();
   disk.end();
   copies.clear();
+  keeps.clear();
   onServer = null;
   held.clear();
   setOnListenedElsewhere(null);
@@ -1661,5 +1670,76 @@ describe('a dropped connection', () => {
     tile.report();
     expect(player.getState()).toMatchObject({ playing: true, positionMs: 27_000, error: null });
     expect(head).not.toHaveBeenCalled();
+  });
+});
+
+describe('after a pause, on the phone', () => {
+  const heard = (seconds: number) => {
+    const playlist = FakePlaylist.all.at(-1)!;
+    playlist.currentTime = seconds;
+    playlist.report();
+  };
+
+  it('starts a little earlier, and the saved place stays until it is passed', async () => {
+    const lib = library();
+    await playBook(lib, book, { editionId: 'a' });
+    heard(2);
+    heard(60);
+    progressPlayer.pause();
+    heard(60);
+    await settle();
+    const saved = () => phone.lastPlace('a')?.locator.audioMs;
+    expect(saved()).toBe(60_000);
+    vi.setSystemTime(Date.now() + 2 * 60 * MINUTE);
+    progressPlayer.play();
+    heard(60);
+    await settle();
+    expect(progressPlayer.getState().positionMs).toBe(40_000);
+    heard(41);
+    await settle();
+    expect(saved()).toBe(60_000);
+    heard(62);
+    progressPlayer.pause();
+    heard(62);
+    await settle();
+    expect(saved()).toBe(62_000);
+  });
+
+  it('does not go back again when paused just short of the saved place', async () => {
+    const lib = library();
+    await playBook(lib, book, { editionId: 'a' });
+    heard(2);
+    heard(60);
+    progressPlayer.pause();
+    heard(60);
+    await settle();
+    vi.setSystemTime(Date.now() + 2 * 60 * MINUTE);
+    progressPlayer.play();
+    heard(60);
+    await settle();
+    // (Played up to there, which is no jump.)
+    for (let seconds = 41; seconds <= 59; seconds += 3) heard(seconds);
+    progressPlayer.pause();
+    heard(59);
+    progressPlayer.play();
+    heard(59);
+    await settle();
+    expect(progressPlayer.getState().positionMs).toBe(59_000);
+    expect(phone.lastPlace('a')?.locator.audioMs).toBe(60_000);
+  });
+
+  it('does not go back from a place they chose', async () => {
+    const lib = library();
+    await playBook(lib, book, { editionId: 'a' });
+    heard(60);
+    progressPlayer.pause();
+    heard(60);
+    await progressPlayer.seekTo(50_000);
+    await progressPlayer.seekTo(60_000);
+    vi.setSystemTime(Date.now() + 2 * 60 * MINUTE);
+    progressPlayer.play();
+    heard(60);
+    await settle();
+    expect(progressPlayer.getState().positionMs).toBe(60_000);
   });
 });

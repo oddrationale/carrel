@@ -6,7 +6,8 @@ import type { AlignmentResponse, AlignmentSpan, BookDetail, ReadAlong } from '@c
 import { api, errorMessage, qk, queryClient } from '../lib/api';
 import { audio, chapterInfo, useAudio, usePlayButton } from './engine';
 import { PlayMark } from './PlayMark';
-import { Replay30 } from '../components/icons';
+import { useSkip } from './skips';
+import { Replay } from '../components/icons';
 import { Spinner } from '../components/ui';
 import { left } from '../lib/format';
 import { ChoiceDialog, SPEEDS, speedLabel } from '../routes/listen';
@@ -264,6 +265,7 @@ export function ReadAlongBar({
   onClose: () => void;
 }) {
   const a = useAudio();
+  const skipBack = useSkip('skipBack');
   const button = usePlayButton();
   const [speed, setSpeed] = useState(false);
   const info = chapterInfo(a);
@@ -300,11 +302,11 @@ export function ReadAlongBar({
           type="button"
           className="iconbtn"
           style={{ color: pal.ink }}
-          aria-label="Back 30 seconds"
-          onClick={() => audio.skip(-30_000)}
+          aria-label={`Back ${skipBack} seconds`}
+          onClick={() => audio.back()}
           disabled={state.loading}
         >
-          <Replay30 size={26} />
+          <Replay seconds={skipBack} size={26} />
         </button>
       )}
       <button

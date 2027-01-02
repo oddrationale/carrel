@@ -104,7 +104,9 @@ export function IconButton({
   size = 24,
   active,
   disabled,
+  seconds,
 }: {
+  seconds?: number;
   icon: IconName;
   label: string;
   onPress?: () => void;
@@ -130,7 +132,12 @@ export function IconButton({
         className="absolute inset-0 rounded-full bg-tonal"
         style={{ opacity: active ? 1 : 0 }}
       />
-      <Icon name={icon} size={size} color={color ?? (active ? colors.primary : colors.text)} />
+      <Icon
+        seconds={seconds}
+        name={icon}
+        size={size}
+        color={color ?? (active ? colors.primary : colors.text)}
+      />
     </Pressable>
   );
 }

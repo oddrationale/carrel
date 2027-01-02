@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
+import { earlierPlaces } from '@carrel/client';
 import { readEdition } from '@carrel/shared';
 import { BookOpen, ChevronDown, Ellipsis, List, Moon, ScrollText, X } from 'lucide-react';
 import { api, errorMessage, qk } from '../lib/api';
@@ -12,11 +13,12 @@ import {
   WAITING_FOR_CONNECTION,
 } from '../audio/engine';
 import { PlayMark } from '../audio/PlayMark';
+import { useSkip } from '../audio/skips';
 import { ContentsTabs, useBookmarks } from '../components/Bookmarks';
 import { Cover } from '../components/Cover';
 import { Dialog } from '../components/Dialog';
 import { MenuButton } from '../components/Menu';
-import { Forward30, Replay30, SkipNext, SkipPrev } from '../components/icons';
+import { Forward, Replay, SkipNext, SkipPrev } from '../components/icons';
 import { Spinner } from '../components/ui';
 import { useSnack } from '../components/Snackbar';
 import { TranscriptDialog } from '../components/Transcript';
@@ -39,6 +41,8 @@ export function ListenPage() {
   const { at } = useSearch({ from: '/authed/listen/$editionId' });
   const a = useAudio();
   const button = usePlayButton();
+  const skipBack = useSkip('skipBack');
+  const skipForward = useSkip('skipForward');
   const router = useRouter();
   const navigate = useNavigate();
   const say = useSnack();
@@ -64,13 +68,13 @@ export function ListenPage() {
   });
 
   // (By the chapters as they are now: a bookmark moves when a chapter's audio is replaced.)
-  const marks = useBookmarks(editionId, (b) => {
-    const ms = b.locator.audioMs ?? 0;
+  const where = (ms: number) => {
     const ch = a.chapters[audio.chapterIndexAt(ms)];
     return [ch?.title ?? '', clock(ms - (ch?.startMs ?? 0))];
-  });
+  };
+  const marks = useBookmarks(editionId, (b) => where(b.locator.audioMs ?? 0));
 
-  // Keyboard: Space play/pause, ←/→ 30 s, Shift+←/→ chapters.
+  // Keyboard: Space play/pause, ←/→ skip, Shift+←/→ chapters.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
@@ -83,11 +87,11 @@ export function ListenPage() {
       } else if (e.key === 'ArrowLeft' && !(t instanceof HTMLInputElement)) {
         e.preventDefault();
         if (e.shiftKey) audio.prevChapter();
-        else audio.skip(-30_000);
+        else audio.back();
       } else if (e.key === 'ArrowRight' && !(t instanceof HTMLInputElement)) {
         e.preventDefault();
         if (e.shiftKey) audio.nextChapter();
-        else audio.skip(30_000);
+        else audio.forward();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -250,10 +254,10 @@ export function ListenPage() {
             <button
               type="button"
               className="iconbtn"
-              onClick={() => audio.skip(-30_000)}
-              aria-label="Back 30 seconds"
+              onClick={() => audio.back()}
+              aria-label={`Back ${skipBack} seconds`}
             >
-              <Replay30 size={30} />
+              <Replay seconds={skipBack} size={30} />
             </button>
             <button
               type="button"
@@ -268,10 +272,10 @@ export function ListenPage() {
             <button
               type="button"
               className="iconbtn"
-              onClick={() => audio.skip(30_000)}
-              aria-label="Forward 30 seconds"
+              onClick={() => audio.forward()}
+              aria-label={`Forward ${skipForward} seconds`}
             >
-              <Forward30 size={30} />
+              <Forward seconds={skipForward} size={30} />
             </button>
             <button
               type="button"
@@ -385,6 +389,7 @@ export function ListenPage() {
         <div className="-mx-6">
           <ContentsTabs
             marks={marks}
+            history={earlierPlaces(a.jumps).map((ms) => ({ ms, parts: where(ms) }))}
             label="Chapters"
             onGo={(locator) => {
               audio.seek(locator.audioMs ?? 0);

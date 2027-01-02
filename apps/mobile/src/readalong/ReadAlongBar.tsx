@@ -31,7 +31,7 @@ export function ReadAlongBar({
 }) {
   const st = usePlayerState();
   const button = usePlayButton();
-  const { book } = useNowPlaying();
+  const { book, skipBack } = useNowPlaying();
   const chapters = book?.chapters ?? [];
   const { chapter } = chapterAt(chapters, st.positionMs);
   const chStart = chapter?.startMs ?? 0;
@@ -65,8 +65,9 @@ export function ReadAlongBar({
         icon="replay30"
         size={26}
         color={pal.text}
-        label="Back 30 seconds"
-        onPress={() => void player.seekBy(-30_000)}
+        seconds={skipBack}
+        label={`Back ${skipBack} seconds`}
+        onPress={() => void player.skipBack()}
       />
       <Pressable
         accessibilityRole="button"

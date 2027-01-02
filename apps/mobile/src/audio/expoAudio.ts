@@ -16,7 +16,6 @@ import {
   type PlayerTrack,
 } from './types';
 
-const SKIP_SECONDS = 30;
 /** Farther than that from one status to the next: a button on the lock screen or the headphones. */
 const JUMP_MS = 4000;
 const RETRY_FOR_MS = 5 * 60_000;
@@ -74,6 +73,7 @@ export class ExpoAudioPlayer implements CarrelPlayer {
   private previousPlaylist: AudioPlaylist | null = null;
   private controlsTimer: ReturnType<typeof setTimeout> | undefined;
   private backgrounded = false;
+  private skips = { back: 30, forward: 30 };
 
   getState() {
     return this.state;
@@ -326,8 +326,8 @@ export class ExpoAudioPlayer implements CarrelPlayer {
     pl.setActiveForLockScreen(true, this.lockMeta(meta), {
       showSeekBackward: true,
       showSeekForward: true,
-      seekBackwardIntervalSeconds: SKIP_SECONDS,
-      seekForwardIntervalSeconds: SKIP_SECONDS,
+      seekBackwardIntervalSeconds: this.skips.back,
+      seekForwardIntervalSeconds: this.skips.forward,
       showNextTrack: false,
       showPreviousTrack: false,
     });
@@ -682,6 +682,20 @@ export class ExpoAudioPlayer implements CarrelPlayer {
 
   seekBy(deltaMs: number) {
     return this.seekTo(this.state.positionMs + deltaMs);
+  }
+
+  skipBack() {
+    return this.seekBy(-this.skips.back * 1000);
+  }
+
+  skipForward() {
+    return this.seekBy(this.skips.forward * 1000);
+  }
+
+  setSkips(back: number, forward: number) {
+    this.skips = { back, forward };
+    // (The controls take new lengths only when they are set up again.)
+    if (this.playlist && this.meta) this.activateControls(this.playlist, this.meta);
   }
 
   setRate(rate: number) {

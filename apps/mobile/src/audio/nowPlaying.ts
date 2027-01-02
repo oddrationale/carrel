@@ -1,10 +1,16 @@
 import {
+  addJump,
+  isJump,
+  resumeAt,
+  skipSeconds,
   splitEditions,
   type AudioResponse,
   type BookDetail,
   type CarrelClient,
   type Chapter,
+  type PlayerJump,
   type Locator,
+  type Pause,
   type Progress,
 } from '@carrel/client';
 import { useSyncExternalStore } from 'react';
@@ -20,8 +26,6 @@ import type { LoadOptions, PlayerState } from './types';
 
 /** Closer together than this, two places are the same. */
 const SAME_PLACE_MS = 5000;
-/** Farther than that since the last status: they went there. */
-const JUMP_MS = 4000;
 
 /**
  * What is loaded in the app-wide player, plus the listening-progress saver and the sleep timer.
@@ -53,14 +57,41 @@ export type SleepTimer =
 interface Store {
   book: NowPlayingBook | null;
   sleep: SleepTimer;
+  /** Where they jumped from, in this audiobook. */
+  jumps: PlayerJump[];
+  /** How far the skip buttons jump, in seconds. */
+  skipBack: number;
+  skipForward: number;
 }
 
-let store: Store = { book: null, sleep: { mode: 'off' } };
+/** Something kept on the phone, read at once. */
+function kept<T>(key: string): T | null {
+  try {
+    const raw = storage.getNow(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+let store: Store = {
+  book: null,
+  sleep: { mode: 'off' },
+  jumps: [],
+  skipBack: skipSeconds(kept(KEYS.skipBack)),
+  skipForward: skipSeconds(kept(KEYS.skipForward)),
+};
+player.setSkips(store.skipBack, store.skipForward);
 const listeners = new Set<() => void>();
 let lastSavedAt = 0;
 let lastSavedMs = -1;
 let lastMs = 0;
+let lastStatusAt = 0;
 let wasPlaying = false;
+/** Where and when they paused. */
+let pause: Pause | null = null;
+/** Back after a pause, they hear again from before this place. It stays the saved one until they are past it. */
+let held: number | null = null;
 let lastChapter = -1;
 /** Of whoever this plays for. When it is closed, the player stops. */
 let phone: Phone | null = null;
@@ -158,11 +189,46 @@ function playFor(whose: Phone) {
   };
 }
 
+/** Of whoever this plays for: places in a book are theirs. */
+const keyOf = (what: 'paused' | 'jumps', editionId: string) =>
+  `carrel.${what}.${phone?.userId}.${editionId}`;
+
+function setPause(next: Pause | null) {
+  if (!store.book || (!next && !pause)) return;
+  pause = next;
+  const key = keyOf('paused', store.book.editionId);
+  void (next ? storage.setJSON(key, next) : storage.remove(key)).catch(() => {});
+}
+
+function notePause(positionMs: number) {
+  // (While they hear a part again, the pause before it stays the one that counts.)
+  if (held === null) setPause({ ms: Math.round(positionMs), at: Date.now() });
+}
+
+function noteJump(from: number, to: number) {
+  const b = store.book;
+  // (From the very end there is nothing to go back to.)
+  if (!b || (b.durationMs && from >= b.durationMs - 1000)) return;
+  const jumps = addJump(store.jumps, from, to, Date.now());
+  set({ jumps });
+  void storage.setJSON(keyOf('jumps', b.editionId), jumps).catch(() => {});
+}
+
+/** Where to go on from `positionMs`, a little before it after a pause. */
+function afterPause(positionMs: number, chapters: Chapter[]) {
+  const starts = [...tracks, ...chapters].map((x) => x.startMs);
+  const ms = resumeAt(pause, positionMs, Date.now(), starts, held);
+  setPause(null);
+  if (ms < positionMs) held = positionMs;
+  return ms;
+}
+
 /** Keeps where the player is on the phone. Returns whether that is worth sending. */
 function keep(state: PlayerState, notify: boolean): boolean {
   const b = store.book;
   if (!b || !phone || state.idle || !state.positionUpdatedAt) return false;
   const ms = Math.round(state.positionMs);
+  if (held !== null && ms < held) return false;
   // (Until it has arrived somewhere, a stream can still turn out to have lost its connection before that.)
   const cut = state.interruptedAt ?? (release ? undefined : state.seekingSince);
   // (By the server's clock, as far as that is known.)
@@ -241,10 +307,30 @@ player.subscribe((e) => {
       artworkUrl: b.artworkUrl,
     });
   }
+  const now = Date.now();
+  const went = isJump(lastMs, s.positionMs, wasPlaying ? (now - lastStatusAt) * s.rate : 0);
   const paused = wasPlaying && !s.playing;
+  const resumed = !wasPlaying && s.playing;
   wasPlaying = s.playing;
-  const went = Math.abs(s.positionMs - lastMs) > JUMP_MS;
+  if (went) {
+    held = null;
+    noteJump(lastMs, s.positionMs);
+    // (A place that was chosen isn't rewound.)
+    setPause(null);
+  }
   lastMs = s.positionMs;
+  lastStatusAt = now;
+  if (held !== null && s.positionMs >= held) held = null;
+  if (paused && !s.waiting && !s.reconnecting && !s.error) notePause(s.positionMs);
+  else if (!s.playing && pause && Math.abs(s.positionMs - pause.ms) > 1500) setPause(null);
+  if (resumed) {
+    // Also for a Play on the lock screen or the headphones.
+    const ms = afterPause(s.positionMs, b.chapters);
+    if (ms < s.positionMs) {
+      lastMs = ms;
+      void Promise.resolve().then(() => player.seekTo(ms));
+    }
+  }
   const seeking = s.seekingSince !== undefined;
   if (wasSeeking && !seeking && !s.reconnecting) phone?.setInterrupted(b.editionId, undefined);
   wasSeeking = seeking;
@@ -433,7 +519,9 @@ function open(
   opts: Omit<LoadOptions, 'rate'> & { startAtMs: number },
 ) {
   if (whose.closed) return Promise.resolve();
-  const { startAtMs } = opts;
+  let { startAtMs } = opts;
+  if (store.book && wasPlaying && !opts.goesOn) notePause(player.getState().positionMs);
+  wasPlaying = false;
   loaded++;
   ({ tracks } = audio);
   playFor(whose);
@@ -461,13 +549,21 @@ function open(
   const fromTheEnd = !opts.goesOn && !!audio.durationMs && startAtMs >= audio.durationMs - 1000;
   lastSavedMs = fromTheEnd ? 0 : startAtMs;
   lastMs = lastSavedMs;
+  let jumps = store.jumps;
+  if (!opts.goesOn) {
+    held = null;
+    pause = kept(keyOf('paused', editionId));
+    jumps = kept<PlayerJump[]>(keyOf('jumps', editionId)) ?? [];
+  }
   lastSavedAt = Date.now();
   fromPhone = null;
   const before = release;
   // (Streaming: `renew` gets new links.)
   release = opts.renew ? null : whose.downloads.hold(editionId);
   setSleep({ mode: 'off' });
-  set({ book: next });
+  set({ book: next, jumps });
+  if (!opts.goesOn && opts.autoplay && !fromTheEnd)
+    lastMs = startAtMs = afterPause(startAtMs, next.chapters);
   const { chapter } = chapterAt(next.chapters, startAtMs);
   const loading = player.load(
     audio.tracks,
@@ -477,7 +573,11 @@ function open(
       album: next.author,
       artworkUrl,
     },
-    { ...opts, rate: savedRate },
+    {
+      ...opts,
+      startAtMs,
+      rate: Number(kept(`${KEYS.playbackRate}.${book.id}`)) || savedRate,
+    },
   );
   before?.();
   return loading;
@@ -502,10 +602,24 @@ async function lookElsewhere(
   });
 }
 
+/** Playing a part again after a pause: where the text goes meanwhile isn't reading. */
+export function hearingAgain() {
+  const { playing, waiting } = player.getState();
+  return held !== null && (playing || waiting);
+}
+
 export function setRate(rate: number) {
   savedRate = rate;
   player.setRate(rate);
   storage.set(KEYS.playbackRate, String(rate)).catch(() => {});
+  if (store.book)
+    storage.set(`${KEYS.playbackRate}.${store.book.bookId}`, String(rate)).catch(() => {});
+}
+
+export function setSkip(which: 'skipBack' | 'skipForward', seconds: number) {
+  set({ [which]: seconds });
+  player.setSkips(store.skipBack, store.skipForward);
+  storage.set(KEYS[which], String(seconds)).catch(() => {});
 }
 
 export function setSleep(sleep: SleepTimer) {
@@ -537,6 +651,8 @@ export async function stopPlayback(sendIt = true) {
   loaded++;
   const sent = sendIt ? save(player.getState(), true, true) : null;
   if (!sendIt) keepNow();
+  if (wasPlaying) notePause(player.getState().positionMs);
+  wasPlaying = false;
   setSleep({ mode: 'off' });
   set({ book: null });
   player.unload();

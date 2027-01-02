@@ -52,15 +52,20 @@ interface HighlightTab {
 export function ContentsTabs({
   label,
   highlights,
+  history,
+  onReturn,
   children,
   ...list
 }: ListProps & {
   label: string;
+  /** In the player: where they jumped from, newest first. */
+  history?: { ms: number; parts: string[] }[];
+  onReturn?: (ms: number) => void;
   /** Only where there can be any. */
   highlights?: HighlightTab;
   children: ReactNode;
 }) {
-  const [tab, setTab] = useState<'contents' | 'bookmarks' | 'highlights'>('contents');
+  const [tab, setTab] = useState<'contents' | 'bookmarks' | 'highlights' | 'history'>('contents');
   return (
     <>
       <Segmented
@@ -80,10 +85,13 @@ export function ContentsTabs({
                 },
               ]
             : []),
+          ...(history ? [{ value: 'history' as const, label: 'History' }] : []),
         ]}
       />
       {tab === 'bookmarks' ? (
         <BookmarkList {...list} />
+      ) : tab === 'history' && history ? (
+        <HistoryList history={history} onReturn={onReturn!} />
       ) : tab === 'highlights' && highlights ? (
         <HighlightList {...highlights} />
       ) : (
@@ -128,6 +136,36 @@ function BookmarkList({ bookmarks, where: whereOf = whereIs, onPick, onEdit }: L
       }}
     />
   );
+}
+
+function HistoryList({
+  history,
+  onReturn,
+}: {
+  history: { ms: number; parts: string[] }[];
+  onReturn: (ms: number) => void;
+}) {
+  if (!history.length)
+    return (
+      <Text muted className="px-6 py-2">
+        No earlier places.
+      </Text>
+    );
+  return history.map(({ ms, parts: [title, ...rest] }) => (
+    <Pressable
+      key={ms}
+      accessibilityRole="button"
+      onPress={() => onReturn(ms)}
+      className="min-h-14 justify-center px-6 py-2"
+    >
+      <Text numberOfLines={2}>{title}</Text>
+      {rest.length ? (
+        <Text variant="caption" muted>
+          {rest.join(' · ')}
+        </Text>
+      ) : null}
+    </Pressable>
+  ));
 }
 
 /** The name of a bookmark, and deleting it. */

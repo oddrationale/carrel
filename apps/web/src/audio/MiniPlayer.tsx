@@ -3,13 +3,15 @@ import { X } from 'lucide-react';
 import { audio, chapterInfo, useAudio, usePlayButton, WAITING_FOR_CONNECTION } from './engine';
 import { PlayMark } from './PlayMark';
 import { Cover } from '../components/Cover';
-import { Replay30 } from '../components/icons';
+import { Replay } from '../components/icons';
 import { left } from '../lib/format';
+import { useSkip } from './skips';
 
 /** Persistent bar for the audiobook that's playing (or paused). Opens the full player. */
 export function MiniPlayer() {
   const s = useAudio();
   const button = usePlayButton();
+  const skipBack = useSkip('skipBack');
   if (!s.editionId || !s.book) return null;
   const info = chapterInfo(s);
   const frac = s.durationMs ? s.positionMs / s.durationMs : 0;
@@ -44,10 +46,10 @@ export function MiniPlayer() {
         <button
           type="button"
           className="iconbtn relative"
-          aria-label="Back 30 seconds"
-          onClick={() => audio.skip(-30_000)}
+          aria-label={`Back ${skipBack} seconds`}
+          onClick={() => audio.back()}
         >
-          <Replay30 size={24} />
+          <Replay seconds={skipBack} size={24} />
         </button>
         <button
           type="button"

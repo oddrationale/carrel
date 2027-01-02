@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { askNote } from '@carrel/client';
+import { askNote, SKIP_CHOICES } from '@carrel/client';
 import {
   ChevronRight,
   Clock,
@@ -43,6 +43,9 @@ import { useLeave } from '../lib/use-leave';
 import { Segmented, PageLoading } from '../components/ui';
 import { AttentionRow } from '../components/AttentionRow';
 import { useSnack } from '../components/Snackbar';
+import { Forward, Replay } from '../components/icons';
+import { useSkip } from '../audio/skips';
+import { usePref } from '../lib/prefs';
 import { InstallDialog, canInstall } from '../components/InstallHint';
 import { plural } from '../lib/format';
 import { backupLine } from './backups';
@@ -110,6 +113,24 @@ function TimeZoneRow({ zone, onChange }: { zone: string; onChange: (zone: string
           Use device time zone
         </button>
       )}
+    </Row>
+  );
+}
+
+/** How far the player's skip buttons jump, in this browser. */
+function SkipRow({ which, title }: { which: 'skipBack' | 'skipForward'; title: string }) {
+  const [, choose] = usePref(which, 30);
+  const seconds = useSkip(which);
+  const Icon = which === 'skipBack' ? Replay : Forward;
+  return (
+    <Row icon={<Icon seconds={seconds} size={22} />} title={title}>
+      <Segmented
+        label={title}
+        className="w-full sm:w-[320px]"
+        value={String(seconds)}
+        onChange={(v) => choose(Number(v))}
+        options={SKIP_CHOICES.map((s) => ({ value: String(s), label: `${s} s` }))}
+      />
     </Row>
   );
 }
@@ -361,6 +382,8 @@ export function SettingsPage() {
             ]}
           />
         </Row>
+        <SkipRow which="skipBack" title="Skip back" />
+        <SkipRow which="skipForward" title="Skip forward" />
         {canInstall && (
           <Row icon={<Smartphone size={22} strokeWidth={1.75} />} title="Add to Home Screen">
             <button

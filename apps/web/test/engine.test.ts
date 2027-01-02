@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { API_LEVEL, API_LEVEL_HEADER } from '@carrel/client';
-import { SERVER_TIME_HEADER, type Progress, type PutProgressRequest } from '@carrel/shared';
+import { API_LEVEL, API_LEVEL_HEADER, earlierPlaces } from '@carrel/client';
+import {
+  SERVER_TIME_HEADER,
+  type BookDetail,
+  type Progress,
+  type PutProgressRequest,
+} from '@carrel/shared';
 
 /** Enough of an <audio> element for the engine: the test moves its clock. */
 class FakeAudio extends EventTarget {
@@ -843,5 +848,99 @@ describe('the player elsewhere', () => {
     expect(el.src).toBe('/file/1');
     expect(audio.getSnapshot()).toMatchObject({ playing: true, positionMs: 100_000 });
     expect(audioSession.type).toBe('auto');
+  });
+});
+
+describe('after a pause', () => {
+  const saved = () => remote?.locator.audioMs;
+
+  it('starts a little earlier, and the saved place stays until it is passed', async () => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(60);
+    audio.pause();
+    await vi.waitFor(() => expect(saved()).toBe(60_000));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+    audio.play();
+    expect(el.currentTime).toBe(40);
+    el.at(45);
+    audio.pause();
+    expect(puts()).toHaveLength(1);
+    // Paused inside what is heard again: no further back.
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+    audio.play();
+    expect(el.currentTime).toBe(45);
+    el.at(61);
+    audio.pause();
+    await vi.waitFor(() => expect(saved()).toBe(61_000));
+  });
+
+  it('does not go back again when paused just short of the saved place', async () => {
+    const audio = await start(ANDROID);
+    const el = current(audio);
+    el.at(60);
+    audio.pause();
+    await vi.waitFor(() => expect(saved()).toBe(60_000));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+    audio.play();
+    el.at(59);
+    audio.pause();
+    audio.play();
+    expect(el.currentTime).toBe(59);
+    el.at(59.5);
+    audio.pause();
+    expect(puts()).toHaveLength(1);
+  });
+
+  it('does not go back from a place they chose', async () => {
+    const audio = await start(ANDROID);
+    current(audio).at(60);
+    audio.pause();
+    audio.skip(-10_000);
+    audio.skip(10_000);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    audio.play();
+    expect(current(audio).currentTime).toBe(60);
+  });
+
+  it('also goes back when the page was closed in between', async () => {
+    const first = await start(ANDROID);
+    current(first).at(60);
+    first.pause();
+    await vi.waitFor(() => expect(saved()).toBe(60_000));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    const audio = await start(ANDROID, { again: true });
+    expect(audio.getSnapshot().positionMs).toBe(55_000);
+    expect(saved()).toBe(60_000);
+  });
+});
+
+describe('each book', () => {
+  it('keeps its own speed, and another takes the last one chosen', async () => {
+    const audio = await start(ANDROID);
+    const open = async (id: string) => {
+      audio.close();
+      await audio.load(`${id}-audio`, {
+        book: { id, editions: [{ id: `${id}-audio` }], authors: [] } as unknown as BookDetail,
+      });
+      return audio.getSnapshot().rate;
+    };
+    await open('emma');
+    audio.setRate(1.5);
+    expect(await open('moby')).toBe(1.5);
+    audio.setRate(2);
+    expect(await open('emma')).toBe(1.5);
+    expect(await open('dracula')).toBe(2);
+  });
+
+  it('remembers where it was jumped from', async () => {
+    const audio = await start(ANDROID);
+    current(audio).at(20);
+    audio.seek(200_000);
+    expect(earlierPlaces(audio.getSnapshot().jumps)).toEqual([20_000]);
   });
 });

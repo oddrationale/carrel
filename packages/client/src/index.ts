@@ -850,3 +850,4 @@ export * from './review.js';
 export * from './who-sees.js';
 export { forShelf, newlyShared, notAdded, shelve } from './shelving.js';
 export { spanFrom } from './read-along.js';
+export * from './listening.js';

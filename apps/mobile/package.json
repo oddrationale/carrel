@@ -55,6 +55,6 @@
     "@tailwindcss/postcss": "4.3.5",
     "@types/react": "19.3.4",
     "tailwindcss": "4.3.5",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
   }
 }
